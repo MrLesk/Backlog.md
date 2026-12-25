@@ -1,17 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { CLAUDE_AGENT_CONTENT, CLI_AGENT_NUDGE, MCP_AGENT_NUDGE, README_GUIDELINES } from "./constants/index.ts";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { GitOperations } from "./git/operations.ts";
-import { getVersion } from "./utils/version.ts";
+import { CLI_AGENT_NUDGE, CLI_AGENT_NUDGE_VERSION } from "./guidelines/index.ts";
 
-export type AgentInstructionFile =
-	| "AGENTS.md"
-	| "CLAUDE.md"
-	| "GEMINI.md"
-	| ".github/copilot-instructions.md"
-	| "README.md";
+const instructionFiles = ["AGENTS.md", "CLAUDE.md"] as const;
+export type AgentInstructionFile = (typeof instructionFiles)[number];
 
 export type AgentInstructionWriteAction = "created" | "updated" | "unchanged";
 
@@ -21,275 +14,161 @@ export interface AgentInstructionWriteResult {
 	filePath: string;
 }
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-async function loadContent(textOrPath: string): Promise<string> {
-	if (textOrPath.includes("\n")) return textOrPath;
-	try {
-		const path = isAbsolute(textOrPath) ? textOrPath : join(__dirname, textOrPath);
-		return await Bun.file(path).text();
-	} catch {
-		return textOrPath;
-	}
-}
-
-type GuidelineMarkerKind = "default" | "mcp";
+const MARKERS = {
+	start: "<!-- BACKLOG.MD GUIDELINES START -->",
+	end: "<!-- BACKLOG.MD GUIDELINES END -->",
+} as const;
 
 /**
- * Gets the markers for an installed guideline block
+ * Backlog.md 1.16.0 to 1.57.4 wrote a block with these markers when a project was set up for its MCP server.
+ * 2.0 has no MCP server, so that block sends agents to tools that no longer exist.
  */
-function getMarkers(kind: GuidelineMarkerKind = "default"): { start: string; end: string } {
-	const label = kind === "mcp" ? "BACKLOG.MD MCP GUIDELINES" : "BACKLOG.MD GUIDELINES";
-	return {
-		start: `<!-- ${label} START -->`,
-		end: `<!-- ${label} END -->`,
-	};
-}
+const RETIRED_MCP_MARKERS = {
+	start: "<!-- BACKLOG.MD MCP GUIDELINES START -->",
+	end: "<!-- BACKLOG.MD MCP GUIDELINES END -->",
+} as const;
 
-/**
- * Checks if the Backlog.md guidelines are already present in the content
- */
 function hasBacklogGuidelines(content: string): boolean {
-	const { start } = getMarkers();
-	return content.includes(start);
+	return [MARKERS, RETIRED_MCP_MARKERS].some(({ start }) => new RegExp(`^${RegExp.escape(start)}$`, "m").test(content));
 }
+
+const managedAgentInstructions = `${MARKERS.start}
+<!-- backlog.md-instructions-version: ${CLI_AGENT_NUDGE_VERSION} -->
+${CLI_AGENT_NUDGE}
+${MARKERS.end}`;
 
 /**
- * Builds the machine-readable version marker line embedded in every installed
- * instruction block. Written at install/update time from the running binary's
- * version so local instructions can later be compared against the bundled ones.
+ * Finds whole blocks. A block counts only when its start and end markers each stand on their own line, so marker
+ * names quoted in prose stay text. The line break after the end marker is captured, so a removed block takes it along.
  */
-function versionMarkerLine(version: string): string {
-	const marker = `backlog.md-instructions-version: ${version}`;
-	return `<!-- ${marker} -->`;
+function wholeBlockPattern(markers: { start: string; end: string }): RegExp {
+	return new RegExp(`^${RegExp.escape(markers.start)}$.*?^${RegExp.escape(markers.end)}$(\\r?\\n)?`, "gms");
 }
 
-/**
- * Wraps the Backlog.md guidelines with appropriate markers
- */
-function wrapWithMarkers(content: string, version: string, kind: GuidelineMarkerKind = "default"): string {
-	const { start, end } = getMarkers(kind);
-	return `\n${start}\n${versionMarkerLine(version)}\n${content}\n${end}\n`;
+const managedBlockPattern = wholeBlockPattern(MARKERS);
+
+/** Returns `lfText` with CRLF line endings when `sample` uses them, so a file keeps its line endings. */
+function withLineEndingsOf(sample: string, lfText: string): string {
+	return sample.includes("\r\n") ? lfText.replaceAll("\n", "\r\n") : lfText;
 }
 
-function stripGuidelineSection(
-	content: string,
-	kind: GuidelineMarkerKind,
-): { content: string; removed: boolean; firstIndex?: number } {
-	const { start, end } = getMarkers(kind);
-	let removed = false;
-	let result = content;
-	let firstIndex: number | undefined;
+/** The current managed block in place of `block`, followed by the line break that ended `block`. */
+function currentBlockReplacing(block: string, lineBreak = ""): string {
+	return `${withLineEndingsOf(block, managedAgentInstructions)}${lineBreak}`;
+}
 
-	while (true) {
-		const startIndex = result.indexOf(start);
-		if (startIndex === -1) {
-			break;
-		}
+function refreshManagedBlock(block: string, lineBreak = ""): string {
+	// Preserve incomplete blocks, malformed version lines and local edits to current or newer instructions.
+	if (block.includes(MARKERS.start, 1)) return block;
+	const version = block.match(/<!-- backlog\.md-instructions-version: (\d+\.\d+\.\d+) -->/)?.[1];
+	if (!version && block.includes("backlog.md-instructions-version")) return block;
+	if (version && Bun.semver.order(version, CLI_AGENT_NUDGE_VERSION) >= 0) {
+		// Native 2.0.0 and 2.0.1 builds rendered the template as HTML under the same version.
+		// Only replace that exact generated block, including its markers, to preserve team edits.
+		if (version !== "2.0.0" || !block.includes("<h2>")) return block;
+		const html = managedAgentInstructions.replace(CLI_AGENT_NUDGE, Bun.markdown.html(CLI_AGENT_NUDGE).trim());
+		if (block !== withLineEndingsOf(block, html) + lineBreak) return block;
+	}
+	return currentBlockReplacing(block, lineBreak);
+}
 
-		const endIndex = result.indexOf(end, startIndex);
-		if (endIndex === -1) {
-			break;
-		}
+/** Convert the old MCP section in place unless a CLI section already covers it. */
+function refreshExistingBlocks(content: string): string {
+	let hasCliBlock = content.match(managedBlockPattern) !== null;
+	const refreshed = content.replace(managedBlockPattern, refreshManagedBlock);
+	return refreshed.replace(wholeBlockPattern(RETIRED_MCP_MARKERS), (block: string, lineBreak = "") => {
+		if (block.includes(RETIRED_MCP_MARKERS.start, 1)) return block;
+		if (hasCliBlock) return "";
+		hasCliBlock = true;
+		return currentBlockReplacing(block, lineBreak);
+	});
+}
 
-		let removalStart = startIndex;
-		while (removalStart > 0 && (result[removalStart - 1] === " " || result[removalStart - 1] === "\t")) {
-			removalStart -= 1;
+/** Only offer installation where a section is missing. Claude Code uses CLAUDE.md when present. */
+export function resolveInitAgentInstructionFiles(projectRoot: string): AgentInstructionFile[] {
+	return instructionFiles.filter((name) => {
+		const path = join(projectRoot, name);
+		if (!existsSync(path)) return name === "AGENTS.md";
+		try {
+			return !hasBacklogGuidelines(readFileSync(path, "utf8"));
+		} catch {
+			// Don't offer to install into an unreadable file. Refresh checks both files and reports errors.
+			return false;
 		}
-		if (removalStart > 0 && result[removalStart - 1] === "\n") {
-			removalStart -= 1;
-			if (removalStart > 0 && result[removalStart - 1] === "\r") {
-				removalStart -= 1;
-			}
-		} else if (removalStart > 0 && result[removalStart - 1] === "\r") {
-			removalStart -= 1;
-		}
+	});
+}
 
-		let removalEnd = endIndex + end.length;
-		if (removalEnd < result.length && result[removalEnd] === "\r") {
-			removalEnd += 1;
-		}
-		if (removalEnd < result.length && result[removalEnd] === "\n") {
-			removalEnd += 1;
-		}
-
-		if (firstIndex === undefined) {
-			firstIndex = removalStart;
-		}
-		result = result.slice(0, removalStart) + result.slice(removalEnd);
-		removed = true;
+function updateInstructionFile(filePath: string, install: boolean): AgentInstructionWriteAction | undefined {
+	const newSection = `\n${managedAgentInstructions}\n`;
+	if (!existsSync(filePath)) {
+		if (!install) return;
+		writeFileSync(filePath, newSection, { flag: "wx" });
+		return "created";
 	}
 
-	return { content: result, removed, firstIndex };
+	const content = readFileSync(filePath, "utf8");
+	if (!hasBacklogGuidelines(content)) {
+		if (!install) return;
+		const separator = content && !content.endsWith("\n") ? "\n" : "";
+		appendFileSync(filePath, withLineEndingsOf(content, separator + newSection));
+		return "updated";
+	}
+
+	const updated = refreshExistingBlocks(content);
+	if (updated === content) return "unchanged";
+	writeFileSync(filePath, updated);
+	return "updated";
 }
 
+/** Only CLI init can supply installation targets. All other callers refresh existing sections only. */
+export function refreshAgentInstructions(
+	projectRoot: string,
+	installIn: AgentInstructionFile[] = [],
+): AgentInstructionWriteResult[] {
+	const results: AgentInstructionWriteResult[] = [];
+	for (const fileName of instructionFiles) {
+		const filePath = join(projectRoot, fileName);
+		const install = installIn.includes(fileName);
+		try {
+			const action = updateInstructionFile(filePath, install);
+			if (action) results.push({ action, fileName, filePath });
+		} catch (error) {
+			// A broken instruction file must not block a data upgrade or the UI.
+			if (install) throw error;
+			console.warn(`Could not refresh ${filePath}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	return results;
+}
+
+/** Init can also commit its changes when the project's auto-commit setting is on. */
 export async function addAgentInstructions(
 	projectRoot: string,
 	git?: GitOperations,
-	files: AgentInstructionFile[] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md"],
+	installIn: AgentInstructionFile[] = resolveInitAgentInstructionFiles(projectRoot),
 	autoCommit = false,
 ): Promise<AgentInstructionWriteResult[]> {
-	const mapping: Record<AgentInstructionFile, string> = {
-		"AGENTS.md": CLI_AGENT_NUDGE,
-		"CLAUDE.md": CLI_AGENT_NUDGE,
-		"GEMINI.md": CLI_AGENT_NUDGE,
-		".github/copilot-instructions.md": CLI_AGENT_NUDGE,
-		"README.md": README_GUIDELINES,
-	};
-
-	const version = await getVersion();
-	const paths: string[] = [];
-	const results: AgentInstructionWriteResult[] = [];
-	for (const name of files) {
-		const content = await loadContent(mapping[name]);
-		const filePath = join(projectRoot, name);
-		let finalContent = "";
-		const fileExists = existsSync(filePath);
-		const action: AgentInstructionWriteAction = fileExists ? "updated" : "created";
-
-		// Check if file exists first to avoid Windows hanging issue
-		if (fileExists) {
-			try {
-				// On Windows, use synchronous read to avoid hanging
-				let existing: string;
-				if (process.platform === "win32") {
-					existing = readFileSync(filePath, "utf-8");
-				} else {
-					existing = await Bun.file(filePath).text();
-				}
-
-				const originalExisting = existing;
-				const mcpStripped = stripGuidelineSection(existing, "mcp");
-				if (mcpStripped.removed) {
-					existing = mcpStripped.content;
-				}
-
-				const defaultStripped = stripGuidelineSection(existing, "default");
-				if (defaultStripped.removed) {
-					const insertAt = defaultStripped.firstIndex ?? defaultStripped.content.length;
-					finalContent =
-						defaultStripped.content.slice(0, insertAt) +
-						wrapWithMarkers(content, version) +
-						defaultStripped.content.slice(insertAt);
-				} else if (hasBacklogGuidelines(existing)) {
-					// Guidelines already exist but could not be parsed, skip this file.
-					results.push({ action: "unchanged", fileName: name, filePath });
-					continue;
-				} else {
-					// Append Backlog.md guidelines with markers
-					if (!existing.endsWith("\n")) existing += "\n";
-					finalContent = existing + wrapWithMarkers(content, version);
-				}
-
-				if (finalContent === originalExisting) {
-					results.push({ action: "unchanged", fileName: name, filePath });
-					continue;
-				}
-			} catch (error) {
-				console.error(`Error reading existing file ${filePath}:`, error);
-				// If we can't read it, just use the new content with markers
-				finalContent = wrapWithMarkers(content, version);
-			}
-		} else {
-			// File doesn't exist, create with markers
-			finalContent = wrapWithMarkers(content, version);
-		}
-
-		await mkdir(dirname(filePath), { recursive: true });
-		await Bun.write(filePath, finalContent);
-		paths.push(filePath);
-		results.push({ action, fileName: name, filePath });
-	}
-
+	const results = refreshAgentInstructions(projectRoot, installIn);
+	const paths = results.filter(({ action }) => action !== "unchanged").map(({ filePath }) => filePath);
 	if (git && paths.length > 0 && autoCommit) {
 		await git.addFiles(paths);
 		await git.commitFiles("Add AI agent instructions", paths);
 	}
-
 	return results;
 }
 
-export { loadContent as _loadAgentGuideline };
+export function formatAgentInstructionResults(results: AgentInstructionWriteResult[]): string {
+	const labels: Array<[AgentInstructionWriteResult["action"], string]> = [
+		["created", "Created"],
+		["updated", "Updated"],
+		["unchanged", "Unchanged"],
+	];
 
-async function readExistingFile(filePath: string): Promise<string> {
-	if (process.platform === "win32") {
-		return readFileSync(filePath, "utf-8");
-	}
-	return await Bun.file(filePath).text();
-}
-
-export interface EnsureMcpGuidelinesResult {
-	changed: boolean;
-	created: boolean;
-	fileName: AgentInstructionFile;
-	filePath: string;
-}
-
-export async function ensureMcpGuidelines(
-	projectRoot: string,
-	fileName: AgentInstructionFile,
-): Promise<EnsureMcpGuidelinesResult> {
-	const filePath = join(projectRoot, fileName);
-	const fileExists = existsSync(filePath);
-	let existing = "";
-	let original = "";
-	let insertIndex: number | null = null;
-
-	if (fileExists) {
-		try {
-			existing = await readExistingFile(filePath);
-			original = existing;
-			const cliStripped = stripGuidelineSection(existing, "default");
-			if (cliStripped.removed && cliStripped.firstIndex !== undefined) {
-				insertIndex = cliStripped.firstIndex;
-			}
-			existing = cliStripped.content;
-			const mcpStripped = stripGuidelineSection(existing, "mcp");
-			if (mcpStripped.removed && mcpStripped.firstIndex !== undefined) {
-				insertIndex = mcpStripped.firstIndex;
-			}
-			existing = mcpStripped.content;
-		} catch (error) {
-			console.error(`Error reading existing file ${filePath}:`, error);
-			existing = "";
-		}
-	}
-
-	const nudgeBlock = wrapWithMarkers(MCP_AGENT_NUDGE, await getVersion(), "mcp");
-	let nextContent: string;
-	if (insertIndex !== null) {
-		const normalizedIndex = Math.max(0, Math.min(insertIndex, existing.length));
-		nextContent = existing.slice(0, normalizedIndex) + nudgeBlock + existing.slice(normalizedIndex);
-	} else {
-		nextContent = existing;
-		if (nextContent && !nextContent.endsWith("\n")) {
-			nextContent += "\n";
-		}
-		nextContent += nudgeBlock;
-	}
-
-	const finalContent = nextContent;
-	const changed = !fileExists || finalContent !== original;
-
-	await mkdir(dirname(filePath), { recursive: true });
-	if (changed) {
-		await Bun.write(filePath, finalContent);
-	}
-
-	return { changed, created: !fileExists, fileName, filePath };
-}
-
-/**
- * Installs the Claude Code backlog agent to the project's .claude/agents directory
- */
-export async function installClaudeAgent(projectRoot: string): Promise<void> {
-	const agentDir = join(projectRoot, ".claude", "agents");
-	const agentPath = join(agentDir, "project-manager-backlog.md");
-
-	// Create the directory if it doesn't exist
-	await mkdir(agentDir, { recursive: true });
-
-	// Write the agent content with the version marker appended
-	const versionLine = versionMarkerLine(await getVersion());
-	await Bun.write(agentPath, `${CLAUDE_AGENT_CONTENT.trimEnd()}\n\n${versionLine}\n`);
+	return labels
+		.map(([action, label]) => {
+			const fileNames = results.filter((result) => result.action === action).map((result) => result.fileName);
+			return fileNames.length > 0 ? `${label}: ${fileNames.join(", ")}` : null;
+		})
+		.filter((line): line is string => line !== null)
+		.join("\n");
 }

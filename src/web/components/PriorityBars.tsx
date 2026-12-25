@@ -1,4 +1,5 @@
 import { formatPriorityLabel, getPriorityRank, getPriorityValues } from "../../utils/priority-config.ts";
+import { useI18n } from "../contexts/I18nContext";
 
 interface PriorityBarsProps {
 	priority?: string;
@@ -13,9 +14,12 @@ const BAR_HEIGHTS = [4, 7.5, 11];
  * of more or fewer than three priorities is scaled to three bars, and a task without a priority fills none.
  */
 export default function PriorityBars({ priority, priorities }: PriorityBarsProps) {
+	const { t } = useI18n();
 	const rank = getPriorityRank(priority, priorities);
 	const filledBars = Math.ceil((rank * BAR_HEIGHTS.length) / getPriorityValues(priorities).length);
-	const name = priority ? `${formatPriorityLabel(priority, priorities)} priority` : "No priority";
+	const name = priority
+		? t("tasks.priorityLabel", { priority: formatPriorityLabel(priority, priorities) })
+		: t("tasks.noPriority");
 
 	return (
 		<span role="img" aria-label={name} title={name} className="inline-flex shrink-0">

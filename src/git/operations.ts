@@ -1,8 +1,12 @@
-import { lstat, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { lstat, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { $ } from "bun";
+import lockfile from "proper-lockfile";
 import type { BacklogConfig } from "../types/index.ts";
+import { buildGitHubFileUrl } from "../utils/github-file-url.ts";
+import { refreshOrigin } from "./refresh.ts";
 
 type GitPathContext = {
 	repoRoot: string;
@@ -13,10 +17,44 @@ type GitConfigLoader = () => Promise<BacklogConfig | null>;
 
 const FETCH_TIMEOUT_MS = 10_000;
 
+export function getBranchHistoryCutoff(activeBranchDays: number, now = Date.now()): Date | undefined {
+	if (!activeBranchDays) return undefined;
+	const cutoff = new Date(now);
+	cutoff.setUTCHours(0, 0, 0, 0);
+	cutoff.setUTCDate(cutoff.getUTCDate() - activeBranchDays);
+	return cutoff;
+}
+
+// "scheme://" and the user information after it, up to the last "@" before the host: a password may hold a raw "@".
+// User information never holds whitespace, "/", "?" or "#", so the match stops there.
+const URL_USER_INFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]+@/gi;
+
+/**
+ * Git prints a remote's URL as it is configured, so a token or password in it would reach the error message. This
+ * keeps the scheme and host of every URL in `text` and drops the user information.
+ */
+export function withoutUrlCredentials(text: string): string {
+	return text.replace(URL_USER_INFO, "$1");
+}
+
 export interface GitBranchTip {
 	name: string;
 	commit: string;
 	current: boolean;
+	ref?: string;
+	tree?: string;
+	timestamp?: number;
+	/** Detect a switch away and back to the same commit during a single read. */
+	checkoutVersion?: string;
+	/** Absolute checkout root, present for a linked worktree. */
+	worktree?: string;
+	changes?: GitDiskChange[];
+}
+
+export interface GitDiskChange {
+	path: string;
+	mtime: number;
+	version: string;
 }
 
 export interface GitTreeBlob {
@@ -28,6 +66,25 @@ export interface GitIndexEntry {
 	mode: string;
 	objectId: string;
 	stage: number;
+}
+
+/** --name-status -z writes a path after D and a pair after R. A reused path has no unique destination. */
+function fileMoves(output: string): Map<string, string | undefined> {
+	const fields = output.split("\0");
+	const moves = new Map<string, string | undefined>();
+	for (let i = 0; i < fields.length - 1; ) {
+		const status = fields[i++];
+		const from = fields[i++];
+		const to = status?.startsWith("R") ? fields[i++] : undefined;
+		if (!from) continue;
+		if (!to || moves.has(from)) {
+			moves.set(from, undefined);
+		} else {
+			// Git lists the newest changes first. Only later moves can affect this destination.
+			moves.set(from, moves.has(to) ? moves.get(to) : to);
+		}
+	}
+	return moves;
 }
 
 function indexEntriesEqual(left: readonly GitIndexEntry[], right: readonly GitIndexEntry[]): boolean {
@@ -42,18 +99,33 @@ function indexEntriesEqual(left: readonly GitIndexEntry[], right: readonly GitIn
 	);
 }
 
-function parseIndexEntries(output: string): GitIndexEntry[] {
-	return output
-		.split("\0")
-		.filter(Boolean)
-		.flatMap((record) => {
-			const tabIndex = record.indexOf("\t");
-			if (tabIndex < 0) return [];
-			const [mode, objectId, stageText] = record.slice(0, tabIndex).split(" ");
-			const stage = Number(stageText);
-			if (!mode || !objectId || !Number.isInteger(stage)) return [];
-			return [{ mode, objectId, stage }];
-		});
+type SelectedEntries = Map<string, GitIndexEntry[]>;
+
+function parseIndexEntries(output: string, paths: readonly string[]): SelectedEntries {
+	const entries: SelectedEntries = new Map(paths.map((path) => [path, []]));
+	for (const record of output.split("\0")) {
+		const tab = record.indexOf("\t");
+		if (tab < 0) continue;
+		const [mode, objectId, stageText] = record.slice(0, tab).split(" ");
+		const stage = Number(stageText);
+		if (!mode || !objectId || !Number.isInteger(stage)) continue;
+		entries.get(record.slice(tab + 1))?.push({ mode, objectId, stage });
+	}
+	return entries;
+}
+
+async function readBytes(
+	reader: ReadableStreamDefaultReader<Uint8Array>,
+	accept: (data: Buffer) => void,
+): Promise<string> {
+	const chunks: Uint8Array[] = [];
+	while (true) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		chunks.push(value);
+	}
+	accept(Buffer.concat(chunks));
+	return "";
 }
 
 export class GitOperations {
@@ -120,10 +192,37 @@ export class GitOperations {
 		return await isGitRepository(cwd);
 	}
 
+	// One index per checkout. Backlog writers wait here, while readers and edits
+	// to other files remain independent. Git still guards against external writers.
+	private readonly lockedIndex = new AsyncLocalStorage<{ root: string; gitDir: string }>();
+
+	private async withIndexLock<T>(repoRoot: string, apply: (gitDir: string) => Promise<T>): Promise<T> {
+		// Adding a task or reconciling changes from hooks can nest index operations.
+		const root = await realpath(repoRoot);
+		const held = this.lockedIndex.getStore();
+		if (held?.root === root) return apply(held.gitDir);
+		const { stdout } = await this.execGit(["rev-parse", "--absolute-git-dir"], { cwd: root, readOnly: true });
+		const gitDir = stdout.trimEnd();
+		const release = await lockfile.lock(join(gitDir, "backlog-index"), {
+			realpath: false,
+			stale: 10_000,
+			retries: { retries: 400, minTimeout: 50, maxTimeout: 100, randomize: true, factor: 1 },
+		});
+		try {
+			return await this.lockedIndex.run({ root, gitDir }, apply, gitDir);
+		} finally {
+			await release();
+		}
+	}
+
+	private async updateIndex(args: string[], root = this.projectRoot): Promise<void> {
+		await this.withIndexLock(root, () => this.execGit(args, { cwd: root }));
+	}
+
 	async addFile(filePath: string): Promise<void> {
 		const context = await this.getPathContext(filePath);
 		if (context) {
-			await this.execGit(["add", context.relativePath], { cwd: context.repoRoot });
+			await this.updateIndex(["add", "--", context.relativePath], context.repoRoot);
 			return;
 		}
 		if (!(await this.isRepository())) {
@@ -132,7 +231,7 @@ export class GitOperations {
 
 		// Convert absolute paths to relative paths from project root to avoid Windows encoding issues
 		const relativePath = relative(this.projectRoot, filePath).replace(/\\/g, "/");
-		await this.execGit(["add", relativePath]);
+		await this.updateIndex(["add", "--", relativePath]);
 	}
 
 	async addFiles(filePaths: string[]): Promise<void> {
@@ -152,7 +251,7 @@ export class GitOperations {
 		if (this.config?.bypassGitHooks) {
 			args.push("--no-verify");
 		}
-		await this.execGit(args, { cwd: repoRoot ?? undefined });
+		await this.updateIndex(args, repoRoot ?? this.projectRoot);
 	}
 
 	async commitFiles(message: string, filePaths: string[], repoRoot?: string | null): Promise<void> {
@@ -196,46 +295,54 @@ export class GitOperations {
 			return;
 		}
 
-		const { stdout: stagedForPaths } = await this.execGit(
-			["diff", "--name-only", "--cached", "--", ...uniqueRelativePaths],
-			{
+		return this.withIndexLock(resolvedRepoRoot, (gitDir) =>
+			this.commitStagedPaths(message, uniqueRelativePaths, resolvedRepoRoot, gitDir),
+		);
+	}
+
+	private async commitStagedPaths(
+		message: string,
+		uniqueRelativePaths: string[],
+		resolvedRepoRoot: string,
+		gitDir: string,
+	): Promise<void> {
+		const [{ stdout: staged }, initial, signCommit, hooks] = await Promise.all([
+			this.execGit(["--literal-pathspecs", "diff", "--name-only", "--cached", "--", ...uniqueRelativePaths], {
 				cwd: resolvedRepoRoot,
 				readOnly: true,
-			},
-		);
-		if (!stagedForPaths.trim()) {
-			return;
-		}
+			}),
+			this.readSelectedIndexEntries(uniqueRelativePaths, resolvedRepoRoot),
+			this.shouldSignCommit(resolvedRepoRoot),
+			this.hasCommitHooks(resolvedRepoRoot),
+		]);
+		if (!staged.trim()) return;
 
-		await this.assertNoCommitOperationInProgress(resolvedRepoRoot);
-
-		let ownedEntries = new Map<string, GitIndexEntry[]>();
-		for (const relativePath of uniqueRelativePaths) {
-			ownedEntries.set(relativePath, await this.getIndexEntries(join(resolvedRepoRoot, relativePath)));
-		}
-		let commitEntries = ownedEntries;
-
+		let ownedEntries = initial;
+		let commitEntries = initial;
 		const temporaryDirectory = await mkdtemp(join(tmpdir(), "backlog-git-commit-"));
 		const temporaryIndexEnv = { GIT_INDEX_FILE: join(temporaryDirectory, "index") };
 		const messagePath = join(temporaryDirectory, "message");
 		try {
-			const signCommit = await this.shouldSignCommit(resolvedRepoRoot);
-			let baseHead = await this.resolveHead(resolvedRepoRoot);
-			await this.populateTemporaryIndex(resolvedRepoRoot, temporaryIndexEnv, baseHead, commitEntries);
 			await writeFile(messagePath, `${message}\n`);
-			if (!this.config?.bypassGitHooks) {
-				await this.runCommitHook("pre-commit", [], resolvedRepoRoot, temporaryIndexEnv);
-			}
-			commitEntries = await this.readSelectedIndexEntries(uniqueRelativePaths, resolvedRepoRoot, temporaryIndexEnv);
-			await this.runCommitHook("prepare-commit-msg", [messagePath, "message"], resolvedRepoRoot, temporaryIndexEnv);
-			if (!this.config?.bypassGitHooks) {
-				await this.runCommitHook("commit-msg", [messagePath], resolvedRepoRoot, temporaryIndexEnv);
+			// Only hooks need an editable copy of the index before the final tree.
+			if (hooks) {
+				await this.assertNoCommitOperationInProgress(gitDir);
+				const head = await this.resolveHead(resolvedRepoRoot);
+				await this.populateTemporaryIndex(resolvedRepoRoot, temporaryIndexEnv, head, commitEntries);
+				if (!this.config?.bypassGitHooks) {
+					await this.runCommitHook("pre-commit", [], resolvedRepoRoot, temporaryIndexEnv);
+				}
+				commitEntries = await this.readSelectedIndexEntries(uniqueRelativePaths, resolvedRepoRoot, temporaryIndexEnv);
+				await this.runCommitHook("prepare-commit-msg", [messagePath, "message"], resolvedRepoRoot, temporaryIndexEnv);
+				if (!this.config?.bypassGitHooks) {
+					await this.runCommitHook("commit-msg", [messagePath], resolvedRepoRoot, temporaryIndexEnv);
+				}
 			}
 			let lastHeadUpdateError: Error | undefined;
 
 			for (let attempt = 1; attempt <= 3; attempt += 1) {
-				await this.assertNoCommitOperationInProgress(resolvedRepoRoot);
-				baseHead = await this.resolveHead(resolvedRepoRoot);
+				await this.assertNoCommitOperationInProgress(gitDir);
+				const baseHead = await this.resolveHead(resolvedRepoRoot);
 				await this.populateTemporaryIndex(resolvedRepoRoot, temporaryIndexEnv, baseHead, commitEntries);
 				const { stdout: treeOutput } = await this.execGit(["write-tree"], {
 					cwd: resolvedRepoRoot,
@@ -261,19 +368,10 @@ export class GitOperations {
 				});
 				const commitId = commitOutput.trim();
 
-				// The last lookup of each path in this commit, so it stays before update-ref: once HEAD
-				// holds a link committed here, its path resolves to the file it points to. See
-				// changedFileLinkPath.
-				for (const relativePath of uniqueRelativePaths) {
-					const reconciled = await this.restoreIndexEntriesIfMatches(
-						join(resolvedRepoRoot, relativePath),
-						ownedEntries.get(relativePath) ?? [],
-						commitEntries.get(relativePath) ?? [],
-					);
-					if (!reconciled) {
-						throw new Error(`Git index changed before the selected commit could be finalized: ${relativePath}`);
-					}
-				}
+				// Recheck every selected entry together before publishing HEAD. Use
+				// the original index paths even if a hook changed a link on disk.
+				const conflict = await this.restoreIndexEntriesIfMatches(resolvedRepoRoot, ownedEntries, commitEntries);
+				if (conflict) throw new Error(`Git index changed before the selected commit could be finalized: ${conflict}`);
 				ownedEntries = commitEntries;
 
 				try {
@@ -283,7 +381,7 @@ export class GitOperations {
 							cwd: resolvedRepoRoot,
 						},
 					);
-					await this.runCommitHook("post-commit", [], resolvedRepoRoot, {}).catch(() => undefined);
+					if (hooks) await this.runCommitHook("post-commit", [], resolvedRepoRoot, {}).catch(() => undefined);
 					return;
 				} catch (error) {
 					lastHeadUpdateError = error instanceof Error ? error : new Error(String(error));
@@ -297,7 +395,7 @@ export class GitOperations {
 		}
 	}
 
-	private async assertNoCommitOperationInProgress(repoRoot: string): Promise<void> {
+	private async assertNoCommitOperationInProgress(gitDir: string): Promise<void> {
 		const operationMarkers = [
 			{ path: "MERGE_HEAD", name: "merge" },
 			{ path: "rebase-merge", name: "rebase" },
@@ -307,13 +405,7 @@ export class GitOperations {
 		] as const;
 
 		for (const marker of operationMarkers) {
-			const { stdout } = await this.execGit(["rev-parse", "--git-path", marker.path], {
-				cwd: repoRoot,
-				readOnly: true,
-			});
-			const configuredPath = stdout.trim();
-			if (!configuredPath) continue;
-			const markerPath = isAbsolute(configuredPath) ? configuredPath : join(repoRoot, configuredPath);
+			const markerPath = join(gitDir, marker.path);
 			if (await stat(markerPath).catch(() => null)) {
 				throw new Error(`Cannot auto-commit selected files while a Git ${marker.name} is in progress`);
 			}
@@ -341,36 +433,84 @@ export class GitOperations {
 	private async readSelectedIndexEntries(
 		relativePaths: readonly string[],
 		repoRoot: string,
-		env: Record<string, string>,
-	): Promise<Map<string, GitIndexEntry[]>> {
-		const entries = new Map<string, GitIndexEntry[]>();
-		for (const relativePath of relativePaths) {
-			const { stdout } = await this.execGit(["ls-files", "-s", "-z", "--", relativePath], {
-				cwd: repoRoot,
-				readOnly: true,
-				env,
-			});
-			entries.set(relativePath, parseIndexEntries(stdout));
+		env?: Record<string, string>,
+	): Promise<SelectedEntries> {
+		const { stdout } = await this.execGit(["--literal-pathspecs", "ls-files", "-s", "-z", "--", ...relativePaths], {
+			cwd: repoRoot,
+			readOnly: true,
+			env,
+		});
+		return parseIndexEntries(stdout, relativePaths);
+	}
+
+	// All selected paths are replaced in one index update. A zero mode clears
+	// any old stages, including the old name of a renamed task.
+	private async writeIndexEntries(
+		repoRoot: string,
+		updates: SelectedEntries,
+		hashLength: number,
+		env?: Record<string, string>,
+	): Promise<void> {
+		const zeroId = "0".repeat(hashLength);
+		const records: string[] = [];
+		for (const [path, entries] of updates) {
+			records.push(`0 ${zeroId}\t${path}\0`);
+			for (const entry of entries) {
+				records.push(`${entry.mode} ${entry.objectId} ${entry.stage}\t${path}\0`);
+			}
 		}
-		return entries;
+		await this.execGit(["update-index", "-z", "--index-info"], { cwd: repoRoot, env, input: records.join("") });
 	}
 
 	private async populateTemporaryIndex(
 		repoRoot: string,
 		env: Record<string, string>,
 		baseHead: string | null,
-		selectedEntries: ReadonlyMap<string, readonly GitIndexEntry[]>,
+		selectedEntries: SelectedEntries,
 	): Promise<void> {
 		await this.execGit(baseHead ? ["read-tree", baseHead] : ["read-tree", "--empty"], { cwd: repoRoot, env });
-		for (const [relativePath, entries] of selectedEntries) {
-			await this.execGit(["update-index", "--force-remove", "--", relativePath], { cwd: repoRoot, env });
-			if (entries.length === 0) continue;
-			await this.execGit(["update-index", "-z", "--index-info"], {
-				cwd: repoRoot,
-				env,
-				input: entries.map((entry) => `${entry.mode} ${entry.objectId} ${entry.stage}\t${relativePath}\0`).join(""),
-			});
-		}
+		const first = [...selectedEntries.values()].find((entries) => entries.length)?.[0];
+		await this.writeIndexEntries(repoRoot, selectedEntries, baseHead?.length ?? first?.objectId.length ?? 40, env);
+	}
+
+	/** Return the conflicting path without changing any entry if another
+	 * process staged a different version. */
+	async restoreIndexEntriesIfMatches(
+		repoRoot: string,
+		expected: SelectedEntries,
+		desired: SelectedEntries,
+	): Promise<string | undefined> {
+		return this.withIndexLock(repoRoot, async () => {
+			const current = await this.readSelectedIndexEntries([...expected.keys()], repoRoot);
+			const changes: SelectedEntries = new Map();
+			let hashLength = 40;
+			for (const [path, before] of expected) {
+				if (!indexEntriesEqual(current.get(path) ?? [], before)) return path;
+				const after = desired.get(path) ?? [];
+				if (indexEntriesEqual(before, after)) continue;
+				changes.set(path, after);
+				hashLength = (before[0] ?? after[0])?.objectId.length ?? hashLength;
+			}
+			if (changes.size) await this.writeIndexEntries(repoRoot, changes, hashLength);
+		});
+	}
+
+	// Ask Git for the hooks folder so custom paths and linked worktrees
+	// work. Configured hooks can also exist without any executable here.
+	private async hasCommitHooks(repoRoot: string): Promise<boolean> {
+		const cwd = { cwd: repoRoot, readOnly: true };
+		const [{ stdout: path }, { stdout: configured }] = await Promise.all([
+			this.execGit(["rev-parse", "--git-path", "hooks"], cwd),
+			this.execGit(["config", "--name-only", "--get-regexp", "^hook\\."], { ...cwd, acceptedExitCodes: [1] }),
+		]);
+		if (configured) return true;
+		const names = await readdir(resolve(repoRoot, path.trimEnd())).catch((error: NodeJS.ErrnoException) => {
+			// A hooks path such as /dev/null disables directory hooks.
+			if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+			throw error;
+		});
+		const hooks = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
+		return names.some((name) => hooks.includes(name.toLowerCase()));
 	}
 
 	private async runCommitHook(
@@ -451,7 +591,7 @@ export class GitOperations {
 			return;
 		}
 
-		await this.execGit(["reset", "HEAD", "--", ...uniqueRelativePaths], { cwd: resolvedRepoRoot });
+		await this.updateIndex(["reset", "HEAD", "--", ...uniqueRelativePaths], resolvedRepoRoot);
 	}
 
 	async getIndexEntries(filePath: string): Promise<GitIndexEntry[]> {
@@ -459,41 +599,23 @@ export class GitOperations {
 		if (!context || !(await this.isRepository(context.repoRoot))) {
 			return [];
 		}
-		const { stdout } = await this.execGit(["ls-files", "-s", "-z", "--", context.relativePath], {
-			cwd: context.repoRoot,
-			readOnly: true,
-		});
-		return parseIndexEntries(stdout);
+		const entries = await this.readSelectedIndexEntries([context.relativePath], context.repoRoot);
+		return entries.get(context.relativePath) ?? [];
 	}
 
-	async restoreIndexEntriesIfMatches(
+	async restoreFileIndex(
 		filePath: string,
 		expectedEntries: readonly GitIndexEntry[],
 		restoreEntries: readonly GitIndexEntry[],
 	): Promise<boolean> {
 		const context = await this.getPathContext(filePath);
-		if (!context || !(await this.isRepository(context.repoRoot))) {
-			return false;
-		}
-		const currentEntries = await this.getIndexEntries(filePath);
-		if (!indexEntriesEqual(currentEntries, expectedEntries)) {
-			return false;
-		}
-		if (indexEntriesEqual(currentEntries, restoreEntries)) {
-			return true;
-		}
-
-		const objectIdLength = expectedEntries[0]?.objectId.length ?? restoreEntries[0]?.objectId.length ?? 40;
-		const zeroObjectId = "0".repeat(objectIdLength);
-		const records = [`0 ${zeroObjectId}\t${context.relativePath}\0`];
-		for (const entry of restoreEntries) {
-			records.push(`${entry.mode} ${entry.objectId} ${entry.stage}\t${context.relativePath}\0`);
-		}
-		await this.execGit(["update-index", "-z", "--index-info"], {
-			cwd: context.repoRoot,
-			input: records.join(""),
-		});
-		return true;
+		if (!context || !(await this.isRepository(context.repoRoot))) return false;
+		const conflict = await this.restoreIndexEntriesIfMatches(
+			context.repoRoot,
+			new Map([[context.relativePath, [...expectedEntries]]]),
+			new Map([[context.relativePath, [...restoreEntries]]]),
+		);
+		return !conflict;
 	}
 
 	async retryGitOperation<T>(operation: () => Promise<T>, operationName: string, maxRetries = 3): Promise<T> {
@@ -550,21 +672,86 @@ export class GitOperations {
 		return await this.resolveRepoRoot(cwd);
 	}
 
-	async listWorktreePaths(): Promise<string[]> {
-		if (!(await this.isRepository())) {
-			return [];
-		}
+	/** The file's path inside the project's repository, following symlinks. Null when the file is not in it. */
+	async getRepositoryRelativePath(filePath: string): Promise<string | null> {
+		const repositoryRoot = await this.getRepositoryRoot();
+		return repositoryRoot ? await this.getRelativePathForRepo(filePath, repositoryRoot) : null;
+	}
+
+	/** The GitHub page of a file on the current branch. Null without a GitHub `origin` or a named branch. */
+	async getGitHubFileUrl(repositoryRelativePath: string): Promise<string | null> {
+		const [branch, remoteUrl] = await Promise.all([this.getCurrentBranch(), this.getRemoteUrl("origin")]);
+		return remoteUrl ? buildGitHubFileUrl(remoteUrl, branch, repositoryRelativePath) : null;
+	}
+
+	private async getRemoteUrl(remoteName: string): Promise<string | null> {
 		try {
-			const { stdout } = await this.execGit(["worktree", "list", "--porcelain"], { readOnly: true });
-			return stdout
-				.split("\n")
-				.map((line) => line.trimEnd())
-				.filter((line) => line.startsWith("worktree "))
-				.map((line) => line.slice("worktree ".length))
-				.filter(Boolean);
+			const { stdout } = await this.execGit(["config", "--get", `remote.${remoteName}.url`], { readOnly: true });
+			return stdout.trim() || null;
 		} catch {
-			return [];
+			return null;
 		}
+	}
+
+	async listWorktrees(): Promise<Array<{ path: string; branch?: string; commit: string }>> {
+		if (!(await this.isRepository())) return [];
+		const { stdout } = await this.execGit(["worktree", "list", "--porcelain", "-z"], { readOnly: true });
+		return stdout.split("\0\0").flatMap((record) => {
+			const entries = record.split("\0");
+			const path = entries.find((line) => line.startsWith("worktree "))?.slice(9);
+			const commit = entries.find((line) => line.startsWith("HEAD "))?.slice(5);
+			const branch = entries.find((line) => line.startsWith("branch refs/heads/"))?.slice(18);
+			if (!path || !commit || entries.includes("bare") || entries.some((line) => line.startsWith("prunable")))
+				return [];
+			return [{ path, commit: /^0+$/.test(commit) ? "" : commit, branch }];
+		});
+	}
+
+	/** A repository can join histories which have no older common root. */
+	async commonAncestor(commits: string[]): Promise<string | undefined> {
+		if (commits.length < 2) return commits[0];
+		const { stdout } = await this.execGit(["merge-base", "--octopus", ...commits], {
+			readOnly: true,
+			acceptedExitCodes: [1],
+		});
+		return stdout.trim() || undefined;
+	}
+
+	/** Read-only plumbing for the record reader. All paths are relative to cwd. */
+	async readGit(args: string[], input?: string, cwd = this.projectRoot): Promise<string> {
+		return (await this.execGit(args, { readOnly: true, input, cwd })).stdout;
+	}
+
+	/** A batch is framed by byte length, even when a file contains non-ASCII text or NULs. */
+	async readBlobs(keys: readonly string[]): Promise<Map<string, string>> {
+		const result = new Map<string, string>();
+		if (!keys.length) return result;
+		let bytes: Buffer = Buffer.alloc(0);
+		await this.execGit(["cat-file", "--batch", "--follow-symlinks", "-z"], {
+			input: `${keys.join("\0")}\0`,
+			readOnly: true,
+			bytes: (data) => {
+				bytes = data;
+			},
+		});
+		let offset = 0;
+		for (const key of keys) {
+			// A missing path is echoed verbatim before " missing", including
+			// newlines. A successful response starts with the resolved object ID.
+			const length = key.includes("\n") ? Buffer.byteLength(key) : 0;
+			const echoed = length > 0 && bytes.toString("utf8", offset, offset + length) === key;
+			const end = bytes.indexOf(10, echoed ? offset + length : offset);
+			if (end === -1) throw new Error("Incomplete Git object batch.");
+			const header = bytes.toString("utf8", offset, end);
+			offset = end + 1;
+			if (header.endsWith(" missing") || header.endsWith(" ambiguous")) continue;
+			const size = Number(header.split(" ").at(-1));
+			if (!Number.isSafeInteger(size) || size < 0 || bytes[offset + size] !== 10)
+				throw new Error("Invalid Git object batch.");
+			if (header.includes(" blob ")) result.set(key, bytes.toString("utf8", offset, offset + size));
+			offset += size + 1;
+		}
+		return result;
 	}
 
 	async hasUncommittedChanges(): Promise<boolean> {
@@ -580,10 +767,10 @@ export class GitOperations {
 		return stdout.trim();
 	}
 
-	async fetch(remote = "origin"): Promise<void> {
+	async fetch(remote = "origin", policy?: { force: boolean }): Promise<void> {
 		let fetch = this.fetches.get(remote);
 		if (!fetch) {
-			fetch = this.fetchConfiguredRemote(remote);
+			fetch = this.fetchConfiguredRemote(remote, policy);
 			this.fetches.set(remote, fetch);
 		}
 
@@ -596,7 +783,7 @@ export class GitOperations {
 		}
 	}
 
-	private async fetchConfiguredRemote(remote: string): Promise<void> {
+	private async fetchConfiguredRemote(remote: string, policy?: { force: boolean }): Promise<void> {
 		await this.loadConfigIfNeeded();
 		if (this.config?.remoteOperations === false) {
 			if (process.env.DEBUG) {
@@ -604,64 +791,20 @@ export class GitOperations {
 			}
 			return;
 		}
-		await this.fetchRemote(remote);
-	}
-
-	private async fetchRemote(remote: string): Promise<void> {
-		// Preflight: skip if the requested remote is not configured. Checking for any remote is not
-		// enough: a repository whose only remote is named e.g. "upstream" would still run
-		// `git fetch origin` and fail with exit code 128 on every task read.
-		const hasRequestedRemote = await this.hasRemote(remote);
-		if (!hasRequestedRemote) {
-			// Silently skip fetch. A consolidated warning is shown during init if applicable.
-			return;
-		}
-
-		try {
-			// Background synchronization needs only parent refs. Git owns transport and trust settings.
+		if (this.config?.filesystemOnly || !(await this.hasRemote(remote))) return;
+		const fetch = async () => {
 			await this.execGit(["fetch", remote, "--prune", "--quiet", "--no-recurse-submodules"], {
 				timeoutMs: FETCH_TIMEOUT_MS,
 				env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "Never" },
 			});
-		} catch (error) {
-			// Check if this is a network-related error
-			if (this.isNetworkError(error)) {
-				// Don't show console warnings - let the calling code handle user messaging
-				if (process.env.DEBUG) {
-					console.warn(`Network error details: ${error}`);
-				}
-				return;
-			}
-			// Re-throw non-network errors
-			throw error;
+		};
+		if (policy && remote === "origin") {
+			const directory = (await this.readGit(["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim();
+			return refreshOrigin(directory, policy.force, fetch);
 		}
+		await fetch();
 	}
 
-	private isNetworkError(error: unknown): boolean {
-		if (typeof error === "string") {
-			return this.containsNetworkErrorPattern(error);
-		}
-		if (error instanceof Error) {
-			return this.containsNetworkErrorPattern(error.message);
-		}
-		return false;
-	}
-
-	private containsNetworkErrorPattern(message: string): boolean {
-		const networkErrorPatterns = [
-			"could not resolve host",
-			"connection refused",
-			"network is unreachable",
-			"timeout",
-			"no route to host",
-			"connection timed out",
-			"temporary failure in name resolution",
-			"operation timed out",
-		];
-
-		const lowerMessage = message.toLowerCase();
-		return networkErrorPatterns.some((pattern) => lowerMessage.includes(pattern));
-	}
 	async addAndCommitTaskFile(
 		taskId: string,
 		filePath: string,
@@ -680,46 +823,48 @@ export class GitOperations {
 			return;
 		}
 		const pathForAdd = context?.relativePath ?? relative(this.projectRoot, filePath).replace(/\\/g, "/");
-		const expectedWorkingHash = await this.hashFile(filePath);
-		const initialIndexEntries = await this.getIndexEntries(filePath);
-		let expectedIndexEntries = initialIndexEntries;
-		let lastError: Error | undefined;
+		return this.withIndexLock(repoRoot, async () => {
+			const expectedWorkingHash = await this.hashFile(filePath);
+			const initialIndexEntries = await this.getIndexEntries(filePath);
+			let expectedIndexEntries = initialIndexEntries;
+			let lastError: Error | undefined;
 
-		for (let attempt = 1; attempt <= 3; attempt += 1) {
-			if ((await this.hashFile(filePath)) !== expectedWorkingHash) {
-				throw lastError ?? new Error(`Task file changed before it could be committed: ${filePath}`);
+			for (let attempt = 1; attempt <= 3; attempt += 1) {
+				if ((await this.hashFile(filePath)) !== expectedWorkingHash) {
+					throw lastError ?? new Error(`Task file changed before it could be committed: ${filePath}`);
+				}
+				try {
+					await this.execGit(["add", "--", pathForAdd], { cwd: repoRoot });
+					expectedIndexEntries = await this.getIndexEntries(filePath);
+					onStaged?.(expectedIndexEntries);
+					await this.commitFiles(actionMessages[action], [filePath], repoRoot);
+					return;
+				} catch (error) {
+					lastError = error instanceof Error ? error : new Error(String(error));
+					if (attempt === 3) break;
+					const workingOwned = (await this.hashFile(filePath)) === expectedWorkingHash;
+					const indexOwned = indexEntriesEqual(await this.getIndexEntries(filePath), expectedIndexEntries);
+					if (!workingOwned || !indexOwned) throw lastError;
+					await new Promise((resolve) => setTimeout(resolve, 2 ** (attempt - 1) * 100));
+				}
 			}
-			try {
-				await this.execGit(["add", pathForAdd], { cwd: repoRoot });
-				expectedIndexEntries = await this.getIndexEntries(filePath);
-				onStaged?.(expectedIndexEntries);
-				await this.commitFiles(actionMessages[action], [filePath], repoRoot);
-				return;
-			} catch (error) {
-				lastError = error instanceof Error ? error : new Error(String(error));
-				if (attempt === 3) break;
-				const workingOwned = (await this.hashFile(filePath)) === expectedWorkingHash;
-				const indexOwned = indexEntriesEqual(await this.getIndexEntries(filePath), expectedIndexEntries);
-				if (!workingOwned || !indexOwned) throw lastError;
-				await new Promise((resolve) => setTimeout(resolve, 2 ** (attempt - 1) * 100));
-			}
-		}
 
-		throw new Error(`Git operation 'commit task file ${filePath}' failed after 3 attempts: ${lastError?.message}`);
+			throw new Error(`Git operation 'commit task file ${filePath}' failed after 3 attempts: ${lastError?.message}`);
+		});
 	}
 
 	async stageBacklogDirectory(backlogDir = "backlog"): Promise<string | null> {
 		const context = await this.getPathContext(backlogDir);
 		if (context) {
 			const pathForAdd = context.relativePath === "." ? "." : context.relativePath;
-			await this.execGit(["add", pathForAdd], { cwd: context.repoRoot });
+			await this.updateIndex(["add", "--", pathForAdd], context.repoRoot);
 			return context.repoRoot;
 		}
 		if (!(await this.isRepository())) {
 			return null;
 		}
 
-		await this.execGit(["add", `${backlogDir}/`]);
+		await this.updateIndex(["add", "--", `${backlogDir}/`]);
 		return null;
 	}
 	async stageFileMove(fromPath: string, toPath: string): Promise<string | null> {
@@ -732,73 +877,26 @@ export class GitOperations {
 		const repoRoot = (destination && (await this.resolveRepoRoot(destination.directory))) ?? this.projectRoot;
 		if (!(await this.isRepository(repoRoot))) return null;
 
-		const oldName = this.normalizeGitPath(relative(repoRoot, source?.path ?? from));
-		const newName = this.normalizeGitPath(relative(repoRoot, destination?.path ?? to));
-		if (oldName !== newName && oldName.toLowerCase() === newName.toLowerCase()) {
-			// On a case-insensitive disk the old spelling still opens the new file. Remove
-			// its exact index entry first so Git can stage the new spelling.
-			await this.execGit(["update-index", "--force-remove", "--", oldName], { cwd: repoRoot });
-		} else if ((await this.getIndexEntries(fromPath)).length > 0) {
-			await this.execGit(["add", "--all", "--", oldName], { cwd: repoRoot });
-		}
+		return this.withIndexLock(repoRoot, async () => {
+			const oldName = this.normalizeGitPath(relative(repoRoot, source?.path ?? from));
+			const newName = this.normalizeGitPath(relative(repoRoot, destination?.path ?? to));
+			const paths = [newName];
+			if (oldName !== newName && oldName.toLowerCase() === newName.toLowerCase()) {
+				// On a case-insensitive disk the old spelling still opens the new file. Remove
+				// its exact index entry first so Git can stage the new spelling.
+				await this.execGit(["update-index", "--force-remove", "--", oldName], { cwd: repoRoot });
+			} else {
+				const previous = await this.readSelectedIndexEntries([oldName], repoRoot);
+				if (previous.get(oldName)?.length) paths.push(oldName);
+			}
 
-		// Always stage the new file location
-		await this.execGit(["add", "--", newName], { cwd: repoRoot });
-		return repoRoot === this.projectRoot ? null : repoRoot;
+			await this.execGit(["--literal-pathspecs", "add", "--all", "--", ...paths], { cwd: repoRoot });
+			return repoRoot === this.projectRoot ? null : repoRoot;
+		});
 	}
 
-	async listRemoteBranches(remote = "origin"): Promise<string[]> {
-		try {
-			// Fast-path: if no remotes, return empty
-			if (!(await this.hasAnyRemote())) return [];
-			const { stdout } = await this.execGit(["branch", "-r", "--format=%(refname:short)"], { readOnly: true });
-			return stdout
-				.split("\n")
-				.map((l) => l.trim())
-				.filter(Boolean)
-				.filter((branch) => branch.startsWith(`${remote}/`))
-				.map((branch) => branch.substring(`${remote}/`.length));
-		} catch {
-			// If remote doesn't exist or other error, return empty array
-			return [];
-		}
-	}
-
-	/**
-	 * List remote branches that have been active within the specified days
-	 * Much faster than listRemoteBranches for filtering old branches
-	 */
-	async listRecentRemoteBranches(daysAgo: number, remote = "origin"): Promise<string[]> {
-		try {
-			// Fast-path: if no remotes, return empty
-			if (!(await this.hasAnyRemote())) return [];
-			const { stdout } = await this.execGit(
-				["for-each-ref", "--format=%(refname:short)|%(committerdate:iso8601)", `refs/remotes/${remote}`],
-				{ readOnly: true },
-			);
-			const since = Date.now() - daysAgo * 24 * 60 * 60 * 1000;
-			return (
-				stdout
-					.split("\n")
-					.map((l) => l.trim())
-					.filter(Boolean)
-					.map((line) => {
-						const [ref, iso] = line.split("|");
-						return { ref, t: Date.parse(iso || "") };
-					})
-					.filter((x) => Number.isFinite(x.t) && x.t >= since && x.ref)
-					.map((x) => x.ref?.replace(`${remote}/`, ""))
-					// Filter out invalid/ambiguous entries that would normalize to empty or "origin"
-					.filter((b): b is string => Boolean(b))
-					.filter((b) => b !== "HEAD" && b !== remote && b !== `${remote}`)
-			);
-		} catch {
-			return [];
-		}
-	}
-
-	async listRecentBranches(daysAgo: number): Promise<string[]> {
-		return (await this.listRecentBranchTips(daysAgo)).map((tip) => tip.name);
+	get includeRemoteBranches(): boolean {
+		return this.config?.remoteOperations !== false;
 	}
 
 	/**
@@ -807,92 +905,25 @@ export class GitOperations {
 	 */
 	async listRecentBranchTips(daysAgo: number): Promise<GitBranchTip[]> {
 		await this.loadConfigIfNeeded();
-		if (this.config?.filesystemOnly) {
-			return [];
+		if (!(await this.isRepository())) return [];
+		const since = getBranchHistoryCutoff(daysAgo)?.getTime() ?? 0;
+		const refs = ["refs/heads"];
+		if (this.includeRemoteBranches) refs.push("refs/remotes/origin");
+		const stdout = await this.readGit([
+			"for-each-ref",
+			"--format=%(HEAD)%00%(refname)%00%(objectname)%00%(committerdate:unix)%00%(symref)%00%(tree)",
+			...refs,
+		]);
+		const tips: GitBranchTip[] = [];
+		for (const line of stdout.split("\n")) {
+			const [head, ref, commit, seconds, symbolic, tree] = line.split("\0");
+			const timestamp = Number(seconds) * 1000;
+			const current = head === "*";
+			if (!ref || !commit || symbolic || !Number.isFinite(timestamp) || (!current && timestamp < since)) continue;
+			const name = ref.replace(/^refs\/(?:heads|remotes)\//, "");
+			tips.push({ name, ref, commit, current, tree, timestamp });
 		}
-		try {
-			const since = Date.now() - daysAgo * 24 * 60 * 60 * 1000;
-
-			// Build refs to check based on remoteOperations config
-			const refs = ["refs/heads"];
-			if (this.config?.remoteOperations !== false) {
-				refs.push("refs/remotes/origin");
-			}
-
-			// Get local and remote branches with commit dates
-			const { stdout } = await this.execGit(
-				["for-each-ref", "--format=%(HEAD)%00%(refname:short)%00%(objectname)%00%(committerdate:unix)", ...refs],
-				{ readOnly: true },
-			);
-
-			return stdout
-				.split("\n")
-				.map((line) => line.trim())
-				.filter(Boolean)
-				.map((line) => {
-					const [head, name, commit, timestamp] = line.split("\0");
-					return { name, commit, current: head === "*", timestamp: Number(timestamp) * 1000 };
-				})
-				.filter(
-					(entry): entry is GitBranchTip & { timestamp: number } =>
-						Boolean(entry.name && entry.commit) &&
-						entry.name !== "origin/HEAD" &&
-						Number.isFinite(entry.timestamp) &&
-						(entry.current || entry.timestamp >= since),
-				)
-				.map(({ name, commit, current }) => ({ name, commit, current }))
-				.sort((left, right) => left.name.localeCompare(right.name));
-		} catch {
-			// Fallback to all branches if the command fails
-			const branches = await this.listAllBranches();
-			const currentBranch = await this.getCurrentBranch();
-			const tips = await Promise.all(
-				branches.map(async (name) => {
-					const commit = await this.resolveCommit(name);
-					return commit ? { name, commit, current: name === currentBranch } : null;
-				}),
-			);
-			return tips
-				.filter((tip): tip is GitBranchTip => tip !== null)
-				.sort((left, right) => left.name.localeCompare(right.name));
-		}
-	}
-
-	async listLocalBranches(): Promise<string[]> {
-		if (!(await this.isRepository())) {
-			return [];
-		}
-		try {
-			const { stdout } = await this.execGit(["branch", "--format=%(refname:short)"], { readOnly: true });
-			return stdout
-				.split("\n")
-				.map((l) => l.trim())
-				.filter(Boolean);
-		} catch {
-			return [];
-		}
-	}
-
-	async listAllBranches(_remote = "origin"): Promise<string[]> {
-		if (!(await this.isRepository())) {
-			return [];
-		}
-		try {
-			// Use -a flag only if remote operations are enabled
-			const branchArgs =
-				this.config?.remoteOperations === false
-					? ["branch", "--format=%(refname:short)"]
-					: ["branch", "-a", "--format=%(refname:short)"];
-
-			const { stdout } = await this.execGit(branchArgs, { readOnly: true });
-			return stdout
-				.split("\n")
-				.map((l) => l.trim())
-				.filter(Boolean)
-				.filter((b) => !b.includes("HEAD"));
-		} catch {
-			return [];
-		}
+		return tips.sort((a, b) => a.name.localeCompare(b.name) || (a.ref ?? "").localeCompare(b.ref ?? ""));
 	}
 
 	/**
@@ -930,25 +961,20 @@ export class GitOperations {
 		}
 	}
 
-	async listFilesInTree(ref: string, path: string): Promise<string[]> {
-		if (!(await this.isRepository())) {
-			return [];
-		}
-		const { stdout } = await this.execGit(["ls-tree", "-r", "--name-only", "-z", ref, "--", path], { readOnly: true });
-		return stdout.split("\0").filter(Boolean);
-	}
-
 	/**
 	 * The blob id of every file under `path` in `ref`'s tree, by path. One `ls-tree` per tree,
 	 * so a caller can tell a copy identical to one it already holds from a changed one without
 	 * reading either.
 	 */
-	async listTreeBlobs(ref: string, path: string): Promise<Map<string, GitTreeBlob>> {
+	async listTreeBlobs(ref: string, path: string | string[]): Promise<Map<string, GitTreeBlob>> {
 		const blobs = new Map<string, GitTreeBlob>();
 		if (!(await this.isRepository())) {
 			return blobs;
 		}
-		const { stdout } = await this.execGit(["ls-tree", "-r", "-z", ref, "--", path], { readOnly: true });
+		const { stdout } = await this.execGit(
+			["ls-tree", "-r", "-z", ref, "--", ...(Array.isArray(path) ? path : [path])],
+			{ readOnly: true },
+		);
 		for (const record of stdout.split("\0")) {
 			const tab = record.indexOf("\t");
 			if (tab < 0) continue;
@@ -957,6 +983,18 @@ export class GitOperations {
 			blobs.set(record.slice(tab + 1), { id: oid, isSymlink: mode === "120000" });
 		}
 		return blobs;
+	}
+
+	/** Find the current names of missing project files, using only renames reported by Git. */
+	async renamedFiles(paths: string[]): Promise<string[]> {
+		if (!paths.length || !(await this.isRepository())) return [];
+		const flags = ["--relative", "--find-renames", "--diff-filter=RD", "--name-status", "-z"];
+		const [staged, history] = await Promise.all([
+			this.execGit(["diff", "--cached", ...flags, "HEAD"], { readOnly: true }),
+			this.execGit(["log", "--first-parent", "--format=", ...flags], { readOnly: true }),
+		]);
+		const moves = fileMoves(staged.stdout + history.stdout);
+		return paths.map((file) => moves.get(file)).filter((file): file is string => file !== undefined);
 	}
 
 	async hashFile(filePath: string): Promise<string | null> {
@@ -976,153 +1014,6 @@ export class GitOperations {
 			return null;
 		}
 	}
-	/** Read a project-relative path, as returned by the tree and history listings. */
-	async showFile(ref: string, filePath: string, followSymlink = false): Promise<string> {
-		if (!(await this.isRepository())) {
-			return "";
-		}
-		if (followSymlink) {
-			// Git follows the link inside this commit. A missing or out-of-tree target has no blob.
-			const { stdout } = await this.execGit(["cat-file", "--batch", "--follow-symlinks", "-z"], {
-				readOnly: true,
-				input: `${ref}:./${filePath}\0`,
-			});
-			const headerEnd = stdout.indexOf("\n");
-			if (!/^[0-9a-f]+ blob \d+$/.test(stdout.slice(0, headerEnd))) return "";
-			return stdout.slice(headerEnd + 1, -1);
-		}
-		const { stdout } = await this.execGit(["show", `${ref}:./${filePath}`], { readOnly: true });
-		return stdout;
-	}
-
-	/**
-	 * Resolve a ref (branch name, tag, remote-tracking ref, ...) to its immutable
-	 * commit SHA. Returns null when the ref cannot be resolved.
-	 *
-	 * Used to pin cross-branch task hydration to a fixed commit: the task index is
-	 * built (ls-tree) and the content fetched (git show) in two separate steps that
-	 * can be seconds apart on large repos. If the branch is deleted, renamed or moved
-	 * in between, `git show <branch>:<path>` fails ("failed to stat ...") and the task
-	 * is silently dropped. Resolving the SHA up front and hydrating via
-	 * `git show <sha>:<path>` makes the second step immune to ref movement.
-	 */
-	async resolveCommit(ref: string): Promise<string | null> {
-		if (!(await this.isRepository())) {
-			return null;
-		}
-		try {
-			const { stdout } = await this.execGit(
-				["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
-				{
-					readOnly: true,
-				},
-			);
-			const sha = stdout.trim();
-			return sha || null;
-		} catch {
-			return null;
-		}
-	}
-	/**
-	 * Build a map of file -> last modified date for all files in a directory in one git log pass
-	 * Much more efficient than individual getFileLastModifiedTime calls
-	 * Returns a Map of filePath -> Date
-	 */
-	async getBranchLastModifiedMap(ref: string, dir: string, since?: number | Date): Promise<Map<string, Date>> {
-		const out = new Map<string, Date>();
-		if (!(await this.isRepository())) {
-			return out;
-		}
-
-		// Build args with optional --since filter
-		const args = [
-			"log",
-			"--pretty=format:%ct%x00", // Unix timestamp + NUL for bulletproof parsing
-			"--name-only",
-			"--relative", // Match ls-tree paths when the project is nested in the repository.
-			"-z", // Null-delimited for safety
-		];
-
-		if (typeof since === "number" && since) {
-			args.push(`--since=${since}.days`);
-		} else if (since instanceof Date) {
-			args.push(`--since=@${Math.floor(since.getTime() / 1000)}`);
-		}
-
-		args.push(ref, "--", dir);
-
-		// Null-delimited to be safe with filenames
-		const { stdout } = await this.execGit(args, { readOnly: true });
-
-		// Parse null-delimited output
-		// Format is: timestamp\0 file1\0 file2\0 ... timestamp\0 file1\0 ...
-		const parts = stdout.split("\0").filter(Boolean);
-		let i = 0;
-
-		while (i < parts.length) {
-			const timestampStr = parts[i]?.trim();
-			if (timestampStr && /^\d+$/.test(timestampStr)) {
-				// This is a timestamp, files follow until next timestamp
-				const epoch = Number(timestampStr);
-				const date = new Date(epoch * 1000);
-				i++;
-
-				// Process files until we hit another timestamp or end
-				// Check if next part looks like a timestamp (digits only)
-				while (i < parts.length && parts[i] && !/^\d+$/.test(parts[i]?.trim() || "")) {
-					const file = parts[i]?.trim();
-					// First time we see a file is its last modification
-					if (file && !out.has(file)) {
-						out.set(file, date);
-					}
-					i++;
-				}
-			} else {
-				// Skip unexpected content
-				i++;
-			}
-		}
-
-		return out;
-	}
-
-	async getFileLastModifiedBranch(filePath: string): Promise<string | null> {
-		if (!(await this.isRepository())) {
-			return null;
-		}
-		try {
-			// Get the hash of the last commit that touched the file
-			const { stdout: commitHash } = await this.execGit(["log", "-1", "--format=%H", "--", filePath], {
-				readOnly: true,
-			});
-			if (!commitHash) return null;
-
-			// Find all branches that contain this commit
-			const { stdout: branches } = await this.execGit([
-				"branch",
-				"-a",
-				"--contains",
-				commitHash.trim(),
-				"--format=%(refname:short)",
-			]);
-
-			if (!branches) return "main"; // Default to main if no specific branch found
-
-			// Prefer non-remote branches and 'main' or 'master'
-			const branchList = branches
-				.split("\n")
-				.map((b) => b.trim())
-				.filter(Boolean);
-			const mainBranch = branchList.find((b) => b === "main" || b === "master");
-			if (mainBranch) return mainBranch;
-
-			const nonRemote = branchList.find((b) => !b.startsWith("remotes/"));
-			return nonRemote || branchList[0] || "main";
-		} catch {
-			return null;
-		}
-	}
-
 	private async execGit(
 		args: string[],
 		options?: {
@@ -1132,13 +1023,14 @@ export class GitOperations {
 			env?: NodeJS.ProcessEnv;
 			acceptedExitCodes?: readonly number[];
 			timeoutMs?: number;
+			bytes?: (bytes: Buffer) => void;
 		},
 	): Promise<{ stdout: string; stderr: string }> {
 		// Use Bun.spawn so we can explicitly control stdio behaviour on Windows. When running
 		// under the MCP stdio transport, delegating to git with inherited stdin can deadlock.
 		const env = {
 			...process.env,
-			...(options?.readOnly ? { GIT_OPTIONAL_LOCKS: "0" } : {}),
+			...(options?.readOnly ? { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" } : {}),
 		} as Record<string, string>;
 		for (const [key, value] of Object.entries(options?.env ?? {})) {
 			// Replace only explicitly overridden names; preserve unrelated environment
@@ -1172,12 +1064,14 @@ export class GitOperations {
 				output += decoder.decode(value, { stream: true });
 			}
 		};
+		// Start draining both pipes before feeding a large batch. Git may fill stdout
+		// before it has consumed all of stdin.
+		const stdoutText = options?.bytes && stdoutReader ? readBytes(stdoutReader, options.bytes) : readAll(stdoutReader);
+		const completion = Promise.all([subprocess.exited, stdoutText, readAll(stderrReader)]);
 		if (options?.input !== undefined && subprocess.stdin) {
 			subprocess.stdin.write(options.input);
 			await subprocess.stdin.end();
 		}
-
-		const completion = Promise.all([subprocess.exited, readAll(stdoutReader), readAll(stderrReader)]);
 		const killDirectly = () => {
 			try {
 				subprocess.kill("SIGKILL");
@@ -1241,7 +1135,9 @@ export class GitOperations {
 		const [exitCode, stdout, stderr] = result;
 
 		if (exitCode !== 0 && !options?.acceptedExitCodes?.includes(exitCode)) {
-			throw new Error(`Git command failed (exit code ${exitCode}): git ${args.join(" ")}\n${stderr}`);
+			throw new Error(
+				withoutUrlCredentials(`Git command failed (exit code ${exitCode}): git ${args.join(" ")}\n${stderr}`),
+			);
 		}
 
 		return { stdout, stderr };
@@ -1278,6 +1174,7 @@ export class GitOperations {
 		try {
 			const { stdout } = await this.execGit(["rev-parse", "--show-toplevel"], { readOnly: true, cwd: startDir });
 			const root = stdout.trim();
+			if (root) this.repositories.add(resolve(startDir));
 			return root.length > 0 ? root : null;
 		} catch {
 			return null;

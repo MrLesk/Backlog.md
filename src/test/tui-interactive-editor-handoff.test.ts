@@ -96,17 +96,17 @@ if (input.isTTY && typeof input.setRawMode === "function") {
 }
 input.resume();
 input.on("data", (chunk) => {
-	if (!keyLogFile) {
-		return;
+	if (keyLogFile) {
+		const bytes = Array.from(chunk.values());
+		appendFileSync(keyLogFile, \`DATA:\${bytes.join(",")}\\n\`);
 	}
-	const bytes = Array.from(chunk.values());
-	appendFileSync(keyLogFile, \`DATA:\${bytes.join(",")}\\n\`);
+	// Quit on "q" like a real editor, not on a timer: a timer races the
+	// script's next key, which must reach Backlog after the editor has closed.
+	if (chunk.includes("q")) {
+		process.exit(0);
+	}
 });
 process.stdout.write("__EDITOR_READY__\\n");
-
-setTimeout(() => {
-	process.exit(0);
-}, 1200);
 `,
 	);
 
@@ -164,14 +164,26 @@ expect {
 	-re {__EDITOR_READY__} {}
 	timeout { exit 92 }
 }
+# Keep a checkout update in progress until after quit. Backlog must
+# receive the key after the editor exits, and finish saving before exit.
+if {"${options.scenario}" eq "board"} { close [open .git/index.lock {WRONLY CREAT EXCL}] }
 send -- "\\033\\[A"
 sleep 0.2
+# The first q closes the editor. The second q quits Backlog once its save
+# has finished.
 send -- "q"
 sleep 1.0
 send -- "q"
 sleep 2.0
 send -- "\\003"
-expect eof
+if {"${options.scenario}" eq "board"} {
+	sleep 0.15
+	file delete .git/index.lock
+}
+expect {
+	eof {}
+	timeout { exit 93 }
+}
 set wait_status [wait]
 set exit_code [lindex $wait_status 3]
 exit $exit_code
@@ -497,6 +509,7 @@ exit $exit_code
 	const transcript = await Bun.file(transcriptPath)
 		.text()
 		.catch(() => "(no transcript captured)");
+	const saved = await core.fs.listTasks();
 	await safeCleanup(testDir);
 
 	if (![0, 130].includes(exitCode)) {
@@ -504,6 +517,10 @@ exit $exit_code
 			`Interactive navigation after edit failed.\nExit code: ${exitCode}\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}\nTranscript: ${transcriptPath}\nTranscript contents:\n${transcript}\n`,
 		);
 	}
+	// A fast quit must wait for the second save, even when both edits
+	// are followed immediately by navigation.
+	const edited = saved.filter((task) => task.rawContent?.includes("Edited in interactive TUI test"));
+	expect(edited.map((task) => task.id).sort()).toEqual(["TASK-1", "TASK-2"]);
 	return { transcriptPath };
 }
 
@@ -528,7 +545,7 @@ describe("interactive TUI editor handoff", () => {
 			scenario: "board",
 			cliArgs: ["board"],
 			taskTitle: "Board interactive editor task",
-			readyPattern: "Interactive board - Board",
+			readyPattern: "Interactive board - Kanban",
 		});
 
 		expect(result.editorMarker).toContain("started");

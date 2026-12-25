@@ -1,6 +1,56 @@
+import { writeSync } from "node:fs";
 import { platform } from "node:os";
 import { basename, isAbsolute } from "node:path";
 import type { BacklogConfig } from "../types/index.ts";
+
+export interface EditorScreen {
+	program: {
+		input?: NodeJS.EventEmitter & { setRawMode?(enabled: boolean): void };
+		mouseEnabled?: boolean;
+		enableMouse(): void;
+		pause?: () => (() => void) | undefined;
+		flush?: () => void;
+		put?: {
+			keypad_local?: () => void;
+			keypad_xmit?: () => void;
+		};
+	};
+	leave(): void;
+	enter(): void;
+	render(): void;
+}
+
+/** Give the editor the terminal until the view can accept input again. A
+ * confirmation may need the screen back before the edit finishes. */
+export function releaseTerminalForEditor(screen: EditorScreen) {
+	const { program } = screen;
+	// leave() turns off mouse reporting. enter() does not restore it.
+	const mouseWasEnabled = program.mouseEnabled === true;
+	screen.leave();
+	program.put?.keypad_local?.();
+	program.flush?.();
+	// Reset formatting, cursor visibility, cursor keys and numeric keypad.
+	writeSync(1, "\u001b[0m\u001b[?25h\u001b[?1l\u001b>");
+	const resume = program.pause?.();
+	let restored = false;
+	return {
+		// Keep the stream paused until the screen is ready. In normal
+		// terminal mode Ctrl+C would discard any keys typed during the save.
+		bufferInput() {
+			program.input?.setRawMode?.(true);
+		},
+		restore() {
+			if (restored) return;
+			restored = true;
+			resume?.();
+			screen.enter();
+			if (mouseWasEnabled) program.enableMouse();
+			program.put?.keypad_xmit?.();
+			program.flush?.();
+			screen.render();
+		},
+	};
+}
 
 /**
  * Get the default editor based on the operating system
@@ -71,18 +121,18 @@ export async function isEditorAvailable(
 	}
 }
 
-/**
- * Open a file in the editor
- */
+/** Wait for the edit to finish before the terminal reads or removes the file. */
 export async function openInEditor(filePath: string, config?: BacklogConfig | null): Promise<boolean> {
 	const editor = resolveEditor(config).command;
 
 	try {
 		const [command, ...args] = editorCommand(editor);
 
-		// Use Bun.spawn with explicit stdio inheritance for interactive editors
-		// Interactive editors like vim/neovim require direct access to stdin/stdout/stderr
-		// to properly render their UI and receive user input
+		// Rider's launcher otherwise exits as soon as the window opens.
+		if (programName(command).toLowerCase() === "rider" && !args.includes("--wait") && !args.includes("-w")) {
+			args.unshift("--wait");
+		}
+
 		const subprocess = Bun.spawn([command, ...args, filePath], {
 			stdin: "inherit",
 			stdout: "inherit",

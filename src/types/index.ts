@@ -1,4 +1,6 @@
 export type TaskStatus = string;
+/** Which list owns a task. A task in its final workflow status can still be active on the board. */
+export type TaskRecordState = "active" | "completed" | "archived";
 
 /**
  * How a multi-label filter is combined. Interactive multi-select pickers use "any" so adding a
@@ -16,6 +18,7 @@ export enum EntityType {
 	Draft = "draft",
 	Document = "document",
 	Decision = "decision",
+	Milestone = "milestone",
 }
 
 // Structured Acceptance Criterion (domain-level)
@@ -60,7 +63,68 @@ export interface TaskCommentInput {
 	createdDate?: string;
 }
 
+export const TASK_FIELDS = ["status", "assignee", "labels", "content"] as const;
+export type TaskField = (typeof TASK_FIELDS)[number];
+export type TaskFieldTimes = Partial<Record<TaskField, string>>;
+
+/** Checklist items by their 1-based number in the list as the command saved it. A later removal renumbers the list. */
+export interface ChecklistItemNumbers {
+	/** Acceptance criteria. */
+	ac?: number[];
+	/** Definition of Done items. */
+	dod?: number[];
+}
+
+/**
+ * One Backlog command that put a task on the board or changed its status or checkboxes. The rules
+ * that write entries live in `src/core/workflow-history.ts`. An entry never names who ran the command.
+ */
+export interface WorkflowHistoryEntry {
+	/** When the command saved the task, UTC to the second. */
+	at: string;
+	/**
+	 * The status before a status change. Absent when the task entered the board (created, or promoted
+	 * from a draft) and on entries that only change checkboxes.
+	 */
+	from?: string;
+	/** The status after the change. Present only when the status changed or the task entered the board. */
+	status?: string;
+	checked?: ChecklistItemNumbers;
+	unchecked?: ChecklistItemNumbers;
+}
+
+export interface RecordSource {
+	revision?: string;
+	branch: string;
+	commit?: string;
+	worktree?: string;
+	path: string;
+}
+
+export interface SourceDependency {
+	id: string;
+	status: TaskStatus;
+	archived: boolean;
+}
+
 export interface Task {
+	/** Display values on browser rows. Body sections are available on a single-record read. */
+	rowSummary?: {
+		commentCount: number;
+		acceptance: { checked: number; total: number } | null;
+		/** Whether finishing the task needs a confirmation. See `hasUncheckedItems` in `src/core/task-completion.ts`. */
+		hasUncheckedItems: boolean;
+		openQuestion?: { question: Pick<TaskQuestion, "index" | "createdDate" | "body">; more: number };
+		completionLine?: string;
+	};
+	/** Status in the source that declares the dependency. A null value means missing or ambiguous. */
+	sourceDependencies?: Record<string, SourceDependency | null>;
+	/** Only explicit changes are written to Markdown. Resolved views may also carry inferred times. */
+	fieldUpdatedAt?: TaskFieldTimes;
+	/** Present only on a view, never copied to a Markdown file. */
+	fieldSources?: Partial<Record<TaskField, RecordSource>>;
+	/** Local dependency facts when the displayed version differs. Null means no local file. */
+	checkoutDependency?: Pick<Task, "id" | "title" | "status" | "dependencies"> | null;
 	id: string;
 	title: string;
 	status: TaskStatus;
@@ -74,8 +138,11 @@ export interface Task {
 	dependencies: string[];
 	references?: string[];
 	documentation?: string[];
+	decisions?: string[];
 	modifiedFiles?: string[];
 	readonly rawContent?: string; // Raw markdown content without frontmatter (read-only: do not modify directly)
+	/** Store rows keep the original Markdown. Use taskWithDetails before reading or editing its deferred sections. */
+	readonly bodyDeferred?: true;
 	description?: string;
 	implementationPlan?: string;
 	implementationNotes?: string;
@@ -93,8 +160,6 @@ export interface Task {
 	priority?: string;
 	/** Semantic task type (e.g. bug, feature). Allowed values come from config `types` (defaults to DEFAULT_TASK_TYPES); absent means untyped. */
 	type?: string;
-	/** Monorepo project/component this task belongs to. Allowed values come from config `projects`; absent config means the field is unusable. */
-	project?: string;
 	branch?: string;
 	ordinal?: number;
 	filePath?: string;
@@ -105,6 +170,11 @@ export interface Task {
 	source?: "local" | "remote" | "archived" | "local-branch";
 	/** Optional per-task callback command to run on status change (overrides global config) */
 	onStatusChange?: string;
+	/**
+	 * Stored as `workflow_history`, oldest first; absent when nothing was recorded. A task shown from
+	 * several branches lists the entries of every copy, but a save keeps only its own file's entries.
+	 */
+	workflowHistory?: WorkflowHistoryEntry[];
 }
 
 export interface MilestoneBucket {
@@ -143,13 +213,13 @@ export function isReadOnlyTask(task: Task): boolean {
 }
 
 export interface TaskCreateInput {
+	force?: boolean;
 	title: string;
 	dueDate?: string;
 	description?: string;
 	status?: TaskStatus;
 	priority?: string;
 	type?: string;
-	project?: string;
 	ordinal?: number;
 	milestone?: string;
 	labels?: string[];
@@ -157,6 +227,7 @@ export interface TaskCreateInput {
 	dependencies?: string[];
 	references?: string[];
 	documentation?: string[];
+	decisions?: string[];
 	modifiedFiles?: string[];
 	parentTaskId?: string;
 	implementationPlan?: string;
@@ -169,6 +240,8 @@ export interface TaskCreateInput {
 }
 
 export interface TaskUpdateInput {
+	force?: boolean;
+	takeOver?: string;
 	expectedRevision?: string;
 	title?: string;
 	dueDate?: string | null;
@@ -176,7 +249,6 @@ export interface TaskUpdateInput {
 	status?: TaskStatus;
 	priority?: string;
 	type?: string;
-	project?: string | null;
 	milestone?: string | null;
 	labels?: string[];
 	addLabels?: string[];
@@ -192,7 +264,12 @@ export interface TaskUpdateInput {
 	documentation?: string[];
 	addDocumentation?: string[];
 	removeDocumentation?: string[];
+	decisions?: string[];
+	addDecisions?: string[];
+	removeDecisions?: string[];
 	modifiedFiles?: string[];
+	addModifiedFiles?: string[];
+	removeModifiedFiles?: string[];
 	implementationPlan?: string;
 	appendImplementationPlan?: string[];
 	clearImplementationPlan?: boolean;
@@ -226,7 +303,6 @@ export interface TaskListFilter {
 	assignee?: string;
 	unassigned?: boolean;
 	priority?: string;
-	project?: string | string[];
 	milestone?: string;
 	parentTaskId?: string;
 	labels?: string[];
@@ -244,6 +320,8 @@ export interface DecisionCreateInput {
 }
 
 export interface DecisionUpdateInput {
+	/** The revision the caller read. The update is refused when the file has another one by now. */
+	expectedRevision?: string;
 	title?: string;
 	status?: string;
 	/** Empty text clears the replacement link; omission preserves it. */
@@ -255,11 +333,22 @@ export interface DecisionUpdateInput {
 }
 
 export interface DecisionSourceQuestion {
+	projectId?: string;
 	taskId: string;
 	index: number;
 }
 
+export interface PendingPromotion {
+	sourceHash: string;
+	sourceFile: string;
+	/** Project-relative file names and their expected contents after rewriting links, for Git retries. */
+	linkHashes?: Record<string, string>;
+}
+
 export interface Decision {
+	/** Revision of the file read or written; conditional edits use it, and Markdown never stores it. */
+	revision?: string;
+	recordSource?: RecordSource;
 	/** Shared with the answered question when its project decision is published. */
 	promotionId?: string;
 	/** The task answer that originated this decision, if it was promoted. */
@@ -268,7 +357,7 @@ export interface Decision {
 	sourceProject?: string;
 	sourceDecisionId?: string;
 	/** Source revision present on the destination between publishing a workspace move and consuming the project file. */
-	pendingPromotion?: { sourceHash: string; sourceFile: string };
+	pendingPromotion?: PendingPromotion;
 	id: string;
 	title: string;
 	date: string;
@@ -294,6 +383,11 @@ export interface Milestone {
 	id: string;
 	title: string;
 	dueDate?: string;
+	/**
+	 * Only for a milestone of a workspace: the project milestones it is linked to, as `web::m-1`. The project
+	 * keys are those of the workspace that owns this milestone. See src/core/milestone-links.ts.
+	 */
+	projectMilestones?: string[];
 	description: string;
 	readonly rawContent: string; // Raw markdown content without frontmatter
 }
@@ -316,20 +410,28 @@ export interface ContentRecord {
 	archived?: boolean;
 }
 
-export const DOCUMENT_TYPE_VALUES = ["readme", "guide", "specification", "other"] as const;
-export type DocumentType = (typeof DOCUMENT_TYPE_VALUES)[number];
-
-export type ManagedDocument = DocumentFields & { kind?: "managed"; id: string; path?: string };
+export type ManagedDocument = DocumentFields & {
+	kind?: "managed";
+	id: string;
+	path?: string;
+	sourceProject?: string;
+	sourceDocumentId?: string;
+	pendingPromotion?: PendingPromotion;
+};
 export type MarkdownDocumentFile = DocumentFields & { kind: "file"; id: ""; path: string };
 export type Document = ManagedDocument | MarkdownDocumentFile;
 
 interface DocumentFields {
+	/** Revision of the file read or written; conditional edits use it, and Markdown never stores it. */
+	revision?: string;
+	recordSource?: RecordSource;
+	/** Excluded files still own their IDs on disk. */
+	excludedFromBacklog?: boolean;
 	title: string;
-	type: DocumentType;
 	createdDate: string;
 	updatedDate?: string;
 	rawContent: string; // Raw markdown content without frontmatter
-	tags?: string[];
+	labels?: string[];
 	// Web UI specific fields
 	name?: string;
 	lastModified?: string;
@@ -343,9 +445,8 @@ interface DocumentFields {
 export interface DocumentCreateInput {
 	title: string;
 	content?: string;
-	type?: Document["type"];
 	path?: string;
-	tags?: string[];
+	labels?: string[];
 }
 
 export type DocumentSelectorKind = "managed" | "file";
@@ -353,11 +454,122 @@ export type DocumentSelectorKind = "managed" | "file";
 export interface DocumentUpdateInput {
 	id: string;
 	selectorKind?: DocumentSelectorKind;
+	/** The revision the caller read. The update is refused when the file has another one by now. */
+	expectedRevision?: string;
 	content?: string;
+	clearContent?: boolean;
 	title?: string;
-	type?: Document["type"];
 	path?: string | null;
-	tags?: string[];
+	labels?: string[];
+	addLabels?: string[];
+	removeLabels?: string[];
+}
+
+export interface DecisionCapabilities {
+	canEdit: boolean;
+	canAccept: boolean;
+	canReject: boolean;
+	canSupersede: boolean;
+	canArchive: boolean;
+	canRestore: boolean;
+	canDelete: boolean;
+	acceptedStatus?: string;
+	rejectedStatus?: string;
+	supersededStatus?: string;
+}
+
+export interface DocumentCapabilities {
+	canEdit: boolean;
+	canEditMetadata: boolean;
+	canAdopt: boolean;
+	canArchive: boolean;
+	canRestore: boolean;
+	canDelete: boolean;
+}
+
+export interface LinkedTaskSummary {
+	id: string;
+	title: string;
+	status: string;
+	relation: "explicit" | "origin" | "mention";
+}
+
+export interface LinkedDocumentSummary {
+	id: string;
+	selector: string;
+	title: string;
+	path?: string;
+	archived?: boolean;
+}
+
+export interface LinkedDecisionSummary {
+	id: string;
+	title: string;
+	status: string;
+	archived?: boolean;
+}
+
+export interface RecordBacklinks {
+	tasks: LinkedTaskSummary[];
+	documents: LinkedDocumentSummary[];
+	decisions: LinkedDecisionSummary[];
+}
+
+export interface DecisionLineage {
+	supersedes: LinkedDecisionSummary[];
+	supersededBy?: LinkedDecisionSummary;
+	activeSuccessor?: LinkedDecisionSummary;
+}
+
+export interface DecisionDetail {
+	decision: Decision;
+	capabilities: DecisionCapabilities;
+	lineage: DecisionLineage;
+	referencedBy: RecordBacklinks;
+}
+
+export interface DocumentDetail {
+	document: Document;
+	capabilities: DocumentCapabilities;
+	referencedBy: RecordBacklinks;
+}
+
+export interface TaskDecisionNotice {
+	decisionId: string;
+	title?: string;
+	status: "superseded" | "rejected" | "archived" | "missing";
+	supersededBy?: string;
+	activeSuccessorId?: string;
+	activeSuccessorTitle?: string;
+}
+
+export type DecisionSupersedeTarget = { existingId: string } | DecisionCreateInput;
+
+export interface DecisionSupersedeResult {
+	superseded: Decision;
+	successor: Decision;
+	createdSuccessor: boolean;
+}
+
+export interface DocumentAdoptInput {
+	title?: string;
+	labels?: string[];
+}
+
+export interface AssetSaveInput {
+	filename: string;
+	bytes: Uint8Array;
+	mimeType?: string;
+}
+
+export interface SavedAsset {
+	filename: string;
+	relativePath: string;
+	absolutePath: string;
+	mimeType: string;
+	size: number;
+	markdown: string;
+	deduplicated: boolean;
 }
 
 export type SearchResultType = "task" | "document" | "decision";
@@ -376,7 +588,6 @@ export interface SearchFilters {
 	excludeStatus?: string | string[];
 	type?: string | string[];
 	priority?: SearchPriorityFilter | SearchPriorityFilter[];
-	project?: string | string[];
 	assignee?: string | string[];
 	labels?: string | string[];
 	/** Defaults to "any"; callers passing an explicitly typed label list use "all". */
@@ -426,6 +637,8 @@ export interface PrefixConfig {
 
 export interface BacklogConfig {
 	projectName: string;
+	/** Set when initialization or a data upgrade has finished. */
+	dataVersion?: string;
 	/** Assignees applied to new tasks when none are provided. Empty or unset means no default. */
 	defaultAssignee?: string[];
 	defaultReporter?: string;
@@ -436,15 +649,12 @@ export interface BacklogConfig {
 	types?: string[];
 	/** Ordered task priority labels. Defaults to High, Medium, Low when not configured. */
 	priorities?: string[];
-	/** Allowed monorepo project/component values. No default; the `project` field is unusable until this is configured. */
+	/** Relative directory paths to child Backlog projects composed recursively under this workspace. */
 	projects?: string[];
-	/** @deprecated Milestones are sourced from milestone files, not config. */
-	milestones?: string[];
 	definitionOfDone?: string[];
 	defaultStatus?: string;
 	dateFormat: string;
 	maxColumnWidth?: number;
-	taskResolutionStrategy?: "most_recent" | "most_progressed";
 	defaultEditor?: string;
 	autoOpenBrowser?: boolean;
 	defaultPort?: number;
@@ -459,33 +669,15 @@ export interface BacklogConfig {
 	zeroPaddedIds?: number;
 	includeDateTimeInDates?: boolean; // Whether to include time in new dates
 	bypassGitHooks?: boolean;
+	autoAssignDocumentIds?: boolean;
 	checkActiveBranches?: boolean; // Check task states across active branches (default: true)
-	activeBranchDays?: number; // How many days a branch is considered active (default: 30)
+	activeBranchDays?: number; // Maximum branch age in days. Zero includes all branches.
 	/** Project-relative backlog folder when config is stored at project root in backlog.config.yml. */
 	backlogDirectory?: string;
 	/** Global callback command to run on any task status change. Supports $TASK_ID, $OLD_STATUS, $NEW_STATUS, $TASK_TITLE variables. */
 	onStatusChange?: string;
 	/** ID prefix configuration for tasks and drafts. Defaults to { task: "task", draft: "draft" } */
 	prefixes?: PrefixConfig;
-	mcp?: {
-		http?: {
-			host?: string;
-			port?: number;
-			auth?: {
-				type?: "bearer" | "basic" | "none";
-				token?: string;
-				username?: string;
-				password?: string;
-			};
-			cors?: {
-				origin?: string | string[];
-				credentials?: boolean;
-			};
-			enableDnsRebindingProtection?: boolean;
-			allowedHosts?: string[];
-			allowedOrigins?: string[];
-		};
-	};
 }
 
 export interface ParsedMarkdown {

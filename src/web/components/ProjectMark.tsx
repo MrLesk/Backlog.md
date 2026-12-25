@@ -14,6 +14,19 @@ export function ProjectMark({ id }: { id?: string }) {
 	);
 }
 
+/** A project's mark and name in a short line, on a record that stands between those of other projects. */
+export function ProjectName({ project, className = "" }: { project: { id: string; name: string }; className?: string }) {
+	return (
+		<span
+			title={project.name}
+			className={`inline-flex max-w-40 items-center gap-1 text-[11.5px] font-medium leading-4 text-ink-2 ${className}`}
+		>
+			<ProjectMark id={project.id} />
+			<span className="truncate">{project.name}</span>
+		</span>
+	);
+}
+
 /**
  * A project's task prefix, as configured, in a small frame and in capitals, as its Overview card and the header of its
  * list pages show it.

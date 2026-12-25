@@ -1,8 +1,19 @@
+export interface Osc52ClipboardTarget {
+	copyToClipboard?: (text: string) => boolean;
+}
+
 /**
  * Lightweight clipboard utility for copying text to the system clipboard.
- * Supports macOS (pbcopy), Windows (clip.exe), and Linux (xclip/wl-copy/xsel).
+ * Emits universal OSC 52 when a TUI screen is provided (supporting SSH, tmux, and containers)
+ * alongside macOS (pbcopy), Windows (clip.exe), and Linux (wl-copy/xclip/xsel).
  */
-export async function copyToClipboard(text: string): Promise<boolean> {
+export async function copyToClipboard(text: string, screen?: Osc52ClipboardTarget): Promise<boolean> {
+	let osc52Copied = false;
+	try {
+		osc52Copied = Boolean(screen?.copyToClipboard?.(text));
+	} catch {
+		osc52Copied = false;
+	}
 	try {
 		const platform = process.platform;
 
@@ -12,7 +23,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
 			});
 			proc.stdin.write(text);
 			await proc.stdin.end();
-			return (await proc.exited) === 0;
+			return (await proc.exited) === 0 || osc52Copied;
 		}
 
 		if (platform === "win32") {
@@ -21,7 +32,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
 			});
 			proc.stdin.write(text);
 			await proc.stdin.end();
-			return (await proc.exited) === 0;
+			return (await proc.exited) === 0 || osc52Copied;
 		}
 
 		if (platform === "linux") {
@@ -40,11 +51,11 @@ export async function copyToClipboard(text: string): Promise<boolean> {
 			}
 		}
 
-		return false;
+		return osc52Copied;
 	} catch (error) {
 		if (process.env.DEBUG) {
 			console.error("Clipboard copy failed:", error);
 		}
-		return false;
+		return osc52Copied;
 	}
 }

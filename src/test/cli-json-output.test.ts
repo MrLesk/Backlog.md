@@ -58,12 +58,10 @@ describe("CLI JSON output", () => {
 		await core.filesystem.saveDocument({
 			id: "doc-1",
 			title: "JSON guide",
-			type: "guide",
 			createdDate: "2026-07-13",
 			updatedDate: "2026-07-14 08:00",
 			rawContent: "JSON task documentation",
-			tags: ["cli"],
-			path: "guides/json.md",
+			labels: ["cli"],
 		});
 
 		await core.filesystem.saveDecision({
@@ -90,7 +88,7 @@ describe("CLI JSON output", () => {
 
 		const output = JSON.parse(result.stdout.toString());
 		expect(output).toEqual({
-			schemaVersion: 1,
+			schemaVersion: 2,
 			kind: "task-list",
 			tasks: [
 				{
@@ -100,7 +98,6 @@ describe("CLI JSON output", () => {
 					archived: false,
 					type: "enhancement",
 					priority: "high",
-					project: null,
 					assignees: ["@alex"],
 					reporter: "@sam",
 					labels: ["cli", "json"],
@@ -117,7 +114,9 @@ describe("CLI JSON output", () => {
 					dueDate: "2026-08-10",
 					// TASK-2 is not a task anything can resolve, so the verdict fails closed.
 					isReady: false,
+					isBlocked: true,
 					needsFeedback: false,
+					openQuestionCount: 0,
 				},
 			],
 		});
@@ -156,7 +155,7 @@ describe("CLI JSON output", () => {
 		expect(result.stdout.toString().endsWith("\n")).toBe(true);
 
 		expect(JSON.parse(result.stdout.toString())).toEqual({
-			schemaVersion: 1,
+			schemaVersion: 2,
 			kind: "decision-list",
 			decisions: [
 				{
@@ -175,7 +174,7 @@ describe("CLI JSON output", () => {
 	it("returns a versioned draft-list envelope in the plain output order", async () => {
 		const empty = await runCli(["draft", "list", "--json"]);
 		expect(empty.exitCode).toBe(0);
-		expect(JSON.parse(empty.stdout.toString())).toEqual({ schemaVersion: 1, kind: "draft-list", drafts: [] });
+		expect(JSON.parse(empty.stdout.toString())).toEqual({ schemaVersion: 2, kind: "draft-list", drafts: [] });
 
 		const core = new Core(TEST_DIR);
 		for (const [id, title, priority] of [
@@ -205,8 +204,13 @@ describe("CLI JSON output", () => {
 		const plain = await runCli(["draft", "list", "--plain"]);
 		expect(plain.stdout.toString().match(/DRAFT-\d+/g)).toEqual(jsonIds);
 		expect(output.drafts[0]).toMatchObject({ title: "High draft", status: "Draft", priority: "high" });
-		// Readiness is derived against tasks only, so a draft entry never carries it.
-		for (const draft of output.drafts) expect(draft).not.toHaveProperty("isReady");
+		// Only tasks carry readiness and feedback fields.
+		for (const draft of output.drafts) {
+			expect(draft).not.toHaveProperty("isReady");
+			expect(draft).not.toHaveProperty("isBlocked");
+			expect(draft).not.toHaveProperty("needsFeedback");
+			expect(draft).not.toHaveProperty("openQuestionCount");
+		}
 		expect(result.stdout.toString()).not.toContain("secret body");
 
 		const byId = await runCli(["draft", "list", "--json", "--sort", "id"]);
@@ -217,6 +221,57 @@ describe("CLI JSON output", () => {
 		const invalid = await runCli(["draft", "list", "--json", "--sort", "nope"]);
 		expect(invalid.exitCode).toBe(1);
 		expect(invalid.stdout.toString()).toBe("");
+	});
+
+	it("lists milestone progress and pages active milestones before completed ones", async () => {
+		const core = new Core(TEST_DIR);
+		await core.createMilestone("Shipped");
+		await core.createMilestone("Beta", undefined, "2026-10-15");
+		// The existing in-progress task belongs to m-1.
+		for (const [title, milestone] of [
+			["Ship", "m-0"],
+			["Build", "m-1"],
+			["Test", "m-1"],
+		] as const) {
+			await $`bun ${CLI_PATH} task create ${title} -m ${milestone} -s Done`.cwd(TEST_DIR).quiet();
+		}
+
+		const active = await runCli(["milestone", "list", "--json"]);
+		expect(active.exitCode).toBe(0);
+		expect(active.json()).toEqual({
+			schemaVersion: 2,
+			kind: "milestone-list",
+			milestones: [
+				{ id: "m-1", title: "Beta", dueDate: "2026-10-15", total: 3, doneCount: 2, progress: 67, isCompleted: false },
+			],
+		});
+
+		const args = ["milestone", "list", "--show-completed", "--json"];
+		const first = await runCli([...args, "--max-count", "1"]);
+		expect(first.json()).toEqual({ ...active.json(), total: 2, nextSkip: 1 });
+		const last = await runCli([...args, "--skip", "1"]);
+		expect(last.json()).toEqual({
+			schemaVersion: 2,
+			kind: "milestone-list",
+			milestones: [
+				{ id: "m-0", title: "Shipped", dueDate: null, total: 1, doneCount: 1, progress: 100, isCompleted: true },
+			],
+			total: 2,
+			nextSkip: null,
+		});
+	});
+
+	it("lists archived milestone metadata without progress", async () => {
+		const core = new Core(TEST_DIR);
+		const milestone = await core.createMilestone("Alpha", "Internal notes", "2026-08-10");
+		await core.filesystem.archiveMilestone(milestone.id);
+		const result = await runCli(["milestone", "list", "--archived", "--json"]);
+		expect(result.exitCode).toBe(0);
+		expect(result.json()).toEqual({
+			schemaVersion: 2,
+			kind: "milestone-list",
+			milestones: [{ id: milestone.id, title: "Alpha", dueDate: "2026-08-10" }],
+		});
 	});
 
 	it("asks and answers by number, filtering until the last open question is answered", async () => {
@@ -230,11 +285,16 @@ describe("CLI JSON output", () => {
 			expect(list.exitCode).toBe(0);
 			return JSON.parse(list.stdout.toString()).tasks;
 		};
-		expect(await feedbackList()).toMatchObject([{ id: "TASK-1", needsFeedback: true }]);
+		expect(await feedbackList()).toMatchObject([{ id: "TASK-1", needsFeedback: true, openQuestionCount: 2 }]);
 		expect((await runCli(["task", "answer", "1", "2", "ISO 8601", "--author", "@alex"])).exitCode).toBe(0);
-		expect(await feedbackList()).toHaveLength(1);
+		const remaining = { id: "TASK-1", needsFeedback: true, openQuestionCount: 1 };
+		expect(await feedbackList()).toMatchObject([remaining]);
+		const search = await runCli(["search", "JSON task", "--type", "task", "--json"]);
+		expect(search.exitCode).toBe(0);
+		expect(JSON.parse(search.stdout.toString()).results).toMatchObject([{ type: "task", data: remaining }]);
 		const details = await runCli(["task", "view", "1", "--json"]);
 		expect(JSON.parse(details.stdout.toString()).task).toMatchObject({
+			...remaining,
 			status: "In Progress",
 			assignees: ["@alex"],
 			questions: [
@@ -254,7 +314,7 @@ describe("CLI JSON output", () => {
 			const result = await runCli(args);
 			expect(result.exitCode).toBe(0);
 			const output = JSON.parse(result.stdout.toString());
-			expect(output.schemaVersion).toBe(1);
+			expect(output.schemaVersion).toBe(2);
 			expect(output.kind).toBe("task-view");
 			expect(output.task.path).toMatch(/^backlog\/tasks\/task-1 - JSON-task\.md$/);
 			expect(output.task.archived).toBe(false);
@@ -262,6 +322,7 @@ describe("CLI JSON output", () => {
 			expect(output.task.dependencies).toEqual(["TASK-2"]);
 			// The summary verdict and the detail explanation behind it, from the same derivation.
 			expect(output.task.isReady).toBe(false);
+			expect(output.task.isBlocked).toBe(true);
 			expect(output.task.readiness).toEqual({
 				isReady: false,
 				isBlocked: true,
@@ -296,7 +357,7 @@ describe("CLI JSON output", () => {
 
 		expect(result.exitCode).toBe(0);
 		const output = JSON.parse(result.stdout.toString());
-		expect(output.schemaVersion).toBe(1);
+		expect(output.schemaVersion).toBe(2);
 		expect(output.task.archived).toBe(true);
 		expect(output.task.path).toMatch(/^backlog\/archive\/tasks\/task-1 - JSON-task\.md$/);
 	});
@@ -327,7 +388,7 @@ describe("CLI JSON output", () => {
 		const result = await runCli(["search", "JSON task", "--json"]);
 		expect(result.exitCode).toBe(0);
 		const output = JSON.parse(result.stdout.toString());
-		expect(output.schemaVersion).toBe(1);
+		expect(output.schemaVersion).toBe(2);
 		expect(output.kind).toBe("search");
 		expect(output.results.map((entry: { type: string }) => entry.type)).toEqual(["task", "document", "decision"]);
 		expect(output.results[0].data.id).toBe("TASK-1");
@@ -336,12 +397,12 @@ describe("CLI JSON output", () => {
 		expect(output.results[0].data.dependencies).toEqual(["TASK-2"]);
 		// Task results carry the same verdict the task list publishes.
 		expect(output.results[0].data.isReady).toBe(false);
+		expect(output.results[0].data.isBlocked).toBe(true);
 		expect(output.results[1].data).toEqual({
 			id: "doc-1",
 			title: "JSON guide",
-			type: "guide",
-			path: "backlog/docs/doc-1 - JSON-guide.md",
-			tags: ["cli"],
+			path: "backlog/docs/JSON-guide.md",
+			labels: ["cli"],
 			createdAt: "2026-07-13",
 			updatedAt: "2026-07-14T08:00:00Z",
 		});
@@ -465,7 +526,6 @@ describe("CLI JSON output", () => {
 			await core.filesystem.saveDocument({
 				id: "doc-1",
 				title: "Custom guide",
-				type: "guide",
 				createdDate: "2026-07-15",
 				rawContent: "Custom directory JSON documentation",
 			});
@@ -475,7 +535,7 @@ describe("CLI JSON output", () => {
 			expect(result.stderr.toString()).toBe("");
 			const output = JSON.parse(result.stdout.toString());
 			expect(output.results).toHaveLength(1);
-			expect(output.results[0].data.path).toBe("planning/backlog-data/docs/doc-1 - Custom-guide.md");
+			expect(output.results[0].data.path).toBe("planning/backlog-data/docs/Custom-guide.md");
 		} finally {
 			await safeCleanup(customTestDir);
 		}
@@ -483,10 +543,10 @@ describe("CLI JSON output", () => {
 
 	it("returns successful empty envelopes", async () => {
 		const list = await runCli(["task", "list", "--status", "Done", "--json"]);
-		expect(JSON.parse(list.stdout.toString())).toEqual({ schemaVersion: 1, kind: "task-list", tasks: [] });
+		expect(JSON.parse(list.stdout.toString())).toEqual({ schemaVersion: 2, kind: "task-list", tasks: [] });
 
 		const search = await runCli(["search", "no-such-content", "--json"]);
-		expect(JSON.parse(search.stdout.toString())).toEqual({ schemaVersion: 1, kind: "search", results: [] });
+		expect(JSON.parse(search.stdout.toString())).toEqual({ schemaVersion: 2, kind: "search", results: [] });
 	});
 
 	it("rejects conflicting output modes without stdout", async () => {
@@ -497,6 +557,7 @@ describe("CLI JSON output", () => {
 			["search", "JSON", "--json", "--plain"],
 			["decision", "list", "--json", "--plain"],
 			["draft", "list", "--json", "--plain"],
+			["milestone", "list", "--json", "--plain"],
 		]) {
 			const result = await runCli(args);
 			expect(result.exitCode).toBe(1);
@@ -509,7 +570,7 @@ describe("CLI JSON output", () => {
 		const json = await runCli(["search", "--json", "--", "--plain"]);
 		expect(json.exitCode).toBe(0);
 		expect(json.stderr.toString()).toBe("");
-		expect(JSON.parse(json.stdout.toString())).toEqual({ schemaVersion: 1, kind: "search", results: [] });
+		expect(JSON.parse(json.stdout.toString())).toEqual({ schemaVersion: 2, kind: "search", results: [] });
 
 		const plain = await runCli(["search", "--plain", "--", "--json"]);
 		expect(plain.exitCode).toBe(0);
@@ -561,6 +622,7 @@ describe("CLI JSON output", () => {
 			["search", "--help"],
 			["decision", "list", "--help"],
 			["draft", "list", "--help"],
+			["milestone", "list", "--help"],
 		]) {
 			const result = await runCli(args);
 			expect(result.exitCode).toBe(0);

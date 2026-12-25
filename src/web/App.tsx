@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import Layout from './components/Layout';
+import Layout, { TaskPageLayer } from './components/Layout';
+import ProjectOverview from './components/ProjectOverview';
+import ArchitecturePage from './components/ArchitecturePage';
 import TasksPage from './components/TasksPage';
 import DocumentationDetail from './components/DocumentationDetail';
 import DocumentationIndex from './components/DocumentationIndex';
@@ -21,6 +23,7 @@ import { SuccessToast } from './components/SuccessToast';
 import { BrowserAccessProvider, useBrowserAccess } from './contexts/BrowserAccessContext';
 import { browserSnapshot } from './lib/browser-snapshot';
 import TaskRouteNotice from './components/TaskRouteNotice';
+import { I18nProvider, useI18n } from './contexts/I18nContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ProjectProvider } from './contexts/ProjectContext';
 import { TaskIdIndexProvider } from './contexts/TaskIdIndexContext';
@@ -37,83 +40,43 @@ import {
 	type TaskSearchResult,
 } from '../types';
 import { type ReportDependencyCleanup, useDependencyCleanupNotice } from './hooks/useDependencyCleanupNotice';
-import { ApiError, readMovedFailureState } from './lib/api';
+import TaskSession from './components/TaskSession';
 import { projectIdFromPath, projectPageBase } from './lib/workspace';
-import type { TaskDetail } from '../core/task-detail';
 import type { DuplicateRepairPlan } from '../core/duplicate-task-repair';
 import { collectAvailableLabels } from '../utils/label-filter';
-import { isValidTaskId } from '../utils/task-id';
 import { useBrowserConnection } from './hooks/useBrowserConnection';
 import { getWebVersion } from './utils/version';
 import { collectArchivedMilestoneKeys, collectMilestoneIds, milestoneKey } from './utils/milestones';
-import { getProjectValues } from '../utils/project-config';
 import { getTaskTypeValues } from '../utils/task-type-config';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, type TaskLayout } from './lib/task-view';
-import { isQuestionFragment, pageBeneath, readTaskRouteState, taskLinkTarget, type TaskRouteState, taskRouteOf, viewedFileOf } from './lib/task-links';
+import { pageBeneath, readTaskRouteState, type TaskPresentation, type TaskRouteState, taskRouteOf } from './lib/task-links';
+import { readActivePanelRecord } from './lib/record-panel';
 import { documentStoreKey } from '../utils/document-id';
 import { reconcileById } from './utils/reconcile';
 import { parseBrowserLoadingState } from '../utils/browser-loading-state';
 
-/**
- * What the task view is showing, as one value: nothing, the dialog that creates a task or a draft, or the task page.
- *
- * The task page shows the task its route names (/tasks/:id or /board/:id); every link to a task goes through that
- * route. A page entry carries the session it was opened in, the task it is open on, and whatever has been read for
- * it. Every route change to a task starts a new session before any read begins, and a detail response may change
- * the page only while its session and id are still the ones on screen. There is no ticket to take, nothing to
- * reconcile against the task list, and a response belonging to a task the reader has left cannot land on the one
- * they are looking at.
- */
-type TaskViewState =
-  | { kind: 'closed' }
-  | { kind: 'create'; isDraft: boolean }
-  | {
-      kind: 'page';
-      session: number;
-      id: string;
-      /** Null until the first read lands; the page shows its head meanwhile. */
-      value: Task | TaskDetail | null;
-    };
-
-export function AppContent({ overviewTask = false, onDependencyCleanup }: { overviewTask?: boolean; onDependencyCleanup: ReportDependencyCleanup }) {
+export function AppContent({
+  overviewTask = false,
+  hasArchitecture = false,
+  onDependencyCleanup,
+}: {
+  overviewTask?: boolean;
+  hasArchitecture?: boolean;
+  onDependencyCleanup: ReportDependencyCleanup;
+}) {
   const { apiClient, canWrite, projectId, sections } = useBrowserAccess();
+  const { t } = useI18n();
   const overviewProject = overviewTask ? projectId : undefined;
   const landingPath = (sections.tasks && TASK_LAYOUT_PATHS[readRememberedTaskLayout()])
     || (sections.docs && '/documentation')
     || (sections.decisions && '/decisions')
     || '/milestones';
-  const [taskView, setTaskView] = useState<TaskViewState>({ kind: 'closed' });
-  // Each task page the route opens takes the next session number, so a response can name the page it was read for.
-  const pageSessionRef = useRef(0);
-  const taskViewRef = useRef<TaskViewState>(taskView);
-  taskViewRef.current = taskView;
-  // The workspace unmounts this project when its panel closes. A late response then owns no task page.
-  useEffect(() => () => { taskViewRef.current = { kind: 'closed' }; }, []);
-  // Advanced by every completed data refresh, whether or not the records visibly changed.
+  const [creation, setCreation] = useState<{ isDraft: boolean; presentation: TaskPresentation } | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
-  const detailReadGenerationRef = useRef(0);
-
-  const acknowledgeTaskUpdate = useCallback((updated: Task) => {
-    // A read started before this successful write cannot replace its acknowledged record.
-    detailReadGenerationRef.current += 1;
-    setTaskView(current => current.kind === 'page' && current.id === updated.id
-      ? { ...current, value: updated } : current);
-    setDataVersion(version => version + 1);
-  }, []);
-
-  // Only the route effect below calls this: a task page opens by navigation (TaskLink, useOpenTask), and this state
-  // follows the route.
-  const openTaskPage = useCallback((id: string) => {
-    pageSessionRef.current += 1;
-    setTaskView({ kind: 'page', session: pageSessionRef.current, id, value: null });
-  }, []);
-
-  const isCreatingDraft = taskView.kind === 'create' && taskView.isDraft;
   const [statuses, setStatuses] = useState<string[]>([]);
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
   const [config, setConfig] = useState<BacklogConfig | null>(null);
   const availableTypes = React.useMemo(() => getTaskTypeValues(config), [config]);
-  const availableProjects = React.useMemo(() => getProjectValues(config), [config]);
   const [milestoneEntities, setMilestoneEntities] = useState<Milestone[]>([]);
   const [archivedMilestones, setArchivedMilestones] = useState<Milestone[]>([]);
   const [showReconnectToast, setShowReconnectToast] = useState(false);
@@ -161,7 +124,6 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   const navigate = useNavigate();
   // The task the address names, if one is open.
   const taskRoute = taskRouteOf(location);
-  const routeTaskId = taskRoute?.taskId;
   const routeState = readTaskRouteState(location.state);
   // The page on screen. While a task is open it is the page beneath the task, which stays mounted and keeps its state;
   // the task is shown over it.
@@ -304,14 +266,15 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     }
   }, [loadAllData, isInitialized]);
 
-  // Update document title when project name changes
+  // Update document title when project name or language changes
   const projectName = config?.projectName;
   React.useEffect(() => {
-    if (!projectName) return;
+    const titleName = projectName || (isInitialized === false ? "Backlog.md" : "");
+    if (!titleName) return;
     const previousTitle = document.title;
-    document.title = `${projectName} - Task Management`;
+    document.title = t("app.pageTitle", { projectName: titleName });
     return () => { document.title = previousTitle; };
-  }, [projectName]);
+  }, [projectName, isInitialized, t]);
 
   // Mark that we've been running after initial load
   useEffect(() => {
@@ -327,61 +290,13 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     return () => clearTimeout(timer);
   }, [showReconnectToast]);
 
-  const handleNewTask = () => {
-    setTaskView({ kind: 'create', isDraft: false });
-  };
-
-  const handleNewDraft = () => {
-    // Create a draft task (same as new task but with status 'Draft')
-    setTaskView({ kind: 'create', isDraft: true });
-  };
-
-  // Clears the task view without touching the URL: closes the create dialog, and follows a route that no longer
-  // names a task. Closing an open task page is closeTaskPage, which changes the route.
-  const clearTaskView = useCallback(() => {
-    setTaskView({ kind: 'closed' });
-  }, []);
-
-  // Opens a task where its link goes, for the Tasks page's shortcuts that are not links: a click elsewhere on a List row
-  // or a Board card, and the legacy highlight link.
+  const handleNewTask = () => setCreation({ isDraft: false, presentation: 'panel' });
+  const handleNewDraft = () => setCreation({ isDraft: true, presentation: 'panel' });
   const handleOpenTask = useOpenTask();
-  const returnToOrigin = useCloseTaskRoute(overviewProject);
+  const closeTaskPage = useCloseTaskRoute(overviewProject);
 
-  // Back to the page beneath the task: one step back in history to the page it was opened from, or for a task opened
-  // from outside the app, to the Tasks page beneath it in place of the task.
-  const closeTaskPage = () => {
-    clearTaskView();
-    returnToOrigin();
-  };
-
-  // The task route says which task is open; the reader below is what reads it. Opening the session
-  // here rather than after a response is what stops an older task's read from answering for this
-  // one: from this moment the page names a different session.
-  useEffect(() => {
-    const current = taskViewRef.current;
-    if (!sections.tasks || routeTaskId === undefined || isInitialized !== true) {
-      if (routeTaskId === undefined && current.kind === 'page') {
-        clearTaskView();
-      }
-      return;
-    }
-
-    if (!isValidTaskId(routeTaskId)) {
-      clearTaskView();
-      navigate(pageBeneath(location, overviewProject), {
-        replace: true,
-        state: { taskRouteError: `"${routeTaskId}" is not a valid task ID.` } satisfies TaskRouteState,
-      });
-      return;
-    }
-
-    // Re-running for an unrelated reason (a filter in the query string, say) must not restart the
-    // task the route already opened.
-    if (current.kind === 'page' && current.id === routeTaskId) {
-      return;
-    }
-    openTaskPage(routeTaskId);
-  }, [clearTaskView, isInitialized, location, navigate, openTaskPage, overviewProject, routeTaskId, sections.tasks]);
+  // The new task has no address yet. Following a link leaves the form after its discard check.
+  useEffect(() => setCreation(null), [location.pathname, location.search]);
 
   // Incremental refresh: the single-card reorder path's surgical store update,
   // generalized. Refetches only the search corpus (plus milestone entities when
@@ -487,7 +402,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
         return update;
       }
       // Reordering a task in the same column preserves its Core verdict.
-      return 'isReady' in task ? { ...update, isReady: task.isReady } : update;
+      return { ...task, ...update };
     });
     tasksRef.current = next;
     setTasks(next);
@@ -495,77 +410,8 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     if (statusChanged) void refreshTasksData(false);
   }, [refreshTasksData]);
 
-  /**
-   * A detail read that could not be shown. A page that has nothing on screen yet cannot stay open,
-   * and it says why on the way back to the page beneath it. A later read failing leaves what is
-   * already on screen alone: the last successful read is better than an empty page.
-   */
-  const reportDetailReadFailure = useCallback(
-    (taskId: string, error: unknown) => {
-      clearTaskView();
-      const message =
-        error instanceof ApiError && error.status === 409
-          ? `Task "${taskId}" is ambiguous. Repair duplicate task IDs before opening this link.`
-          : error instanceof ApiError && error.status === 400
-            ? `"${taskId}" is not a valid task ID.`
-            : error instanceof ApiError && error.status === 404
-              ? `Task "${taskId}" was not found.`
-              : `Task "${taskId}" could not be opened. Try again.`;
-      navigate(pageBeneath(location, overviewProject), {
-        replace: true,
-        state: { taskRouteError: message } satisfies TaskRouteState,
-      });
-    },
-    [clearTaskView, location, navigate, overviewProject],
-  );
-  const reportDetailReadFailureRef = useRef(reportDetailReadFailure);
-  useEffect(() => {
-    reportDetailReadFailureRef.current = reportDetailReadFailure;
-  }, [reportDetailReadFailure]);
-
-  /**
-   * The one rule for detail reads: the page shows the read for (session, task id, refresh
-   * generation), and a response may change it only while that key is still what the page is
-   * waiting for. Each route change opens a session before any read starts, every refresh generation
-   * reads once, and React's cleanup retires the read a newer key replaced.
-   *
-   * Navigating to another task, closing the page and a refresh arriving are the same event under
-   * that rule, so none of them can answer for another. Nothing here consults the task list, which is
-   * why a draft - never part of that corpus - refreshes like everything else, and why a dependency
-   * completing somewhere the browser cannot see still reaches the page: the refresh generation
-   * advances, and the detail read is authoritative about what changed.
-   */
-  const detailSession = taskView.kind === 'page' ? taskView.session : null;
-  const detailId = taskView.kind === 'page' ? taskView.id : null;
-  useEffect(() => {
-    if (detailSession === null || detailId === null) return;
-    const generation = ++detailReadGenerationRef.current;
-    let active = true;
-    void apiClient
-      .fetchTask(detailId)
-      .then(detail => {
-        if (!active || generation !== detailReadGenerationRef.current) return;
-        setTaskView(current =>
-          generation === detailReadGenerationRef.current && current.kind === 'page' && current.session === detailSession && current.id === detailId
-            ? { ...current, value: detail }
-            : current,
-        );
-      })
-      .catch(error => {
-        if (!active || generation !== detailReadGenerationRef.current) return;
-        const current = taskViewRef.current;
-        if (current.kind !== 'page' || current.session !== detailSession || current.id !== detailId) return;
-        if (current.value !== null) return;
-        reportDetailReadFailureRef.current(detailId, error);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [detailSession, detailId, dataVersion]);
-
   const { isOnline, retry } = useBrowserConnection({
-    enabled: canWrite,
+    enabled: canWrite && isInitialized === true,
     projectId,
     onMessage(data) {
       const loadingState = parseBrowserLoadingState(data);
@@ -607,30 +453,11 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   });
 
   const handleCreateTask = async (taskData: Partial<Task>) => {
+    const isCreatingDraft = Boolean(creation?.isDraft);
     const finalTaskData = isCreatingDraft ? { ...taskData, status: 'Draft' } : taskData;
     const createdTask = await apiClient.createTask(finalTaskData as Omit<Task, "id" | "createdDate">);
     setTaskConfirmation({ task: createdTask, isDraft: isCreatingDraft });
     setTimeout(() => setTaskConfirmation(null), 4000);
-    clearTaskView();
-    await refreshData();
-  };
-
-  const handleArchiveTask = async (taskId: string, session: number) => {
-    try {
-      await apiClient.archiveTask(taskId);
-    } catch (error) {
-      console.error('Failed to archive task:', error);
-      if (!readMovedFailureState(error, 'archiveState')) throw error;
-      try {
-        window.alert('The task was archived, but committing the change failed. Check the repository before retrying.');
-      } catch {
-        // A blocked dialog must not take the refresh down with it.
-      }
-    }
-
-    // The task moved even if its commit failed. Refresh it everywhere, but only close the page that started the archive.
-    const current = taskViewRef.current;
-    if (current.kind === 'page' && current.session === session) closeTaskPage();
     await refreshData();
   };
 
@@ -654,6 +481,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
 
   const tasksPage = (layout: TaskLayout) => (
     <TasksPage
+      refreshVersion={dataVersion}
       layout={layout}
       tasks={tasksPageTasks}
       statuses={statuses}
@@ -663,7 +491,6 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       archivedMilestones={archivedMilestones}
       availablePriorities={config?.priorities}
       availableTypes={availableTypes}
-      availableProjects={availableProjects}
       isLoading={isLoading}
       loadError={loadError}
       hideEmptyColumns={config?.hideEmptyColumns ?? false}
@@ -681,15 +508,18 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     <Navigate
       to={pageBeneath(location, overviewProject)}
       replace
-      state={{ taskRouteError: 'That task link is not valid.' } satisfies TaskRouteState}
+      state={{ taskRouteError: t("app.invalidTaskLink") } satisfies TaskRouteState}
     />
   );
   const taskRoutes = sections.tasks && (
     <>
       <Route path="board" element={tasksPage('board')} />
       <Route path="board/*" element={invalidTaskLink} />
+      <Route path="flow" element={tasksPage('flow')} />
+      <Route path="flow/*" element={invalidTaskLink} />
       <Route path="tasks" element={tasksPage('list')} />
       <Route path="tasks/*" element={invalidTaskLink} />
+      <Route path="architecture" element={<ArchitecturePage projectId={projectId} />} />
       <Route path="statistics" element={<Statistics statuses={statuses} priorities={config?.priorities} isLoading={isLoading} dateFormat={config?.dateFormat} />} />
     </>
   );
@@ -701,6 +531,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
           path="milestones"
           element={
             <MilestonesPage
+              refreshVersion={dataVersion}
               tasks={tasks}
               statuses={statuses}
               priorities={config?.priorities}
@@ -715,28 +546,27 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       {sections.docs && (
         <>
           <Route path="documentation" element={<DocumentationIndex docs={docs} isLoading={isLoading} error={loadError} onRetry={refreshData} dateFormat={config?.dateFormat} />} />
-          <Route path="documentation/:id/:title?" element={<DocumentationDetail refreshVersion={dataVersion} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
+          <Route path="documentation/:id/:title?" element={<DocumentationDetail refreshVersion={dataVersion} onRefreshData={refreshData} onDependencyCleanup={onDependencyCleanup} dateFormat={config?.dateFormat} availableLabels={collectAvailableLabels(docs, availableLabels)} />} />
         </>
       )}
       {sections.decisions && (
         <>
           <Route path="decisions" element={<DecisionLog decisions={decisions} statuses={getDecisionStatusValues(config)} dateFormat={config?.dateFormat} />} />
-          <Route path="decisions/:id/:title?" element={<DecisionDetail decisions={decisions} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
+          <Route path="decisions/:id/:title?" element={<DecisionDetail decisions={decisions} onRefreshData={refreshData} onDependencyCleanup={onDependencyCleanup} dateFormat={config?.dateFormat} />} />
         </>
       )}
     </>
   );
 
-  // What the task page and the create dialog take from the data App holds.
+  // Every task view uses the selected project's data and write permissions.
   const taskDetailsProps = {
     onSaved: refreshData,
-    onTaskUpdated: acknowledgeTaskUpdate,
+    availableStatuses: statuses,
     onDependencyCleanup,
     availableLabels,
     availableTasks: tasks,
     availablePriorities: config?.priorities,
     availableTypes,
-    availableProjects,
     milestoneEntities,
     archivedMilestoneEntities: archivedMilestones,
     definitionOfDoneDefaults: config?.definitionOfDone ?? [],
@@ -744,40 +574,64 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     dateFormat: config?.dateFormat,
   };
 
-  // The task the route names, which Layout shows over the Tasks page. Until its first read lands only the page's head
-  // is drawn, so moving from one task to another never shows the list in between.
-  const pageTask = taskView.kind === 'page' ? taskView.value : null;
-  // Keep the same task session and editor when the panel expands. A shared panel has an origin in its URL
-  // but no previous history entry, so Close must replace the full page with that origin.
-  const expandTask = taskRoute?.presentation === 'panel' ? () => {
-    const target = taskLinkTarget({ id: taskRoute.taskId, title: pageTask?.title ?? '' }, location, overviewProject);
-    const sectionHash = viewedFileOf(location) || isQuestionFragment(location.hash) ? location.hash : '';
-    navigate(target.href + sectionHash, {
-      replace: true,
-      state: target.state ?? { background: pageBeneath(location, overviewProject), replaceOnClose: true, ...(overviewTask ? { fromOverview: true } : {}) } satisfies TaskRouteState,
-    });
-  } : undefined;
-  const taskPage = sections.tasks && taskView.kind === 'page'
-    ? pageTask
-      ? (
-        <TaskDetails
-          // One TaskDetails per task: another task gets a fresh one, so no form state carries over between tasks.
-          key={pageTask.id}
-          task={pageTask}
-          presentation={taskRoute?.presentation}
-          onExpand={expandTask}
-          onClose={closeTaskPage}
-          onArchive={canWrite ? () => handleArchiveTask(pageTask.id, taskView.session) : undefined}
-          availableStatuses={statuses}
-          {...taskDetailsProps}
+  // A task opened from a dedicated page has its own session. Keep the source page mounted
+  // under it, including while the linked panel is expanded to its own shareable address.
+  const panel = readActivePanelRecord(location);
+  const expandedFrom = routeState.panelAddress && taskRouteOf(routeState.panelAddress);
+  const source = expandedFrom ?? taskRoute;
+  const panelTaskId = panel?.kind === 'task' && panel.overlay ? panel.id : undefined;
+  const linkedId = expandedFrom ? taskRoute?.taskId : panelTaskId;
+  const linkedPresentation = expandedFrom ? 'page' : 'panel';
+  const sessionProps = {
+    ...taskDetailsProps,
+    dataVersion,
+    onUpdated: () => setDataVersion(version => version + 1),
+  };
+  const taskPage = sections.tasks && source ? (
+    <>
+      <div className="contents" inert={Boolean(linkedId)}>
+        <TaskSession
+          key={source.taskId}
+          taskId={source.taskId}
+          presentation={source.presentation}
+          active={!linkedId && !panel?.overlay}
+          {...sessionProps}
         />
-      )
-      : <TaskPageLayout taskId={taskView.id} presentation={taskRoute?.presentation} onExpand={expandTask} onClose={closeTaskPage} />
-    : undefined;
+      </div>
+      <TaskPageLayer open={Boolean(linkedId)} presentation={linkedPresentation}>
+        {linkedId && (
+          <TaskSession key={linkedId} taskId={linkedId} presentation={linkedPresentation} sourceTaskId={source.taskId} {...sessionProps} />
+        )}
+      </TaskPageLayer>
+    </>
+  ) : canWrite && creation ? (
+    <TaskDetails
+      {...taskDetailsProps}
+      presentation={creation.presentation}
+      onTogglePresentation={() => setCreation({
+        ...creation,
+        presentation: creation.presentation === 'panel' ? 'page' : 'panel',
+      })}
+      onClose={() => setCreation(null)}
+      onSubmit={handleCreateTask}
+      isDraftMode={creation.isDraft}
+    />
+  ) : undefined;
+
+  const indexRouteElement = canWrite && sections.tasks ? (
+    <ProjectOverview
+      refreshVersion={dataVersion}
+      dateFormat={config?.dateFormat}
+      onNewTask={handleNewTask}
+      onRefreshData={refreshData}
+    />
+  ) : (
+    <Navigate to={{ pathname: landingPath, search: location.search }} replace state={location.state} />
+  );
 
   return (
     <ProjectProvider config={config}>
-      <TaskIdIndexProvider tasks={tasks}>
+      <TaskIdIndexProvider tasks={tasks} docs={docs} decisions={decisions}>
         {overviewTask ? taskPage : <Routes location={pageLocation}>
           <Route
             path="/"
@@ -794,18 +648,16 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
                 error={loadError}
                 onRefreshData={refreshData}
                 duplicateRepairPlan={duplicateRepairPlan}
+                hasArchitecture={hasArchitecture}
                 taskPage={taskPage}
-                taskPresentation={taskRoute?.presentation}
+                taskPresentation={taskRoute?.presentation ?? creation?.presentation}
               />
             }
           >
-            <Route
-              index
-              element={<Navigate to={{ pathname: landingPath, search: location.search }} replace state={location.state} />}
-            />
+            <Route index element={indexRouteElement} />
             {taskRoutes}
             {canWrite && (
-              <Route path="drafts" element={<DraftsList onNewDraft={handleNewDraft} statuses={statuses} priorities={config?.priorities} projects={availableProjects} dateFormat={config?.dateFormat} />} />
+              <Route path="drafts" element={<DraftsList onNewDraft={handleNewDraft} statuses={statuses} priorities={config?.priorities} dateFormat={config?.dateFormat} onDependencyCleanup={onDependencyCleanup} />} />
             )}
             {projectRecordRoutes}
             <Route path="settings" element={<Settings />} />
@@ -817,25 +669,18 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
         <TaskRouteNotice message={taskRouteError} onDismiss={() => navigate(location, { replace: true, state: null })} />
       )}
 
-      {canWrite && taskView.kind === 'create' && (
-        <TaskDetails
-          onClose={clearTaskView}
-          onSubmit={handleCreateTask}
-          isDraftMode={taskView.isDraft}
-          availableStatuses={taskView.isDraft ? ['Draft', ...statuses] : statuses}
-          {...taskDetailsProps}
-        />
-      )}
-
       {!isOnline && <HealthIndicator onRetry={retry} />}
       {showReconnectToast && (
-        <SuccessToast message="Connection restored!" onDismiss={() => setShowReconnectToast(false)} />
+        <SuccessToast message={t("app.connectionRestored")} onDismiss={() => setShowReconnectToast(false)} />
       )}
 
       {/* Task Creation Confirmation Toast */}
       {taskConfirmation && (
         <SuccessToast
-          message={`${taskConfirmation.isDraft ? 'Draft' : 'Task'} "${taskConfirmation.task.title}" created successfully! (${taskConfirmation.task.id.replace('task-', '')})`}
+          message={t(taskConfirmation.isDraft ? "app.draftCreated" : "app.taskCreated", {
+            title: taskConfirmation.task.title,
+            id: taskConfirmation.task.id.replace('task-', ''),
+          })}
           onDismiss={() => setTaskConfirmation(null)}
           icon={
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -849,7 +694,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   );
 }
 
-function App() {
+function App({ hasArchitecture = false }: { hasArchitecture?: boolean } = {}) {
   const { onDependencyCleanup, toast } = useDependencyCleanupNotice();
   const projectId = browserSnapshot ? undefined : projectIdFromPath(window.location.pathname);
   const Router = browserSnapshot ? HashRouter : BrowserRouter;
@@ -858,10 +703,12 @@ function App() {
       {/* No transitions: the Tasks search field shows the URL, so a URL that renders late loses the keys typed meanwhile. */}
       <Router basename={projectId ? projectPageBase(projectId) : undefined} useTransitions={false}>
         <AddressBarLocationProvider>
-          <ThemeProvider>
-            <AppContent onDependencyCleanup={onDependencyCleanup} />
-            {toast}
-          </ThemeProvider>
+          <I18nProvider>
+            <ThemeProvider>
+              <AppContent hasArchitecture={hasArchitecture} onDependencyCleanup={onDependencyCleanup} />
+              {toast}
+            </ThemeProvider>
+          </I18nProvider>
         </AddressBarLocationProvider>
       </Router>
     </BrowserAccessProvider>

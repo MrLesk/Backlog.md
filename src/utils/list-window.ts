@@ -1,10 +1,12 @@
 import type { Command } from "commander";
-import type { HelpField } from "../commands/help-schema.ts";
+import { RecordRefusedError } from "./entity-id.ts";
 
 /**
  * Paging for CLI lists, named after options agents already know: `git log --max-count --skip`
  * and `grep --count`. A window is applied to a list that is already filtered and sorted, so
  * consecutive windows of an unchanged backlog neither overlap nor leave items out.
+ * The option readers here throw RecordRefusedError for an invalid value; the command prints it with
+ * reportRefusal (src/commands/report-refusal.ts).
  */
 export type ListWindowOptions = {
 	maxCount?: string;
@@ -40,39 +42,38 @@ export type ListPage<T> = {
 	cut: boolean;
 };
 
-/** The help output sentence for the footer of a cut list. */
-export const LIST_WINDOW_OUTPUT_HELP =
-	"Output cut by --max-count or --skip ends with the shown range, the total, and the command for the next items";
-
-export const LIST_WINDOW_HELP_FIELDS: HelpField[] = [
-	{
-		name: "max-count",
-		type: "Positive integer",
-		description: "Print at most this many items after filtering and sorting; cut output ends with the next command",
-	},
-	{ name: "skip", type: "Non-negative integer", description: "Leave out this many items after filtering and sorting" },
-	{ name: "count", type: "Boolean", description: "Print only the number of items the command would list" },
-];
+export const DEFAULT_PLAIN_LIST_MAX_COUNT = 50;
 
 export function addListWindowOptions(command: Command): Command {
 	return command
-		.option("--max-count <n>", "print at most n items after filtering and sorting")
+		.option(
+			"--max-count <n>",
+			`print at most n items after filtering and sorting (default: ${DEFAULT_PLAIN_LIST_MAX_COUNT} in plain text)`,
+		)
 		.option("--skip <n>", "leave out the first n items after filtering and sorting")
-		.option("--count", "print only the number of items");
+		.option("--count", "print only the number of matching items");
 }
 
-function reportInvalidOption(message: string, helpCommand: string | undefined): null {
+export function applyDefaultPlainMaxCount(
+	window: ListWindow,
+	options: { isPlainText: boolean; hasExplicitLimit?: boolean },
+): ListWindow {
+	if (!options.isPlainText || window.count || window.maxCount !== undefined || options.hasExplicitLimit) {
+		return window;
+	}
+	return { ...window, maxCount: DEFAULT_PLAIN_LIST_MAX_COUNT };
+}
+
+function refuseInvalidOption(message: string, helpCommand: string | undefined): never {
 	const helpHint = helpCommand ? ` Try '${helpCommand}' for options.` : "";
-	console.error(`${message}${helpHint}`);
-	process.exitCode = 1;
-	return null;
+	throw new RecordRefusedError(`${message}${helpHint}`);
 }
 
-/** Reads a positive integer option such as `--limit` or `--max-count`, or reports why it is invalid. */
-export function parsePositiveIntegerOption(value: unknown, optionName: string, helpCommand?: string): number | null {
+/** Reads a positive integer option such as `--limit` or `--max-count`, or throws RecordRefusedError. */
+export function readPositiveIntegerOption(value: unknown, optionName: string, helpCommand?: string): number {
 	const rawValue = String(value).trim();
 	if (!/^[1-9]\d*$/.test(rawValue)) {
-		return reportInvalidOption(`${optionName} must be a positive integer (1 or greater).`, helpCommand);
+		refuseInvalidOption(`${optionName} must be a positive integer (1 or greater).`, helpCommand);
 	}
 	return Number.parseInt(rawValue, 10);
 }
@@ -86,25 +87,23 @@ function commandName(command: Command): string {
 	return names.join(" ");
 }
 
-/** Reads the window options of the running command, or reports why they are invalid and returns null. */
-export function parseListWindow(
+/** Reads the window options of the running command, or throws RecordRefusedError naming the invalid one. */
+export function readListWindow(
 	options: ListWindowOptions,
 	command: Command,
 	commandArgs: readonly string[],
-): ListWindow | null {
+): ListWindow {
 	const helpCommand = `${commandName(command)} --help`;
 	if (options.count && options.json) {
-		return reportInvalidOption("--count cannot be combined with --json.", helpCommand);
+		refuseInvalidOption("--count cannot be combined with --json.", helpCommand);
 	}
-	let maxCount: number | undefined;
-	if (options.maxCount !== undefined) {
-		const parsed = parsePositiveIntegerOption(options.maxCount, "--max-count", helpCommand);
-		if (parsed === null) return null;
-		maxCount = parsed;
-	}
+	const maxCount =
+		options.maxCount === undefined
+			? undefined
+			: readPositiveIntegerOption(options.maxCount, "--max-count", helpCommand);
 	const skip = options.skip === undefined ? undefined : String(options.skip).trim();
 	if (skip !== undefined && !/^\d+$/.test(skip)) {
-		return reportInvalidOption("--skip must be a non-negative integer (0 or greater).", helpCommand);
+		refuseInvalidOption("--skip must be a non-negative integer (0 or greater).", helpCommand);
 	}
 	return {
 		skip: skip === undefined ? 0 : Number(skip),

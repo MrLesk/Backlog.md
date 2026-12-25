@@ -1,20 +1,20 @@
 ## Local Development
 
-> **Runtime requirements:** CI and the Nix development shell use Bun 1.4.4 and Node.js 26.13.1.
+> **Runtime requirements:** CI, release builds and Nix use Bun 1.5.0 and Node.js 26.13.1.
 
 Run these commands to bootstrap the project:
 
 ```bash
-bun install
+bun install --linker=isolated
 ```
 
-Bun 1.4.4 includes the upstream Brotli decoder and compromised eMudhra
-certificate fixes. Release executables embed that runtime; updating a separate
-Bun installation does not patch an existing executable. CI still constructs
-its own filtered certificate bundle for project-controlled downloads. The Nix
-lock updater uses the pinned Node/npm build tools to download its generator.
-Hosted runner trust during initial action preparation remains the runner
-vendor's responsibility.
+Bun 1.5.0 keeps the upstream Brotli decoder and compromised eMudhra
+certificate fixes from Bun 1.4.4. Release executables embed that runtime;
+updating a separate Bun installation does not patch an existing executable. CI
+still constructs its own filtered certificate bundle for project-controlled
+downloads. The Nix lock updater uses the pinned Node/npm build tools to
+download its generator. Hosted runner trust during initial action preparation
+remains the runner vendor's responsibility.
 
 The shipped Backlog CLI delegates remote fetches to native Git. Git uses the
 user's certificate, proxy and verification configuration. Backlog does not
@@ -34,23 +34,22 @@ Type-check with Bun's built-in checker:
 bun run check:types
 ```
 
-The script reads `tsconfig.json` and runs `bun --check`. Use that flag for a
-direct check: `bun check` runs the repository's Biome script with the same name.
-TypeScript stays installed for editor support.
+CI runs this full check with `bun --check`. For repeated local checks, use
+`bun run check:types:incremental`. Bun reuses results in
+`tsconfig.bun-check.tsbuildinfo`, which Git ignores. TypeScript stays installed
+for editor support.
 
-Format and lint:
+Check formatting, imports and lint rules without changing files:
 
 ```bash
 bun run check
 ```
 
-For contribution guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md).
+This runs Bun's error-level lint rules on `src` and `scripts`, then Biome.
+The `--no-script` flag selects Bun's built-in commands because this project
+defines its own `check` and `lint` scripts. The project's `bun run lint` writes fixes.
 
-The TUI library `neo-neo-bblessed` installs Jimp, whose plugins require Zod 3.
-The lockfile resolves this dependency to 3.25.76.
-`bun audit` reports [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
-for that version. The CLI and browser bundle excludes Jimp and its Zod copy.
-The bundled MCP adapter uses Zod 4.6.7, which includes the fix.
+For contribution guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The external Groma map action installs its own Node.js 26.12.1 and npm 12.2.1.
 These versions are fixed in the [action](https://github.com/MrLesk/groma.md-action/blob/v1.2.4/action.yml)
@@ -61,9 +60,24 @@ That npm copy still contains ip-address 10.7.2
 
 ## Standalone Builds
 
-`bun run build` produces a standalone executable with ESM bytecode. Bytecode
-reduces parsing work at startup, at the cost of a larger executable. Release
-builds use the same settings for every supported target.
+`bun run build` produces a standalone executable. CI and release workflows
+build and test it with Bun 1.5.0 on the target operating system and CPU
+architecture. A build on a matching host uses
+[ahead-of-time compilation](https://bun.com/docs/compiler/aot) (AOT), which
+compiles code before startup. AOT only builds for the platform it runs on, so a
+cross-target build uses ESM bytecode. Every Bun 1.5 build is
+[trimmed](https://bun.com/docs/compiler/size). With AOT, trimming removes the
+runtime features Backlog never calls. With bytecode, it removes only the
+embedded `bun` command line, which Backlog never runs. Builds with Bun older
+than 1.5 use bytecode without trimming. `scripts/build.ts` chooses the mode and
+prints it.
+
+The build embeds the browser files and sets the `embedded-browser` flag.
+Only a source run of `backlog browser export` needs the browser builder.
+Run `bun scripts/smoke-compiled-build.ts dist/backlog "$(bun -p 'require("./package.json").version')"`
+to check the packaged CLI, static export and live browser.
+On macOS this also opens both task pages in WebKit and checks that the edited
+task appears after the JavaScript runs.
 
 For cross compilation, run `node scripts/prepare-bun-runtime.cjs <target>` with
 patched Node first, then set `BACKLOG_BUILD_EXECUTABLE_PATH` to its printed
@@ -72,7 +86,8 @@ extracting the target runtime. CI exports this path automatically, keeping
 every target on the same verified Bun release.
 
 Set `BACKLOG_BUILD_OUTDIR` to emit JavaScript and browser assets instead. Nix
-and integration tests use this bundle path without bytecode compilation.
+and integration tests use this bundle path, which has no bytecode, AOT or
+trimming.
 
 ## Nix Packaging
 
@@ -102,14 +117,14 @@ nix build .#backlog-md
 nix flake check
 ```
 
-The package build also checks task creation, reading, listing, editing and failed-write exit status,
-along with the installed browser and MCP smoke checks. Lock
+The package build also checks task creation, reading, listing, editing and failed-write exit status.
+It starts the installed browser server and verifies that the 1.x upgrade protects completed tasks. Lock
 generation does not require Docker and package installation does not rewrite
 Nix files.
 
 The flake is intentionally limited to `x86_64-linux`, `aarch64-linux`, and
 `aarch64-darwin`, which are the systems supported by the current Nixpkgs Bun
-package. On x86_64 Linux, the application runs with the official Bun 1.4.4
+package. On x86_64 Linux, the application runs with the official Bun 1.5.0
 unified x64 runtime. It requires SSE4.2 and selects CPU-specific paths at
 runtime. Dependency installation, the non-compile bundle build, the development
 shell, and the installed application all use that runtime. Project format and
@@ -130,140 +145,14 @@ is not reliable under QEMU user mode; normal packaged execution keeps JIT
 enabled. A negative control verifies that the same emulated CPU rejects a
 pinned AVX2-only Bun 1.3.13 archive before accepting the unified runtime.
 
-## MCP Development Setup
+## Agent instructions
 
-This project supports MCP (Model Context Protocol) integration. To develop and test MCP features:
+Backlog.md 2.0 removed the MCP server. If your agent still tries to start it,
+follow the [CLI migration steps](MIGRATING-TO-2.0.md#switch-your-agent-to-the-cli).
 
-### Prerequisites
-
-Install at least one AI coding assistant:
-- [Claude Code](https://claude.ai/download)
-- [OpenAI Codex CLI](https://openai.com/codex)
-- [Google Gemini CLI](https://cloud.google.com/gemini/docs/codeassist/gemini-cli)
-- [Kiro CLI](https://kiro.dev)
-
-### Local MCP Testing
-
-#### 1. Start MCP Server in Development Mode
-
-```bash
-# Terminal 1: Start the MCP server
-bun run mcp
-
-# Optional: include debug logs
-bun run mcp -- --debug
-```
-
-The server will start and listen on stdio. You should see log messages confirming the stdio transport is active.
-
-#### 2. Configure Your Agent
-
-Choose one of the methods below based on your agent:
-
-**Claude Code (Recommended for Development):**
-```bash
-# Add to project (creates .mcp.json)
-claude mcp add backlog-dev -- bun run mcp
-```
-
-**Codex CLI:**
-```bash
-# Edit ~/.codex/config.toml
-[mcp_servers.backlog-dev]
-command = "bun"
-args = ["run", "mcp"]
-```
-
-**Gemini CLI:**
-```bash
-gemini mcp add backlog-dev bun run mcp
-```
-
-**Kiro CLI:**
-```bash
-kiro-cli mcp add --scope global --name backlog-dev --command bun --args run,mcp
-```
-
-#### 3. Test the Connection
-
-Open your agent and test:
-- "Show me all tasks in this project"
-- "Create a test task called 'Test MCP Integration'"
-- "Display the current board"
-
-#### 4. Development Workflow
-
-1. Make changes to MCP tools in `src/mcp/tools/`
-2. Restart the MCP server (Ctrl+C, then re-run)
-3. Restart your AI agent
-4. Test your changes
-
-### Testing Individual Agents
-
-Each AI agent has different configuration requirements. Start the server from your project root and follow the assistant's instructions to register it:
-
-```bash
-backlog mcp start
-```
-
-### Testing with MCP Inspector
-
-Use the Inspector tooling when you want to exercise the stdio server outside an AI agent.
-
-#### GUI workflow (`npx @modelcontextprotocol/inspector`)
-
-1. Launch the Inspector UI in a terminal: `npx @modelcontextprotocol/inspector`
-2. Choose **STDIO** transport.
-3. Fill the connection fields exactly as follows:
-   - **Command**: `bun`
-   - **Arguments** (enter each item separately): `--cwd`, `/Users/<you>/Projects/Backlog.md`, `src/cli.ts`, `mcp`, `start`
-   - Remove any proxy token; it is not needed for local stdio.
-4. Connect and use the tools/resources panes to issue MCP requests.
-
-> Replace `/Users/<you>/Projects/Backlog.md` with the absolute path to your local Backlog.md checkout.
-
-`bun run mcp` by itself prints Bun's `$ bun …` preamble, which breaks the Inspector’s JSON parser. If you prefer using the package script here, add `--silent` so the startup log disappears:
-
-```
-Command: bun
-Arguments: run, --silent, mcp
-```
-
-> Remember to substitute your own project directory for `/Users/<you>/Projects/Backlog.md`.
-
-#### CLI workflow (`npx @modelcontextprotocol/inspector-cli`)
-
-Run the CLI helper when you want to script quick checks:
-
-```bash
-npx @modelcontextprotocol/inspector-cli \
-  --cli \
-  --transport stdio \
-  --method tools/list \
-  -- bun --cwd /Users/<you>/Projects/Backlog.md src/cli.ts mcp start
-```
-
-The key detail in both flows is to call `src/cli.ts mcp start` directly (or `bun run --silent mcp`) so stdout stays pure JSON for the MCP handshake.
-
-### Adding New MCP Agents
-
-
-### Project Structure
-
-```
-backlog.md/
-├── src/
-│   ├── mcp/
-│   │   ├── errors/          # MCP error helpers
-│   │   ├── resources/       # Read-only resource adapters
-│   │   ├── tools/           # MCP tool implementations
-│   │   ├── utils/           # Shared utilities
-│   │   ├── validation/      # Input validators
-│   │   └── server.ts        # createMcpServer entry point
-└── docs/
-    ├── mcp/                 # User-facing MCP docs
-    └── development/         # Developer docs
-```
+The agent guides live in `src/guidelines/cli-instructions/`. To check the
+instructions your agent sees, run `backlog agent-instructions` in a test
+project, then open a guide such as `backlog agent-instructions task-creation`.
 
 ## Release
 
@@ -287,16 +176,38 @@ provenance automatically. Follow the steps below to keep the setup healthy.
 - The workflow pins Node.js 26.13.1 and npm 12.2.3 for trusted publishing.
   Review both pins together when updating release tooling.
 
+### macOS release signing
+
+The prepared release tag builds the Apple Silicon and Intel CLIs. Only the macOS release jobs need Apple credentials.
+[Release](.github/workflows/release.yml) runs [the signing script](scripts/sign-macos.sh) before uploading
+the binary used by both npm and GitHub. Apple must accept the submission and the signed CLI must launch.
+The ZIP is only for submission. macOS looks up the ticket online because
+[Apple cannot attach a ticket to a standalone executable](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+
+1. Create a GitHub Actions environment named `macos-signing` in the repository settings.
+   Under **Deployment branches and tags**, select **Selected branches and tags** and allow only the tag pattern `v*.*.*`.
+2. In Xcode, use **Settings → Apple Accounts → Manage Certificates** to create or select a
+   [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/).
+   Export it with its private key as a password-protected `.p12`.
+3. In [App Store Connect](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api),
+   open **Users and Access → Integrations → App Store Connect API → Team Keys**. Generate a key with the
+   **Developer** role. Save the `.p8` download, Key ID and Issuer ID. Keep both files outside the checkout.
+4. Set the five environment secrets from a Mac. Replace the file paths below. The last three commands
+   prompt for the export password, Key ID and Issuer ID.
+
+```sh
+repo=MrLesk/Backlog.md
+base64 -i /path/to/certificate.p12 | gh secret set APPLE_CERTIFICATE_BASE64 -R "$repo" --env macos-signing
+base64 -i /path/to/AuthKey_KEYID.p8 | gh secret set APPLE_NOTARY_KEY_BASE64 -R "$repo" --env macos-signing
+gh secret set APPLE_CERTIFICATE_PASSWORD -R "$repo" --env macos-signing
+gh secret set APPLE_NOTARY_KEY_ID -R "$repo" --env macos-signing
+gh secret set APPLE_NOTARY_ISSUER_ID -R "$repo" --env macos-signing
+```
+
 ### Publishing steps
 
-1. Commit the version bump and create a matching tag. You can either push the
-   tag from your terminal
-   ```bash
-   git tag v<major.minor.patch>
-   git push origin main v<major.minor.patch>
-   ```
-   or create a GitHub Release in the UI (which creates the tag automatically).
-   Both paths trigger the same `Release multi-platform executables` workflow.
+1. Publish a GitHub Release from the merged commit with a new `v<major.minor.patch>` tag.
+   The workflow prepares the tagged source and sets the version automatically.
 2. Monitor the workflow run:
    - `Dry run trusted publish` and `Dry run platform publish` confirm that
      npm accepts the trusted publisher token before any real publish.

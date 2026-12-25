@@ -1,35 +1,29 @@
-import { useId, useMemo, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { DOCUMENT_TYPE_VALUES, type Document, type DocumentType } from "../../types";
+import { useEffect, useId, useMemo, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { documentKey, documentSelector } from "../../utils/document-id";
 import { getDocumentSubPathFromRelativePath } from "../../utils/document-path";
+import { collectAvailableLabels, matchesLabelFilter } from "../../utils/label-filter";
 import { parseStoredUtcDate } from "../../utils/utc-timestamp";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { APP_PAGES } from "../lib/app-pages";
+import { useI18n } from "../contexts/I18nContext";
+import type { DocumentWithDetail } from "../lib/api";
 import { documentUrlPath } from "../utils/urlHelpers";
+import LabelFilterDropdown from "./LabelFilterDropdown";
 import { RecordFilterTabs, RecordIndexHeader } from "./RecordPage";
+import { indexLinkTarget, RecordIndexLink, RecordProjectFilter, RecordProjects, useRecordProjects } from "./RecordProjects";
 import StoredDate from "./StoredDate";
+import { Button, ChevronDownIcon } from "./ui";
 
-const typeLabels: Record<DocumentType, string> = {
-	guide: "Guides",
-	readme: "Readmes",
-	specification: "Specifications",
-	other: "Other",
-};
-const filterOptions = [
-	{ value: "", label: "All" },
-	...DOCUMENT_TYPE_VALUES.map((value) => ({ value, label: typeLabels[value] })),
-];
-const desktopColumns = "@4xl:grid-cols-[minmax(0,1fr)_84px_110px_220px_84px]";
+const desktopColumns = "@4xl:grid-cols-[minmax(0,1fr)_96px_220px_84px]";
 const chip =
 	"inline-block max-w-full truncate rounded-chip px-1.5 py-1 text-[11.5px] font-medium leading-none text-ink-2";
 
-function lastUpdateTime(doc: Document) {
+function lastUpdateTime(doc: DocumentWithDetail) {
 	return parseStoredUtcDate(doc.updatedDate ?? doc.createdDate)?.getTime() ?? Number.NEGATIVE_INFINITY;
 }
 
-function groupByFolder(docs: Document[]) {
-	const folders = new Map<string, Document[]>();
+function groupByFolder(docs: DocumentWithDetail[]) {
+	const folders = new Map<string, DocumentWithDetail[]>();
 	for (const doc of docs) {
 		const folder =
 			doc.kind === "file" ? doc.path.split("/").slice(0, -1).join("/") : getDocumentSubPathFromRelativePath(doc.path);
@@ -60,14 +54,30 @@ export function DocumentMark() {
 	);
 }
 
-function DocumentRow({ doc, indexSearch, dateFormat }: { doc: Document; indexSearch: string; dateFormat?: string }) {
-	const tags = doc.tags ?? [];
+function DocumentRow({
+	doc,
+	indexSearch,
+	dateFormat,
+}: {
+	doc: DocumentWithDetail;
+	indexSearch: string;
+	dateFormat?: string;
+}) {
+	const { t } = useI18n();
+	const labels = doc.labels ?? [];
+	const urlPath = documentUrlPath(doc);
+	const ariaLabel =
+		doc.kind === "file"
+			? t("docs.openFile", { path: doc.path, title: doc.title })
+			: t("common.openItem", { id: doc.id, title: doc.title });
+	const rowClassName = `grid min-h-[42px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-1 border-t border-line-soft panel-gutter py-2 text-[13px] text-ink hover:bg-hover focus-ring @4xl:py-0 ${desktopColumns}`;
 	return (
-		<Link
-			to={documentUrlPath(doc)}
-			state={{ indexSearch }}
-			aria-label={doc.kind === "file" ? `Open file ${doc.path}: ${doc.title}` : `Open ${doc.id}: ${doc.title}`}
-			className={`grid min-h-[42px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-1 border-t border-line-soft panel-gutter py-2 text-[13px] text-ink hover:bg-hover focus-ring @4xl:py-0 ${desktopColumns}`}
+		<RecordIndexLink
+			project={doc.projectScope}
+			path={urlPath}
+			indexSearch={indexSearch}
+			aria-label={ariaLabel}
+			className={rowClassName}
 		>
 			<span className="flex min-w-0 items-center gap-[9px] font-medium">
 				<DocumentMark />
@@ -79,18 +89,15 @@ function DocumentRow({ doc, indexSearch, dateFormat }: { doc: Document; indexSea
 				{documentSelector(doc)}
 			</span>
 			<span className="col-span-2 flex min-w-0 flex-wrap items-center gap-1 @4xl:contents">
-				<span className="inline-flex min-w-0">
-					<span className={`${chip} ring-1 ring-line ring-inset`}>{doc.type}</span>
-				</span>
 				<span className="flex min-w-0 flex-wrap items-center gap-1">
-					{tags.slice(0, 3).map((tag) => (
-						<span key={tag} title={tag} className={`${chip} bg-surface-2`}>
-							{tag}
+					{labels.slice(0, 3).map((label) => (
+						<span key={label} title={label} className={`${chip} bg-surface-2`}>
+							{label}
 						</span>
 					))}
-					{tags.length > 3 && (
-						<span title={tags.slice(3).join(", ")} className="font-mono text-xs text-ink-3">
-							+{tags.length - 3}
+					{labels.length > 3 && (
+						<span title={labels.slice(3).join(", ")} className="font-mono text-xs text-ink-3">
+							+{labels.length - 3}
 						</span>
 					)}
 				</span>
@@ -101,59 +108,76 @@ function DocumentRow({ doc, indexSearch, dateFormat }: { doc: Document; indexSea
 					className="ml-auto text-xs text-ink-3 @4xl:ml-0"
 				/>
 			</span>
-		</Link>
+		</RecordIndexLink>
 	);
 }
 
-interface DocumentFolderProps {
-	folder: string;
-	records: Document[];
-	open: boolean;
-	onToggle: () => void;
+/** Root files sit directly under the project heading. Only a named subfolder needs another heading there. */
+function DocumentFolders({
+	records,
+	indexSearch,
+	dateFormat,
+	grouped,
+}: {
+	records: DocumentWithDetail[];
 	indexSearch: string;
 	dateFormat?: string;
+	grouped: boolean;
+}) {
+	const folders = groupByFolder(records);
+	return folders.map(([folder, docs]) => (
+		<DocumentFolder
+			key={folder}
+			folder={folder}
+			docs={docs}
+			indexSearch={indexSearch}
+			dateFormat={dateFormat}
+			grouped={grouped}
+		/>
+	));
 }
 
-function DocumentFolder({ folder, records, open, onToggle, indexSearch, dateFormat }: DocumentFolderProps) {
+function DocumentFolder({
+	folder,
+	docs,
+	indexSearch,
+	dateFormat,
+	grouped,
+}: {
+	folder: string;
+	docs: DocumentWithDetail[];
+	indexSearch: string;
+	dateFormat?: string;
+	grouped: boolean;
+}) {
+	const { t } = useI18n();
+	const [open, setOpen] = useState(true);
 	const listId = useId();
+	const showHeading = !grouped || Boolean(folder);
 	return (
 		<div>
-			<h3 className="border-t border-line-soft bg-surface-2 panel-gutter">
-				<button
-					type="button"
-					aria-expanded={open}
-					aria-controls={listId}
-					onClick={onToggle}
-					className="flex h-[33px] w-full items-center gap-2 rounded-control text-left text-[13px] font-semibold text-ink focus-ring"
-				>
-					<svg
-						viewBox="0 0 16 16"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.4"
-						className={`size-3.5 shrink-0 text-ink-3 ${open ? "" : "-rotate-90"}`}
-						aria-hidden="true"
+			{showHeading && (
+				<h3 className={`border-t border-line-soft panel-gutter ${grouped ? "bg-surface" : "bg-surface-2"}`}>
+					<button
+						type="button"
+						aria-expanded={open}
+						aria-controls={listId}
+						onClick={() => setOpen(!open)}
+						className="flex min-h-[33px] w-full items-center gap-2 rounded-control text-left text-[13px] font-semibold text-ink focus-ring"
 					>
-						<path d="m4 6 4 4 4-4" />
-					</svg>
-					{folder && (
-						<svg
-							viewBox="0 0 16 16"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="1.4"
-							className="size-3.5 shrink-0 text-ink-3"
-							aria-hidden="true"
-						>
-							<path d="M2.5 4.5a1 1 0 0 1 1-1h2.6l1.4 1.5h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" />
-						</svg>
-					)}
-					<span className="truncate">{folder || "Top level"}</span>
-					<span className="font-mono text-[11.5px] font-medium text-ink-3">{records.length}</span>
-				</button>
-			</h3>
-			<ul id={listId} hidden={!open}>
-				{records.map((doc) => (
+						<ChevronDownIcon className={`size-3.5 shrink-0 text-ink-3 ${open ? "" : "-rotate-90"}`} />
+						{folder && (
+							<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className="size-3.5 shrink-0 text-ink-3" aria-hidden="true">
+								<path d="M2.5 4.5a1 1 0 0 1 1-1h2.6l1.4 1.5h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" />
+							</svg>
+						)}
+						<span className="truncate">{folder || t("docs.topLevel")}</span>
+						<span className="font-mono text-[11.5px] font-medium text-ink-3">{docs.length}</span>
+					</button>
+				</h3>
+			)}
+			<ul id={listId} hidden={!open} className={folder && grouped ? "ml-5 border-l border-line-soft" : undefined}>
+				{docs.map((doc) => (
 					<li key={doc.path || doc.id}>
 						<DocumentRow doc={doc} indexSearch={indexSearch} dateFormat={dateFormat} />
 					</li>
@@ -164,109 +188,208 @@ function DocumentFolder({ folder, records, open, onToggle, indexSearch, dateForm
 }
 
 interface DocumentationIndexProps {
-	docs: Document[];
+	docs: DocumentWithDetail[];
+	archivedDocs?: DocumentWithDetail[];
 	isLoading: boolean;
 	error?: Error | null;
 	onRetry: () => void;
 	dateFormat?: string;
 }
 
-/** The type and text live in the URL so a link, Back or a reload opens the same list. */
-export default function DocumentationIndex({ docs, isLoading, error, onRetry, dateFormat }: DocumentationIndexProps) {
-	const { canWrite } = useBrowserAccess();
+/** Selected labels and search text live in the URL so a link, Back, or reload opens the same list. */
+export default function DocumentationIndex({
+	docs,
+	archivedDocs,
+	isLoading,
+	error,
+	onRetry,
+	dateFormat,
+}: DocumentationIndexProps) {
+	const { apiClient, canWrite, workspaceRecords } = useBrowserAccess();
+	const { t } = useI18n();
 	const location = useLocation();
 	const [params, setParams] = useSearchParams();
-	const type = filterOptions.find((option) => option.value === params.get("type"))?.value ?? "";
+	const showingArchived = canWrite && params.get("archived") === "true";
+	const [fetchedArchived, setFetchedArchived] = useState<DocumentWithDetail[]>([]);
+	const [archivedLoading, setArchivedLoading] = useState(false);
+	const [archivedError, setArchivedError] = useState<Error | null>(null);
+	const [archivedReload, setArchivedReload] = useState(0);
+
+	useEffect(() => {
+		if (!showingArchived || archivedDocs !== undefined) return;
+		let current = true;
+		setArchivedLoading(true);
+		setArchivedError(null);
+		apiClient
+			.fetchDocs({ archived: true })
+			.then((items) => {
+				if (!current) return;
+				setFetchedArchived(items);
+				setArchivedLoading(false);
+			})
+			.catch((cause) => {
+				if (!current) return;
+				setArchivedError(cause instanceof Error ? cause : new Error(String(cause)));
+				setArchivedLoading(false);
+			});
+		return () => {
+			current = false;
+		};
+	}, [apiClient, archivedDocs, archivedReload, showingArchived]);
+
+	const sourceDocs = showingArchived ? (archivedDocs ?? fetchedArchived) : docs;
+	const effectiveLoading = showingArchived && archivedDocs === undefined ? archivedLoading : isLoading;
+	const effectiveError = showingArchived && archivedDocs === undefined ? archivedError : error;
+
+	const availableLabels = useMemo(() => collectAvailableLabels(sourceDocs), [sourceDocs]);
+	const selectedLabels = useMemo(() => {
+		const raw = params
+			.getAll("label")
+			.flatMap((entry) => entry.split(","))
+			.map((entry) => entry.trim())
+			.filter((entry) => entry.length > 0);
+		const canonicalByLower = new Map(availableLabels.map((label) => [label.toLowerCase(), label]));
+		const seen = new Set<string>();
+		const out: string[] = [];
+		for (const item of raw) {
+			const key = item.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push(canonicalByLower.get(key) ?? item);
+		}
+		return out;
+	}, [availableLabels, params]);
+	const dropdownLabels = useMemo(
+		() => collectAvailableLabels([{ labels: selectedLabels }], availableLabels),
+		[availableLabels, selectedLabels],
+	);
+	const { projects, projectFilter } = useRecordProjects(docs, archivedDocs, params.get("project"));
 	const search = params.get("search") ?? "";
 	const query = search.trim().toLowerCase();
 	const visible = useMemo(
 		() =>
-			docs.filter(
+			sourceDocs.filter(
 				(doc) =>
-					(!type || doc.type === type) &&
-					(doc.title.toLowerCase().includes(query) || documentKey(doc).toLowerCase().includes(query)),
+					matchesLabelFilter(doc.labels, selectedLabels, "any") &&
+					(!projectFilter || doc.projectScope?.id === projectFilter) &&
+					(!query ||
+						doc.title.toLowerCase().includes(query) ||
+						documentKey(doc).toLowerCase().includes(query) ||
+						(doc.labels ?? []).some((label) => label.toLowerCase().includes(query))),
 			),
-		[docs, query, type],
+		[projectFilter, query, selectedLabels, sourceDocs],
 	);
-	const groups = useMemo(() => groupByFolder(visible), [visible]);
-	const [collapsed, setCollapsed] = useState(() => new Set<string>());
-
-	function changeFilter(key: "type" | "search", value: string) {
+	function changeFilter(key: "search" | "archived" | "project", value: string) {
 		const next = new URLSearchParams(params);
 		if (value) next.set(key, value);
 		else next.delete(key);
 		setParams(next, { replace: true });
 	}
 
-	function toggleFolder(folder: string) {
-		setCollapsed((current) => {
-			const next = new Set(current);
-			if (next.has(folder)) next.delete(folder);
-			else next.add(folder);
-			return next;
-		});
+	function changeLabels(nextLabels: string[]) {
+		const next = new URLSearchParams(params);
+		next.delete("label");
+		for (const label of nextLabels) {
+			if (label.trim()) next.append("label", label.trim());
+		}
+		setParams(next, { replace: true });
 	}
+
+	const isFiltered = Boolean(selectedLabels.length > 0 || query || projectFilter);
+	const showLabelFilter = availableLabels.length > 0 || selectedLabels.length > 0;
+	const filterControls =
+		canWrite || showLabelFilter || projects.length > 1 ? (
+			<div className="flex flex-wrap items-center gap-2">
+				{canWrite && (
+					<RecordFilterTabs
+						label={t("recordArchive.stateFilter")}
+						options={[
+							{ value: "", label: t("common.active") },
+							{ value: "true", label: t("common.archived") },
+						]}
+						value={showingArchived ? "true" : ""}
+						onChange={(value) => changeFilter("archived", value)}
+					/>
+				)}
+				{showLabelFilter && (
+					<LabelFilterDropdown
+						availableLabels={dropdownLabels}
+						selectedLabels={selectedLabels}
+						onChange={changeLabels}
+						menuId="doc-label-filter-menu"
+						className="min-w-[160px]"
+					/>
+				)}
+				<RecordProjectFilter projects={projects} value={projectFilter} onChange={(value) => changeFilter("project", value)} />
+			</div>
+		) : undefined;
+
+	const rows = (
+		<>
+			<div
+				aria-hidden="true"
+				className={`sticky top-0 z-10 hidden h-8 items-center gap-x-3.5 border-b border-line-soft bg-surface panel-gutter section-caption @4xl:grid ${desktopColumns}`}
+			>
+				<span>{t("common.title")}</span>
+				<span>{sourceDocs.some((doc) => doc.kind === "file") ? t("docs.idOrFile") : t("docs.id")}</span>
+				<span>{t("common.labels")}</span>
+				<span>{t("common.updated")}</span>
+			</div>
+			<RecordProjects projects={projects} records={visible}>
+				{(records, project) => (
+					<DocumentFolders
+						records={records}
+						indexSearch={location.search}
+						dateFormat={dateFormat}
+						grouped={Boolean(project)}
+					/>
+				)}
+			</RecordProjects>
+		</>
+	);
 
 	return (
 		<section className="flex min-h-0 flex-col md:h-full">
 			<RecordIndexHeader
-				title={APP_PAGES.documents.label}
-				count={isLoading || error ? "—" : type || query ? `${visible.length} of ${docs.length}` : docs.length}
-				filter={
-					<RecordFilterTabs
-						label="Document type"
-						options={filterOptions}
-						value={type}
-						onChange={(value) => changeFilter("type", value)}
-					/>
+				title={t(workspaceRecords ? "nav.allDocs" : "nav.docs")}
+				count={
+					effectiveLoading || effectiveError
+						? "-"
+						: isFiltered
+							? t("common.countOfTotal", { visible: visible.length, total: sourceDocs.length })
+							: sourceDocs.length
 				}
-				search={{ label: "Search docs", value: search, onChange: (value) => changeFilter("search", value) }}
-				create={canWrite ? { to: "/documentation/new", label: "New doc" } : undefined}
+				filter={filterControls}
+				search={{ label: t("docs.searchDocs"), value: search, onChange: (value) => changeFilter("search", value) }}
+				create={canWrite ? { label: t("docs.newDoc"), ...indexLinkTarget(projectFilter, "/documentation/new") } : undefined}
 			/>
 			<div className="@container min-h-0 flex-1 overflow-auto">
-				{error ? (
+				{effectiveError ? (
 					<div role="alert" className="panel-gutter py-10 text-center text-sm text-ink-2">
-						<p>Unable to load documents. {error.message}</p>
-						<button
-							type="button"
-							onClick={onRetry}
-							className="mt-3 rounded-control border border-line px-3 py-1.5 text-ink hover:bg-hover focus-ring"
+						<p>
+							{t("docs.unableToLoad")} {effectiveError.message}
+						</p>
+						<Button
+							variant="secondary"
+							className="mt-3"
+							onClick={() => {
+								if (showingArchived && archivedDocs === undefined) setArchivedReload((value) => value + 1);
+								else onRetry();
+							}}
 						>
-							Retry
-						</button>
+							{t("common.retry")}
+						</Button>
 					</div>
-				) : isLoading ? (
+				) : effectiveLoading ? (
 					<p role="status" className="panel-gutter py-10 text-center text-sm text-ink-2">
-						Loading documents…
+						{t("docs.loadingDocs")}
 					</p>
-				) : groups.length === 0 ? (
+				) : visible.length === 0 ? (
 					<p className="panel-gutter py-10 text-center text-sm text-ink-2">
-						{docs.length ? "No documents match these filters" : "No documents yet"}
+						{sourceDocs.length ? t("docs.noDocsMatch") : showingArchived ? t("docs.noArchivedDocs") : t("docs.noDocsYet")}
 					</p>
 				) : (
-					<>
-						<div
-							aria-hidden="true"
-							className={`sticky top-0 z-10 hidden h-8 items-center gap-x-3.5 border-b border-line-soft bg-surface panel-gutter section-caption @4xl:grid ${desktopColumns}`}
-						>
-							<span>Title</span>
-							<span>{docs.some((doc) => doc.kind === "file") ? "ID or file" : "ID"}</span>
-							<span>Type</span>
-							<span>Tags</span>
-							<span>Updated</span>
-						</div>
-						{groups.map(([folder, records]) => (
-							<DocumentFolder
-								key={folder}
-								folder={folder}
-								records={records}
-								open={!collapsed.has(folder)}
-								onToggle={() => toggleFolder(folder)}
-								indexSearch={location.search}
-								dateFormat={dateFormat}
-							/>
-						))}
-					</>
+					rows
 				)}
 			</div>
 		</section>

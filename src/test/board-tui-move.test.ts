@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ScreenInterface } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
 import type { Task } from "../types/index.ts";
 import { renderBoardTui } from "../ui/board.ts";
-import { createScreen } from "../ui/tui.ts";
+import { createScreen, type ScreenInterface } from "../ui/tui.ts";
 import { initializeTestProject, retry, withTimeout } from "./test-utils.ts";
 
 type EmittingWidget = {
@@ -153,13 +152,29 @@ async function withBoard(
 }
 
 describe("TUI board single-task mover", () => {
+	it("keeps board shortcuts inactive while the task yank menu is open", async () => {
+		await withBoard(async ({ screen, rows, footer }) => {
+			pressKey(screen, "S-y");
+			await retry(async () => {
+				expect(rows().some((row) => row.includes("Task ID"))).toBe(true);
+			});
+			await new Promise<void>((resolve) => setImmediate(resolve));
+
+			pressKey(screen, "m");
+			expect(footer()).not.toContain("MOVE MODE");
+			pressKey((screen as unknown as { focused?: EmittingWidget }).focused ?? screen, "escape");
+
+			expect((await core.filesystem.loadTask("TASK-1"))?.status).toBe("To Do");
+		});
+	});
+
 	it("enters move mode on M and shows the move-mode footer", async () => {
 		await withBoard(({ screen, footer }) => {
 			pressKey(screen, "m");
 			expect(footer()).toContain("MOVE MODE");
-			expect(footer()).toContain("{cyan-fg}[Shift+↑↓]{/} Highlight");
-			expect(footer()).toContain("{cyan-fg}[Shift+M]{/} Select");
-			expect(footer()).toContain("{cyan-fg}[Enter]{/} Confirm");
+			expect(footer()).toContain("{cyan-fg}[Shift+↑↓]{/}Highlight");
+			expect(footer()).toContain("{cyan-fg}[Shift+M]{/}Select");
+			expect(footer()).toContain("{cyan-fg}[Enter]{/}Confirm");
 
 			pressKey(screen, "escape");
 			expect(footer()).not.toContain("MOVE MODE");

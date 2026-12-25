@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { BacklogServer } from "../server/index.ts";
 import {
@@ -72,6 +73,25 @@ describe("workspace browser server", () => {
 		return socket;
 	}
 
+	it("protects a finished 1.x archive even when the mounted project has not been opened yet", async () => {
+		// An unopened 1.x project has no data version, regardless of its agent setup.
+		await Bun.write(app.core.fs.configFilePath, "project_name: App\nfilesystem_only: true\n");
+		const instructions = join(app.entry.path, "AGENTS.md");
+		const path = join(app.core.fs.archiveTasksDir, "task-2 - Shipped.md");
+		const record = "---\nid: TASK-2\ntitle: Shipped\nstatus: Done\n---\n";
+		await Bun.write(path, record);
+		const url = `${origin}/projects/app/api/tasks/TASK-2/delete`;
+		const response = await fetch(url, { method: "POST" });
+		expect(response.status).toBe(400);
+		expect((await response.json()).error).toContain("--force");
+		expect(await Bun.file(path).text()).toBe(record);
+		expect(await Bun.file(instructions).exists()).toBe(false);
+
+		const forced = await fetch(`${url}?force=true`, { method: "POST" });
+		expect(forced.status).toBe(200);
+		expect(await Bun.file(path).exists()).toBe(false);
+	});
+
 	it("returns only the project name and open count for a sidebar summary", async () => {
 		const config = await app.core.filesystem.loadConfig();
 		if (!config) throw new Error("Expected the fixture config");
@@ -127,6 +147,93 @@ describe("workspace browser server", () => {
 		expect((await lib.core.getTask("TASK-1"))?.questions?.[0]?.decisionId).toBe(decision.id);
 	});
 
+	it("matches Groma mounts by checkout and uses the selected map's own keys for descendants", async () => {
+		const previous = process.env.GROMA_BIN;
+		const cli = join(root, "groma.js");
+		await Bun.write(
+			cli,
+			`const path = require("node:path");
+			const args = process.argv.slice(2).join(" ");
+			if (args === "web --help") console.log("--no-scan");
+			if (args === "project list --json") {
+				const projects = process.cwd() === __dirname
+					? [["sales", "app"], ["sales-store", "lib"], ["app", "unrelated"]]
+					: [["store", "lib"]];
+				console.log(JSON.stringify({ projects: projects.map(([key, folder]) => ({
+					key, root: path.join(__dirname, folder), found: true,
+					treePath: key === "sales-store" ? "sales/sales-store" : key
+				})) }));
+			}`,
+		);
+		try {
+			process.env.GROMA_BIN = `bun ${cli}`;
+			const workspace = await (await fetch(`${origin}/api/groma/status`)).json();
+			expect(workspace.projectLinks).toEqual([
+				{ backlogId: "app", gromaKey: "sales" },
+				{ backlogId: "lib", gromaKey: "sales-store" },
+			]);
+			const nested = await (await fetch(`${origin}/api/groma/status?project=app`)).json();
+			expect(nested.mountKey).toBe("sales");
+			expect(nested.projectLinks).toEqual([{ backlogId: "lib", gromaKey: "store" }]);
+		} finally {
+			if (previous === undefined) delete process.env.GROMA_BIN;
+			else process.env.GROMA_BIN = previous;
+		}
+	});
+
+	it("reads what each reference names only in the project that owns the task", async () => {
+		const references = [
+			"wishlist",
+			"src/App.tsx",
+			"https://example.com",
+			"unrelated",
+			"Makefile",
+			"decision-1",
+			"checkout",
+		];
+		for (const project of [app, lib]) {
+			await project.core.updateTaskFromInput("TASK-1", { references });
+		}
+		await Bun.write(join(app.entry.path, "Makefile"), "all:\n");
+		const bundle = join(app.entry.path, ".groma");
+		await Bun.write(join(bundle, "index.md"), "# Contents\n");
+		const components = join(bundle, "systems/shop/containers/web/components");
+		await Bun.write(
+			join(components, "wishlist.md"),
+			"---\ntype: C4 Component\ntitle: Wishlist\nstatus: draft\ngroma:\n  id: wishlist\n  parent: web\n---\n",
+		);
+		await Bun.write(join(components, "unrelated.md"), "---\ntype: C4 Component\ngroma:\n  id: other\n---\n");
+		await Bun.write(
+			join(bundle, "flows/checkout.md"),
+			"---\ntype: Groma Flow\ntitle: Check out\ngroma:\n  id: checkout\n---\n",
+		);
+
+		const storefront = await (await fetch(`${origin}/projects/app/api/task/TASK-1`)).json();
+		expect(storefront.resolvedReferences).toEqual([
+			{ value: "wishlist", kind: "element", element: { id: "wishlist", kind: "component" } },
+			{ value: "src/App.tsx", kind: "path" },
+			{ value: "https://example.com", kind: "url" },
+			{ value: "unrelated", kind: "text" },
+			{ value: "Makefile", kind: "path" },
+			{ value: "decision-1", kind: "record" },
+			{ value: "checkout", kind: "flow" },
+		]);
+		// A save answers with the same detail, so the browser keeps its links after the save.
+		const saved = await (await put("/projects/app/api/tasks/TASK-1", { title: "Save products" })).json();
+		expect(saved.resolvedReferences).toEqual(storefront.resolvedReferences);
+		expect(saved.recordState).toBe("active");
+		const library = await (await fetch(`${origin}/projects/lib/api/task/TASK-1`)).json();
+		expect(library.resolvedReferences.map((reference: { kind: string }) => reference.kind)).toEqual([
+			"text",
+			"path",
+			"url",
+			"text",
+			"text",
+			"record",
+			"text",
+		]);
+	});
+
 	it("reads and edits the selected project when both have TASK-1 and the same asset name", async () => {
 		const descriptor = await (await fetch(`${origin}/api/workspace`)).json();
 		expect(descriptor.mode).toBe("workspace");
@@ -180,21 +287,85 @@ describe("workspace browser server", () => {
 		expect(await Promise.all([app, lib].map(({ filePath }) => Bun.file(filePath).text()))).toEqual(before);
 	});
 
-	it("migrates legacy milestones only when their project page is opened", async () => {
-		const legacy = "milestones:\n  - Release\n";
-		for (const project of [app, lib]) {
-			const config = Bun.file(project.core.filesystem.configFilePath);
-			await Bun.write(config, `${await config.text()}\n${legacy}`);
+	it("sends a page address without a project to the Overview and keeps JSON errors for API addresses", async () => {
+		for (const address of ["/docs", "/settings", "/workspace/settings", "/workspace/drafts"]) {
+			const response = await fetch(origin + address, { redirect: "manual" });
+			expect(response.status).toBe(302);
+			expect(response.headers.get("location")).toBe("/");
 		}
-		const untouched = await Bun.file(lib.core.filesystem.configFilePath).text();
+		expect((await fetch(`${origin}/docs`, { method: "HEAD", redirect: "manual" })).status).toBe(302);
+		for (const address of ["/statistics", "/milestones", "/workspace/decisions/decision-1"]) {
+			const page = await fetch(origin + address, { redirect: "manual" });
+			expect(page.status).toBe(200);
+			expect(page.headers.get("content-type")).toContain("text/html");
+		}
+		for (const address of ["/api/tasks", "/workspace/api/tasks"]) {
+			const response = await fetch(origin + address, { redirect: "manual" });
+			expect(response.status).toBe(400);
+			expect((await response.json()).error).toMatch(/project/i);
+		}
+	});
+
+	it("opens a workspace project page without rewriting config files on disk", async () => {
+		const untouchedApp = await Bun.file(app.core.filesystem.configFilePath).text();
+		const untouchedLib = await Bun.file(lib.core.filesystem.configFilePath).text();
 		expect((await fetch(`${origin}/api/workspace`)).status).toBe(200);
 		const open = () => fetch(`${origin}/projects/app/api/open`, { method: "POST" });
 		const responses = await Promise.all([open(), open()]);
 		expect(responses.map((response) => response.status)).toEqual([204, 204]);
-		const milestones = await (await fetch(`${origin}/projects/app/api/milestones`)).json();
-		expect(milestones.map((m: { id: string; title: string }) => [m.id, m.title])).toEqual([["m-0", "Release"]]);
-		expect(await Bun.file(lib.core.filesystem.configFilePath).text()).toBe(untouched);
-		expect(await lib.core.filesystem.listMilestones()).toEqual([]);
+		expect(await Bun.file(app.core.filesystem.configFilePath).text()).toBe(untouchedApp);
+		expect(await Bun.file(lib.core.filesystem.configFilePath).text()).toBe(untouchedLib);
+	});
+
+	it("notifies an overview when another checkout creates an untracked task", async () => {
+		const path = app.entry.path;
+		const sibling = join(root, "checkout");
+		await $`git init -b main`.cwd(path).quiet();
+		const config = await app.core.fs.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		await app.core.fs.saveConfig({
+			...config,
+			filesystemOnly: false,
+			checkActiveBranches: true,
+			remoteOperations: false,
+		});
+		await $`git add .`.cwd(path).quiet();
+		await $`git commit -m initial`.cwd(path).quiet();
+		await $`git worktree add -b working ${sibling}`.cwd(path).quiet();
+		try {
+			const socket = openSocket("/projects/app/ws?view=overview");
+			const ready = Promise.withResolvers<void>();
+			const update = Promise.withResolvers<void>();
+			socket.onmessage = (message) => {
+				const { event }: Message = JSON.parse(String(message.data));
+				if (typeof event === "object" && event.type === "loaded") ready.resolve();
+				if (event === "tasks-updated") update.resolve();
+			};
+			await withTimeout(ready.promise, "workspace socket", 3000);
+			const count = async () =>
+				(await (await fetch(`${origin}/projects/app/api/overview?records=false`)).json()).openTasks;
+			expect(await count()).toBe(1);
+			await new Core(sibling).createTaskFromInput({ title: "A linked task" }, false);
+			await withTimeout(update.promise, "linked task notification", 4000);
+			expect(await count()).toBe(2);
+		} finally {
+			await $`git worktree remove --force ${sibling}`.cwd(path).quiet();
+		}
+	});
+
+	it("notifies an overview when a milestone changes in a project without Git", async () => {
+		await app.core.createMilestone("Release 1.0");
+		const socket = openSocket("/projects/app/ws?view=overview");
+		const loaded = Promise.withResolvers<void>();
+		const updated = Promise.withResolvers<void>();
+		socket.onmessage = (message) => {
+			const { event }: Message = JSON.parse(String(message.data));
+			if (typeof event === "object" && event.type === "loaded") loaded.resolve();
+			if (event === "tasks-updated") updated.resolve();
+		};
+		await withTimeout(loaded.promise, "workspace socket", 3000);
+		await app.core.createMilestone("Release 2.0");
+		await withTimeout(updated.promise, "milestone notification", 3000);
 	});
 
 	it("delivers an external task edit only to the project whose file changed", async () => {

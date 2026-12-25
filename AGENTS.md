@@ -58,13 +58,26 @@ readability or add abstractions for possible future needs.
 ## Product and public contracts
 
 - Humans and agents use the same product model. Keep a complete human path and human-readable guidance.
-- The shared product model and CLI define the canonical workflow. The TUI and browser use the same semantics; MCP is an
-  optional adapter. A feature must not exist only through MCP or assume that users have an agent.
-- Treat Backlog.md as a shipped CLI/MCP binary used from other repositories, where users and agents cannot inspect this
-  source tree. Document conventions needed by external agents in CLI help or CLI instructions, and in MCP where applicable.
-- Evaluate compatibility against documented CLI behavior, MCP tools/resources and schemas, configuration, help, and
-  shipped instructions. Internal TypeScript exports are implementation details unless public docs explicitly promise
-  them; their existence alone does not justify compatibility shims.
+- The shared product model and CLI define the canonical workflow. The TUI and browser use the same semantics. A feature
+  must not assume that users have an agent.
+- Treat Backlog.md as a shipped CLI binary used from other repositories, where users and agents cannot inspect this
+  source tree. Document conventions needed by external users and agents in CLI help, `backlog instructions`, or
+  `backlog agent-instructions`.
+- Evaluate compatibility against documented CLI behavior, configuration, help, and shipped instructions. Internal
+  TypeScript exports are implementation details unless public docs explicitly promise them; their existence alone does
+  not justify compatibility shims.
+- List fields on record commands share one flag rule. On edit, the plain flag (`--label`, `--dep`, `--ref`) replaces
+  the whole list. Reject blank list values before writing any changes and name the matching `--clear-<items>` flag.
+  Use `--add-<item>` and `--remove-<item>` for individual entries and `--clear-<items>` to empty the list. Reject
+  combinations of replacement, clearing and incremental changes for the same list. On create, the plain flag sets
+  the list. A plain flag never appends. New lists get the plain flag on create and all four on edit, spelled like
+  `--label`. Checklists append with `--ac` and `--dod` and address items by index. For assignees, `-a` replaces the
+  list and `--clear-assignees` empties it, preserving the task take-over guard. On create, `-a ""` overrides the
+  default assignee. Comments are an append-only log written with `--comment`. Read filters such as
+  `task list --labels` are not mutations and keep their spelling. New task and draft list fields go in
+  `TASK_LIST_FIELDS` in `src/cli.ts` (labels keep their own checks; see its comment). Name a new field in the edit help
+  (`EDIT_LIST_MUTATION_NOTE`), `src/guidelines/cli-instructions/records.md`, and the list paragraph in
+  `CLI-INSTRUCTIONS.md`.
 - Task state remains human-readable Markdown. Use product commands for semantic mutations, preserve supported data
   behavior, and follow the manifesto's identity, review, and recovery rules. Those existing requirements are in scope;
   do not treat them as speculative safeguards.
@@ -204,30 +217,24 @@ whole description.
 Do not manually bump the root `package.json` version or start a release with a raw tag push.
 
 <!-- BACKLOG.MD GUIDELINES START -->
-<CRITICAL_INSTRUCTION>
+<!-- backlog.md-instructions-version: 2.0.0 -->
+## Backlog.md
 
-## Backlog.md Workflow
+This project uses Backlog.md for tasks (plans, acceptance criteria, Q&A), drafts, milestones, docs and project decisions.
 
-This project uses Backlog.md for task and project management.
-
-**At the beginning of each conversation in this project, run `backlog instructions overview` before answering or taking action. Re-read it only if you have not read it yet in the current conversation.**
-
-Use the overview to decide whether to search, read, create, or update Backlog tasks.
-
-Before task lifecycle actions, read the matching detailed guide:
-- `backlog instructions task-creation` before creating or splitting tasks
-- `backlog instructions task-execution` before planning, changing status or assignee, adding a plan or implementation notes, or implementing task work
-- `backlog instructions task-finalization` before checking acceptance criteria, writing final summaries, or moving tasks to terminal statuses
-
-Use `backlog <command> --help` before running unfamiliar commands. Help shows options, fields, and examples.
-
-Do not edit Backlog task, draft, document, decision, or milestone markdown files directly. Use the `backlog` CLI so metadata, relationships, and history stay consistent.
-
-</CRITICAL_INSTRUCTION>
+- `backlog agent-instructions` — Start here for Backlog work.
+- `backlog <command> --help` — Commands and options (record changes via CLI only).
 <!-- BACKLOG.MD GUIDELINES END -->
 
 <!-- groma:start -->
-## Groma
+<!-- groma-instructions-version: 2.0.0 -->
+## Architecture map (Groma)
 
-This project uses Groma. Before you scan, inspect, or curate architecture, or change files for a Backlog task, run `groma agent-instructions` and read the guide it names for that job. When it reports a first scan, ask the user whether they want you to curate the architecture. Do not edit Groma-owned architecture files directly.
+This map covers the project's parts, files, connections, and flows. It can be incomplete or out of date; then the code is right.
+
+- Before searching code for structure, flows, or where changes go, use a separate shell call to run alone (no pipe or chain): `groma view --plain`.
+- That starts at the top level; open any listed system, container, group, part, or flow with `groma view <id> --plain`.
+- See a file's part and connections with `groma view <path> --plain`.
+- Skip it for local edits in known files or unrelated work.
+- Change `groma/` only with the `groma` CLI (see `groma agent-instructions`).
 <!-- groma:end -->

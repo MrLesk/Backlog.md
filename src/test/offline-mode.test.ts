@@ -26,7 +26,6 @@ describe("Offline Mode Configuration", () => {
 				projectName: "Test",
 				statuses: ["To Do", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "YYYY-MM-DD",
 				remoteOperations: false,
 			};
@@ -51,7 +50,11 @@ describe("Offline Mode Configuration", () => {
 			expect(warnMessages).toContain("Remote operations are disabled in config. Skipping fetch.");
 
 			// Restore
-			process.env.DEBUG = originalDebug;
+			if (originalDebug === undefined) {
+				delete process.env.DEBUG;
+			} else {
+				process.env.DEBUG = originalDebug;
+			}
 			console.warn = originalWarn;
 		});
 
@@ -60,7 +63,6 @@ describe("Offline Mode Configuration", () => {
 				projectName: "Test",
 				statuses: ["To Do", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "YYYY-MM-DD",
 				remoteOperations: true,
 			};
@@ -94,7 +96,6 @@ describe("Offline Mode Configuration", () => {
 				projectName: "Test",
 				statuses: ["To Do", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "YYYY-MM-DD",
 				remoteOperations: true,
 			};

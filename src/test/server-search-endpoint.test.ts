@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { join } from "node:path";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
+import { Core } from "../core/backlog.ts";
+import type { StatisticsSnapshot } from "../core/statistics-model.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
-import type { Decision, Document, Milestone, Task } from "../types/index.ts";
+import type { Decision, Document, Milestone, SearchResult, Task } from "../types/index.ts";
 import { createUniqueTestDir, retry, safeCleanup, standaloneProjectOf } from "./test-utils.ts";
 
 let TEST_DIR: string;
@@ -29,7 +31,6 @@ const baseTask: Task = {
 const baseDoc: Document = {
 	id: "doc-9001",
 	title: "Search Handbook",
-	type: "guide",
 	createdDate: "2025-09-20",
 	updatedDate: "2025-09-20",
 	rawContent: "# Guide\nAlpha document guidance",
@@ -76,6 +77,17 @@ const customPriorityTask: Task = {
 	modifiedFiles: ["src/server/index.ts"],
 };
 
+const draftTask: Task = {
+	id: "DRAFT-1",
+	title: "Server search draft",
+	status: "Draft",
+	assignee: [],
+	createdDate: "2025-09-20 12:00",
+	labels: [],
+	dependencies: [],
+	description: "Draft body for the browser",
+};
+
 describe("BacklogServer search endpoint", () => {
 	beforeEach(async () => {
 		TEST_DIR = createUniqueTestDir("server-search");
@@ -87,16 +99,15 @@ describe("BacklogServer search endpoint", () => {
 			labels: [],
 			types: ["Bug", "Feature", "Customer Request"],
 			priorities: ["Very High", "High", "Medium", "Low", "Very Low"],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 		});
 
-		await filesystem.saveTask(baseTask);
-		await filesystem.saveTask(dependentTask);
-		await filesystem.saveTask(customPriorityTask);
-		await filesystem.saveDocument(baseDoc);
-		await filesystem.saveDecision(baseDecision);
+		await filesystem.saveTask({ ...baseTask });
+		await filesystem.saveTask({ ...dependentTask });
+		await filesystem.saveTask({ ...customPriorityTask });
+		await filesystem.saveDocument({ ...baseDoc });
+		await filesystem.saveDecision({ ...baseDecision });
 
 		server = new BacklogServer(TEST_DIR);
 		await server.start(0, false);
@@ -143,12 +154,78 @@ describe("BacklogServer search endpoint", () => {
 		expect(finalTypes.has("decision")).toBe(true);
 	});
 
+	it("keeps task bodies and paths on one-record reads while searching the full text", async () => {
+		await filesystem.saveDraft({ ...draftTask });
+		const search = await fetchJson<SearchResult[]>("/api/search?includeReadiness=true");
+		const tasks = await fetchJson<Task[]>("/api/tasks");
+		const drafts = await fetchJson<Task[]>("/api/drafts");
+		const overview = await fetchJson<{ tasks: Task[]; drafts: Task[] }>("/api/overview?records=true");
+		const statistics = await fetchJson<StatisticsSnapshot>("/api/statistics");
+		const reorder = await fetchJson<{ task: Task; changedTasks: Task[] }>(
+			"/api/tasks/reorder",
+			postJson({
+				taskId: baseTask.id,
+				targetStatus: baseTask.status,
+				orderedTaskIds: [dependentTask.id, baseTask.id, customPriorityTask.id],
+			}),
+		);
+		const move = await fetchJson<{ tasks: Task[]; changedTasks: Task[] }>(
+			"/api/tasks/move",
+			postJson({ taskIds: [customPriorityTask.id], targetStatus: "Done" }),
+		);
+
+		const collections: Record<string, Task[]> = {
+			search: search.flatMap((result) => (result.type === "task" ? [result.task] : [])),
+			tasks,
+			drafts,
+			overviewTasks: overview.tasks,
+			overviewDrafts: overview.drafts,
+			// The fixture tasks are old and one waits on another; the workspace statistics test covers recent activity.
+			staleTasks: statistics.projectHealth.staleTasks,
+			blockedTasks: statistics.projectHealth.blockedTasks,
+			reorder: [reorder.task, ...reorder.changedTasks],
+			move: [...move.tasks, ...move.changedTasks],
+		};
+		const namesWhere = (matches: (rows: Task[]) => boolean) =>
+			Object.entries(collections)
+				.filter(([, rows]) => matches(rows))
+				.map(([name]) => name);
+		expect(namesWhere((rows) => rows.length === 0)).toEqual([]);
+		const detailFields = [
+			"rawContent",
+			"filePath",
+			"description",
+			"implementationPlan",
+			"implementationNotes",
+			"finalSummary",
+			"acceptanceCriteriaItems",
+			"definitionOfDoneItems",
+			"comments",
+			"questions",
+			"workflowHistory",
+		];
+		expect(namesWhere((rows) => rows.some((row) => detailFields.some((field) => field in row)))).toEqual([]);
+		const byBody = await fetchJson<Task[]>("/api/tasks?search=Alpha%20token%20appears");
+		expect(byBody.map((row) => row.id)).toContain(baseTask.id);
+
+		const detail = await fetchJson<Task>(`/api/tasks/${baseTask.id}`);
+		expect(detail.rawContent).toContain(baseTask.description);
+		const draftDetail = await fetchJson<Task>(`/api/tasks/${draftTask.id}`);
+		expect(draftDetail.rawContent).toContain(draftTask.description);
+	});
+
 	it("refreshes task refs only when the requested result types include tasks", async () => {
 		if (!server) throw new Error("Server not started");
 		const core = standaloneProjectOf(server).core;
 		const originalRefreshTasksForTaskRead = core.refreshTasksForTaskRead.bind(core);
 		const originalListRecentBranchTips = core.git.listRecentBranchTips.bind(core.git);
 		let taskRefreshes = 0;
+		const list = core.fs.listTasks.bind(core.fs);
+		let taskReads = 0;
+		core.fs.listTasks = async () => {
+			taskReads++;
+			return list();
+		};
 		let branchSnapshots = 0;
 		core.refreshTasksForTaskRead = async () => {
 			taskRefreshes += 1;
@@ -166,10 +243,12 @@ describe("BacklogServer search endpoint", () => {
 			expect(new Set(nonTaskResults.map((item) => item.type))).toEqual(new Set(["document", "decision"]));
 			expect(taskRefreshes).toBe(0);
 
+			expect(taskReads).toBe(0);
+			const afterContentSearch = branchSnapshots;
 			const invalidResponse = await fetch(`http://127.0.0.1:${serverPort}/api/search?type=milestone&query=alpha`);
 			expect(invalidResponse.status).toBe(400);
 			expect(taskRefreshes).toBe(0);
-			expect(branchSnapshots).toBe(0);
+			expect(branchSnapshots).toBe(afterContentSearch);
 
 			const invalidStatusResponse = await fetch(
 				`http://127.0.0.1:${serverPort}/api/search?type=task&excludeStatus=Blocked&query=alpha`,
@@ -180,15 +259,28 @@ describe("BacklogServer search endpoint", () => {
 			);
 			expect(invalidPriorityResponse.status).toBe(400);
 			expect(taskRefreshes).toBe(0);
-			expect(branchSnapshots).toBe(0);
+			expect(branchSnapshots).toBe(afterContentSearch);
 
 			await fetchJson<Array<{ type?: string }>>("/api/search?type=task&query=alpha");
 			expect(taskRefreshes).toBe(1);
-			expect(branchSnapshots).toBeGreaterThan(0);
+			expect(branchSnapshots).toBeGreaterThan(afterContentSearch);
+			expect(taskReads).toBeGreaterThan(0);
 		} finally {
+			core.fs.listTasks = list;
 			core.refreshTasksForTaskRead = originalRefreshTasksForTaskRead;
 			core.git.listRecentBranchTips = originalListRecentBranchTips;
 		}
+	});
+
+	it.each(["tasks", "search"])("requires every label and one priority in /api/%s", async (route) => {
+		const url = `http://127.0.0.1:${serverPort}/api/${route}`;
+		const single = await fetch(`${url}?label=search`);
+		expect(((await single.json()) as unknown[]).length).toBeGreaterThan(0);
+		const both = await fetch(`${url}?label=search&label=absent`);
+		expect(await both.json()).toEqual([]);
+		const repeated = await fetch(`${url}?priority=High&priority=Low`);
+		expect(repeated.status).toBe(400);
+		expect(await repeated.json()).toEqual({ error: "Use --priority only once." });
 	});
 
 	it("filters search results by priority and status", async () => {
@@ -376,6 +468,25 @@ describe("BacklogServer search endpoint", () => {
 		expect((await fetchJson<Task>(`/api/task/${created.id}`)).type).toBe("Bug");
 	});
 
+	it("rejects incomplete comments before saving other edits", async () => {
+		const created = await fetchJson<Task>("/api/tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "Keep original", status: "To Do" }),
+		});
+		for (const comment of [{ commentsAppend: ["Good", " "] }, { commentAuthor: "Alex" }, { commentsAppend: ["---"] }]) {
+			const result = await fetch(`http://127.0.0.1:${serverPort}/api/tasks/${created.id}`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ title: "Changed", ...comment }),
+			});
+			expect(result.status).toBe(400);
+		}
+		const saved = await fetchJson<Task>(`/api/task/${created.id}`);
+		expect(saved.title).toBe("Keep original");
+		expect(saved.comments ?? []).toHaveLength(0);
+	});
+
 	it("appends comments through the task update API and indexes comment text", async () => {
 		const created = await fetchJson<Task>("/api/tasks", {
 			method: "POST",
@@ -417,24 +528,27 @@ describe("BacklogServer search endpoint", () => {
 		expect(results.some((result) => result.task?.id === created.id)).toBe(true);
 	});
 
+	it("answers a milestone that does not exist with a client error and writes nothing", async () => {
+		const existing = await fetchJson<Task>("/api/tasks", postJson({ title: "Existing", status: "To Do" }));
+		const taskCount = (await filesystem.listTasks()).length;
+		const send = (method: string, path: string, body: unknown) =>
+			fetch(`http://127.0.0.1:${serverPort}${path}`, { ...postJson(body), method });
+
+		for (const response of [
+			await send("POST", "/api/tasks", { title: "Typo", status: "To Do", milestone: "m-77" }),
+			await send("PUT", `/api/tasks/${existing.id}`, { title: "Renamed", milestone: "m-77" }),
+		]) {
+			expect(response.status).toBe(400);
+			expect((await response.json()).error).toStartWith('Milestone "m-77" was not found in this project. Run ');
+		}
+
+		expect(await filesystem.listTasks()).toHaveLength(taskCount);
+		const stored = await filesystem.loadTask(existing.id);
+		expect(stored?.title).toBe("Existing");
+		expect(stored?.milestone).toBeUndefined();
+	});
+
 	it("persists milestone when creating tasks via POST", async () => {
-		const createResponse = await fetch(`http://127.0.0.1:${serverPort}/api/tasks`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				title: "Milestone create",
-				status: "To Do",
-				milestone: "m-2",
-			}),
-		});
-		expect(createResponse.ok).toBe(true);
-		const created = (await createResponse.json()) as Task;
-		expect(created.milestone).toBe("m-2");
-
-		const shortId = created.id.replace(/^task-/i, "");
-		const fetched = await fetchJson<Task>(`/api/task/${shortId}`);
-		expect(fetched.milestone).toBe("m-2");
-
 		const milestoneCreate = await fetch(`http://127.0.0.1:${serverPort}/api/milestones`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -444,6 +558,24 @@ describe("BacklogServer search endpoint", () => {
 		});
 		expect(milestoneCreate.status).toBe(201);
 		const createdMilestone = (await milestoneCreate.json()) as { id: string };
+
+		const createResponse = await fetch(`http://127.0.0.1:${serverPort}/api/tasks`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				title: "Milestone create",
+				status: "To Do",
+				milestone: createdMilestone.id,
+			}),
+		});
+		expect(createResponse.ok).toBe(true);
+		const created = (await createResponse.json()) as Task;
+		expect(created.milestone).toBe(createdMilestone.id);
+
+		const shortId = created.id.replace(/^task-/i, "");
+		const fetched = await fetchJson<Task>(`/api/task/${shortId}`);
+		expect(fetched.milestone).toBe(createdMilestone.id);
+
 		const numericAlias = createdMilestone.id.replace(/^m-/i, "");
 
 		const numericAliasTaskCreate = await fetch(`http://127.0.0.1:${serverPort}/api/tasks`, {
@@ -642,6 +774,23 @@ Milestone: m-0
 		expect(numericAliasConflict.status).toBe(400);
 	});
 
+	it("tells why a milestone could not be added", async () => {
+		const create = spyOn(Core.prototype, "createMilestone").mockRejectedValue(new Error("Cannot check origin"));
+		const logged = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const response = await fetch(`http://127.0.0.1:${serverPort}/api/milestones`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ title: "Release" }),
+			});
+			expect(response.status).toBe(500);
+			expect(((await response.json()) as { error: string }).error).toBe("Cannot check origin");
+		} finally {
+			create.mockRestore();
+			logged.mockRestore();
+		}
+	});
+
 	it("renames milestones via the Web API and keeps tasks on the canonical milestone ID", async () => {
 		const sourceCreate = await fetch(`http://127.0.0.1:${serverPort}/api/milestones`, {
 			method: "POST",
@@ -812,10 +961,9 @@ Milestone: m-0
 	});
 
 	it("rebuilds the Fuse index when markdown content changes", async () => {
-		await filesystem.saveDocument({
-			...baseDoc,
-			rawContent: "# Guide\nReindexed beta token",
-		});
+		const doc = (await filesystem.listDocuments()).find((record) => record.id === baseDoc.id);
+		if (!doc || doc.kind === "file") throw new Error("Missing handbook");
+		await filesystem.saveDocument({ ...doc, rawContent: "# Guide\nReindexed beta token" });
 
 		await retry(
 			async () => {
@@ -837,6 +985,10 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 		throw new Error(`Request failed: ${response.status}`);
 	}
 	return response.json();
+}
+
+function postJson(body: unknown): RequestInit {
+	return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
 async function createMilestoneViaApi(title: string): Promise<Milestone> {

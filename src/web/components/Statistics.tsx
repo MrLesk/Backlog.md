@@ -1,325 +1,929 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { computeProjectStatistics, formatDurationHoursOrDays, type StatisticsSnapshot } from "../../core/statistics";
 import type { Task } from "../../types";
-import { formatPriorityLabel } from "../../utils/priority-config";
+import { isInitialStatus, isTerminalStatus } from "../../utils/terminal-status";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
 import type { BrowserStatistics } from "../lib/api.ts";
-import { APP_PAGES } from "../lib/app-pages";
+import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
 import { taskLinkLabel } from "../lib/task-links.ts";
+import {
+	ActivityHeatmap,
+	Sparkline,
+	StackedBar,
+	StackedMatrixChart,
+	type StackedMatrixRow,
+	TrendComboChart,
+	type TrendComboPoint,
+} from "./charts";
 import OpenQuestionsMark from "./OpenQuestionsMark";
 import { PageHeader } from "./PageHeader";
 import PriorityBars from "./PriorityBars";
+import {
+	BottlenecksTabView,
+	buildPriorityMatrixRows,
+	DeliveryAndRigorTabView,
+	EmptyLine,
+	matchesStatisticsCrossFilter,
+	PortfolioTabView,
+	RefTaskList,
+	SECTION_PAIR,
+	Section,
+	type StatisticsCrossFilter,
+	type StatisticsLinkTarget,
+	type StatisticsRouteScope,
+	statisticsProposedDecisionsLink,
+	statisticsRecordLink,
+	statisticsTasksHref,
+	WorkloadAndHotspotsTabView,
+} from "./StatisticsSections";
 import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
 import TaskLastChange from "./TaskLastChange";
 import TaskLink, { isTaskOpeningClick, useOpenTask } from "./TaskLink";
 
-interface StatisticsProps {
-	/** The configured statuses in workflow order. */
+export interface StatisticsProps {
 	statuses: string[];
-	/** The configured priorities, highest first. */
 	priorities?: string[];
-	/** Whether the app's first load still runs: until it ends, the configured statuses and priorities are not known. */
 	isLoading?: boolean;
 	dateFormat?: string;
+	workspaceMode?: boolean;
+	scopeId?: string;
+	headerTitle?: string;
+	headerCount?: string | number;
 }
 
-/** Two sections side by side on a wide page, with a hairline between them, and one under the other on a narrow page. */
-const SECTION_PAIR = "grid @4xl:grid-cols-2 @4xl:divide-x @4xl:divide-line-soft";
+type StatsTabId = "portfolio" | "pulse" | "bottlenecks" | "delivery" | "workload";
+type WindowOption = 14 | 30 | 90 | "all";
 
-/** How many stale and how many blocked tasks Project health lists before "+N more". */
-const HEALTH_LIST_LENGTH = 3;
+const WINDOW_OPTIONS: readonly WindowOption[] = [14, 30, 90, "all"];
+const VALID_TABS: readonly StatsTabId[] = ["portfolio", "pulse", "bottlenecks", "delivery", "workload"];
 
-/**
- * The Statistics page of a project: its totals, its tasks by status and by priority, the tasks created and changed in
- * the last 7 days, and its health. Every number comes from getTaskStatistics (src/core/statistics.ts): the server runs
- * it for /api/statistics, and in a static export fetchStatistics (src/web/lib/api.ts) runs it in the browser. The page
- * only adds the remaining count and the share of all tasks in each breakdown row.
- */
-export default function Statistics({ statuses, priorities, isLoading, dateFormat }: StatisticsProps) {
+function parseUrlWindow(raw: string | null): WindowOption {
+	if (raw === "14") return 14;
+	if (raw === "30") return 30;
+	if (raw === "90") return 90;
+	return "all";
+}
+
+function parseUrlTab(raw: string | null, workspaceMode: boolean): StatsTabId {
+	if (raw && (VALID_TABS as readonly string[]).includes(raw)) {
+		return raw as StatsTabId;
+	}
+	return workspaceMode ? "portfolio" : "pulse";
+}
+
+function parseUrlCrossFilter(params: URLSearchParams): StatisticsCrossFilter | null {
+	for (const kind of ["assignee", "label", "milestone", "project"] as const) {
+		const val = params.get(kind)?.trim();
+		if (val) return { kind, value: val };
+	}
+	return null;
+}
+
+function normalizeStatisticsSnapshot(
+	raw: BrowserStatistics,
+	statuses: string[],
+	priorities?: string[],
+): StatisticsSnapshot {
+	if ("summary" in raw && raw.summary && raw.trends && raw.distributions) {
+		return raw as StatisticsSnapshot;
+	}
+
+	const seen = new Map<string, Task>();
+	const addList = (list: readonly Task[]) => {
+		for (const item of list) {
+			if (!seen.has(item.id)) seen.set(item.id, item);
+		}
+	};
+	addList(raw.recentActivity.created);
+	addList(raw.recentActivity.updated);
+	addList(raw.projectHealth.staleTasks);
+	addList(raw.projectHealth.blockedTasks);
+
+	const base = computeProjectStatistics({ tasks: [...seen.values()], statuses, priorities });
+	const unconfigured = Object.keys(raw.statusCounts).filter((s) => !statuses.includes(s));
+	const orderedStatuses = [...statuses, ...unconfigured];
+	const openTasks = Math.max(0, raw.totalTasks - raw.completedTasks);
+
+	return {
+		...base,
+		statusCounts: raw.statusCounts,
+		priorityCounts: raw.priorityCounts,
+		noPriorityCount: raw.noPriorityCount,
+		totalTasks: raw.totalTasks,
+		completedTasks: raw.completedTasks,
+		completionPercentage: raw.completionPercentage,
+		draftCount: raw.draftCount,
+		recentActivity: raw.recentActivity,
+		projectHealth: raw.projectHealth,
+		summary: {
+			...base.summary,
+			totalTasks: raw.totalTasks,
+			completedTasks: raw.completedTasks,
+			openTasks,
+			completionPercentage: raw.completionPercentage,
+			draftCount: raw.draftCount,
+		},
+		distributions: {
+			...base.distributions,
+			statusOrder: orderedStatuses,
+			statusCounts: raw.statusCounts,
+			priorityCounts: raw.priorityCounts,
+			noPriorityCount: raw.noPriorityCount,
+		},
+	};
+}
+
+function StatisticsHeaderControls({
+	tabs,
+	effectiveTab,
+	windowDays,
+	windowLabel,
+	onSelectTab,
+	onSelectWindow,
+}: {
+	tabs: ReadonlyArray<{ id: StatsTabId; label: string; badge?: number }>;
+	effectiveTab: StatsTabId;
+	windowDays: WindowOption;
+	windowLabel: (opt: WindowOption) => string;
+	onSelectTab: (tab: StatsTabId) => void;
+	onSelectWindow: (opt: WindowOption) => void;
+}) {
+	return (
+		<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+			<div role="tablist" className="flex flex-wrap items-center gap-1">
+				{tabs.map((tab) => {
+					const selected = effectiveTab === tab.id;
+					return (
+						<button
+							key={tab.id}
+							type="button"
+							role="tab"
+							aria-selected={selected}
+							onClick={() => onSelectTab(tab.id)}
+							className={`inline-flex cursor-pointer items-center gap-1.5 rounded-control px-2.5 py-1 text-[13px] font-medium transition-colors focus-ring ${
+								selected ? "bg-surface text-ink ring-1 ring-inset ring-line" : "text-ink-2 hover:bg-hover hover:text-ink"
+							}`}
+						>
+							<span>{tab.label}</span>
+							{tab.badge !== undefined && tab.badge > 0 && (
+								<span className="rounded-chip bg-surface-2 px-1.5 py-px font-mono text-[11px] text-ink-3">
+									{tab.badge}
+								</span>
+							)}
+						</button>
+					);
+				})}
+			</div>
+
+			<div className="inline-flex items-center rounded-control border border-line bg-surface p-0.5">
+				{WINDOW_OPTIONS.map((opt) => (
+					<button
+						key={opt}
+						type="button"
+						onClick={() => onSelectWindow(opt)}
+						className={`cursor-pointer rounded-[5px] px-2 py-0.5 font-mono text-xs transition-colors focus-ring ${
+							windowDays === opt ? "bg-ink font-medium text-on-ink" : "text-ink-2 hover:text-ink"
+						}`}
+					>
+						{windowLabel(opt)}
+					</button>
+				))}
+			</div>
+		</div>
+	);
+}
+
+export default function Statistics({
+	statuses,
+	priorities,
+	isLoading,
+	dateFormat,
+	workspaceMode = false,
+	scopeId,
+	headerTitle,
+	headerCount,
+}: StatisticsProps) {
 	const { apiClient } = useBrowserAccess();
-	const [statistics, setStatistics] = useState<BrowserStatistics | null>(null);
+	const { t } = useI18n();
+	const [searchParams, setSearchParams] = useSearchParams();
+	const [rawStatistics, setRawStatistics] = useState<BrowserStatistics | null>(null);
 	const [failed, setFailed] = useState(false);
-	// One request when the page opens, and one more for each Retry.
+	const [isRefreshing, setIsRefreshing] = useState(false);
 	const [request, setRequest] = useState(0);
+	const [loadedWindowDays, setLoadedWindowDays] = useState<WindowOption>(() =>
+		parseUrlWindow(searchParams.get("days")),
+	);
+
+	const windowDays = parseUrlWindow(searchParams.get("days"));
+	const activeTab = parseUrlTab(searchParams.get("tab"), workspaceMode);
+	const crossFilter = useMemo(() => parseUrlCrossFilter(searchParams), [searchParams]);
+
+	const setWindowDays = (nextWindow: WindowOption) => {
+		setSearchParams(
+			(prev) => {
+				const next = new URLSearchParams(prev);
+				if (nextWindow === "all") next.delete("days");
+				else next.set("days", String(nextWindow));
+				return next;
+			},
+			{ replace: true },
+		);
+	};
+
+	const setActiveTab = (nextTab: StatsTabId) => {
+		const defaultTab: StatsTabId = workspaceMode ? "portfolio" : "pulse";
+		setSearchParams(
+			(prev) => {
+				const next = new URLSearchParams(prev);
+				if (nextTab === defaultTab) next.delete("tab");
+				else next.set("tab", nextTab);
+				return next;
+			},
+			{ replace: true },
+		);
+	};
+
+	const clearCrossFilter = () => {
+		setSearchParams(
+			(prev) => {
+				const next = new URLSearchParams(prev);
+				for (const key of ["assignee", "label", "milestone", "project"]) next.delete(key);
+				return next;
+			},
+			{ replace: true },
+		);
+	};
 
 	useEffect(() => {
 		let isMounted = true;
-		apiClient
-			.fetchStatistics()
+		setIsRefreshing(true);
+		const requestedDays = windowDays === "all" ? null : windowDays;
+		const promise = workspaceMode
+			? apiClient.fetchWorkspaceStatistics({ scopeId, windowDays: requestedDays })
+			: requestedDays === null
+				? apiClient.fetchStatistics()
+				: apiClient.fetchStatistics(requestedDays);
+
+		promise
 			.then((data) => {
-				if (isMounted) setStatistics(data);
+				if (!isMounted) return;
+				setFailed(false);
+				setRawStatistics(data);
+				setLoadedWindowDays(windowDays);
+				setIsRefreshing(false);
 			})
 			.catch((error) => {
 				if (!isMounted) return;
 				console.error("Failed to fetch statistics:", error);
 				setFailed(true);
+				setIsRefreshing(false);
 			});
+
 		return () => {
 			isMounted = false;
 		};
-	}, [apiClient, request]);
+	}, [apiClient, workspaceMode, scopeId, windowDays, request]);
+
+	const snapshot = useMemo(
+		() => (rawStatistics ? normalizeStatisticsSnapshot(rawStatistics, statuses, priorities) : null),
+		[rawStatistics, statuses, priorities],
+	);
+
+	const hasPortfolio = Boolean(workspaceMode && snapshot?.portfolio && snapshot.portfolio.nodes.length > 0);
+	const effectiveTab: StatsTabId = activeTab === "portfolio" && !hasPortfolio ? "pulse" : activeTab;
+	const routeScope: StatisticsRouteScope = { workspaceMode, scopeId };
 
 	const retry = () => {
 		setFailed(false);
 		setRequest((count) => count + 1);
 	};
 
+	const tabs: Array<{ id: StatsTabId; label: string; badge?: number }> = [
+		...(hasPortfolio
+			? [{ id: "portfolio" as const, label: t("stats.tabPortfolio"), badge: snapshot?.scope.projectCount }]
+			: []),
+		{ id: "pulse", label: t("stats.tabPulse") },
+		{
+			id: "bottlenecks",
+			label: t("stats.tabBottlenecks"),
+			badge: snapshot ? snapshot.summary.blockedCount + snapshot.waiting.total : undefined,
+		},
+		{ id: "delivery", label: t("stats.tabDelivery") },
+		{ id: "workload", label: t("stats.tabWorkload") },
+	];
+
+	const windowLabel = (opt: WindowOption): string => (opt === "all" ? t("stats.windowAll") : `${opt}d`);
+
+	const renderActiveTab = (snap: StatisticsSnapshot): ReactNode => {
+		if (effectiveTab === "portfolio") return <PortfolioTabView snapshot={snap} />;
+		if (effectiveTab === "bottlenecks") {
+			return (
+				<BottlenecksTabView
+					snapshot={snap}
+					statuses={statuses}
+					priorities={priorities}
+					workspaceMode={workspaceMode}
+					scopeId={scopeId}
+					crossFilter={crossFilter}
+				/>
+			);
+		}
+		if (effectiveTab === "delivery") {
+			return (
+				<DeliveryAndRigorTabView
+					snapshot={snap}
+					statuses={statuses}
+					priorities={priorities}
+					workspaceMode={workspaceMode}
+					scopeId={scopeId}
+				/>
+			);
+		}
+		if (effectiveTab === "workload") {
+			return <WorkloadAndHotspotsTabView snapshot={snap} workspaceMode={workspaceMode} scopeId={scopeId} />;
+		}
+		return (
+			<PulseTabView
+				snapshot={snap}
+				statuses={statuses}
+				priorities={priorities}
+				dateFormat={dateFormat}
+				workspaceMode={workspaceMode}
+				scopeId={scopeId}
+				crossFilter={crossFilter}
+				onOpenBottlenecks={() => setActiveTab("bottlenecks")}
+			/>
+		);
+	};
+
 	return (
 		<>
-			<PageHeader title={APP_PAGES.statistics.label} />
-			{failed ? (
+			<PageHeader
+				title={headerTitle ?? localizedAppPage(APP_PAGES.statistics, t).label}
+				count={headerCount}
+				progress={
+					snapshot ? { done: snapshot.summary.completedTasks, total: snapshot.summary.totalTasks } : undefined
+				}
+			>
+				<StatisticsHeaderControls
+					tabs={tabs}
+					effectiveTab={effectiveTab}
+					windowDays={windowDays}
+					windowLabel={windowLabel}
+					onSelectTab={setActiveTab}
+					onSelectWindow={setWindowDays}
+				/>
+			</PageHeader>
+
+			{failed && snapshot && (
+				<div
+					role="alert"
+					className="flex flex-wrap items-center justify-between gap-3 border-b border-blocked/30 bg-blocked-bg/50 panel-gutter py-2.5 text-xs text-ink"
+				>
+					<span>{`${t("stats.failedToLoad")} (showing ${windowLabel(loadedWindowDays)})`}</span>
+					<button
+						type="button"
+						onClick={retry}
+						className="cursor-pointer rounded-control border border-line bg-surface px-2.5 py-1 font-medium text-ink hover:bg-hover focus-ring"
+					>
+						{t("common.retry")}
+					</button>
+				</div>
+			)}
+
+			{crossFilter && (
+				<div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-surface-2/60 panel-gutter py-2 text-xs">
+					<span className="font-mono text-ink-2">{`Filter: ${crossFilter.kind}=${crossFilter.value}`}</span>
+					<div className="flex items-center gap-2">
+						{crossFilter.kind !== "project" && (
+							<Link
+								to={statisticsTasksHref({ [crossFilter.kind]: crossFilter.value }, routeScope)}
+								className="font-medium text-accent-text hover:underline focus-ring"
+							>
+								Open in Tasks
+							</Link>
+						)}
+						<button
+							type="button"
+							onClick={clearCrossFilter}
+							className="cursor-pointer rounded-chip border border-line bg-surface px-2 py-0.5 text-ink-2 hover:bg-hover hover:text-ink focus-ring"
+						>
+							Clear
+						</button>
+					</div>
+				</div>
+			)}
+
+			{failed && !snapshot ? (
 				<div role="alert" className="panel-gutter py-10 text-center text-sm text-ink-2">
-					<p>Failed to load statistics</p>
+					<p>{t("stats.failedToLoad")}</p>
 					<button
 						type="button"
 						onClick={retry}
 						className="mt-3 rounded-control border border-line px-3 py-1.5 text-ink hover:bg-hover focus-ring"
 					>
-						Retry
+						{t("common.retry")}
 					</button>
 				</div>
-			) : statistics && !isLoading ? (
-				<StatisticsReport statistics={statistics} statuses={statuses} priorities={priorities} dateFormat={dateFormat} />
+			) : snapshot && !isLoading ? (
+				<div
+					aria-busy={isRefreshing || undefined}
+					className={`relative @container pb-10 transition-opacity duration-150 ${isRefreshing ? "opacity-65" : "opacity-100"}`}
+				>
+					{renderActiveTab(snapshot)}
+				</div>
 			) : (
 				<p role="status" className="panel-gutter py-10 text-center text-sm text-ink-2">
-					Loading statistics…
+					{t("stats.loadingStats")}
 				</p>
 			)}
 		</>
 	);
 }
 
-interface StatisticsReportProps {
-	statistics: BrowserStatistics;
-	statuses: string[];
-	priorities?: string[];
-	dateFormat?: string;
-}
-
-/**
- * The page once its statistics have loaded: the totals, the breakdowns by status and by priority, the recent tasks and
- * the project's health. The pieces below are defined outside it, so a render of the page keeps their elements: a task
- * opened from one of its links returns focus to that link when it closes.
- */
-function StatisticsReport({ statistics, statuses, priorities, dateFormat }: StatisticsReportProps) {
-	const { totalTasks, completedTasks, completionPercentage, recentActivity, projectHealth } = statistics;
-	const { averageTaskAge, staleTasks, blockedTasks } = projectHealth;
-	const shownStale = staleTasks.slice(0, HEALTH_LIST_LENGTH);
-	const shownBlocked = blockedTasks.slice(0, HEALTH_LIST_LENGTH);
-	// IDs are drawn in the mono face, so one width in ch, that of the longest ID on the page, lines up the titles of every
-	// list, as TaskList lines up its groups.
-	const shownTasks = [...recentActivity.created, ...recentActivity.updated, ...shownStale, ...shownBlocked];
-	const idWidth = `${Math.max(0, ...shownTasks.map((task) => task.id.length))}ch`;
-	const rowContext = { idWidth, statuses, priorities, dateFormat };
-
-	// relative keeps the rows' screen-reader-only labels inside the report. Without it they are placed against the page
-	// and stretch it, which gives the window a second scroll bar.
-	return (
-		<div className="relative @container pb-8">
-			<div className="border-b border-line-soft panel-gutter py-5">
-				{/* As wide as the figures, so the completion bar reads as theirs. */}
-				<div className="w-fit">
-					<div className="flex flex-wrap gap-x-10 gap-y-4">
-						<Figure value={totalTasks} label="Total tasks" />
-						<Figure value={completedTasks} label="Completed" />
-						<Figure value={totalTasks - completedTasks} label="Remaining" />
-						<Figure value={`${completionPercentage}%`} label="Completion" />
-						<Figure value={statistics.draftCount} label="Drafts" />
-					</div>
-					<ShareBar percent={completionPercentage} className="mt-4" />
-				</div>
-			</div>
-
-			<div className={SECTION_PAIR}>
-				<Section title="Status distribution">
-					<ShareList rows={statusRows(statistics.statusCounts, statuses)} total={totalTasks} />
-				</Section>
-				<Section title="Priority distribution">
-					<ShareList rows={priorityRows(statistics, priorities)} total={totalTasks} />
-				</Section>
-			</div>
-
-			<div className={SECTION_PAIR}>
-				<Section title="Recently created">
-					{recentActivity.created.length > 0 ? (
-						<TaskRows tasks={recentActivity.created} date="created" {...rowContext} />
-					) : (
-						<EmptyLine text="None in the last 7 days" />
-					)}
-				</Section>
-				<Section title="Recently updated">
-					{recentActivity.updated.length > 0 ? (
-						<TaskRows tasks={recentActivity.updated} date="lastChange" {...rowContext} />
-					) : (
-						<EmptyLine text="None in the last 7 days" />
-					)}
-				</Section>
-			</div>
-
-			<Section title="Project health">
-				{/* getTaskStatistics keeps at most five stale and five blocked tasks, so these counts stop at five: never
-				    present them as totals. */}
-				<p className="panel-gutter font-mono text-xs text-ink-2">
-					{averageTaskAge}d average age · {staleTasks.length} stale ·{" "}
-					<span className={blockedTasks.length > 0 ? "text-blocked" : undefined}>{blockedTasks.length} blocked</span>
-				</p>
-				<div className={SECTION_PAIR}>
-					<HealthList
-						title="Stale tasks (>30 days)"
-						titleColor="text-ink-2"
-						tasks={shownStale}
-						more={staleTasks.length - shownStale.length}
-						{...rowContext}
-					/>
-					<HealthList
-						title="Blocked tasks"
-						titleColor="text-blocked"
-						tasks={shownBlocked}
-						more={blockedTasks.length - shownBlocked.length}
-						{...rowContext}
-					/>
-				</div>
-			</Section>
-		</div>
-	);
-}
-
-/** One of the totals: the number in mono over what it counts. */
-function Figure({ value, label }: { value: number | string; label: string }) {
-	return (
-		<div>
-			<p className="font-mono text-lg font-semibold text-ink">{value}</p>
-			<p className="text-[12.5px] text-ink-2">{label}</p>
-		</div>
-	);
-}
-
-/** A share drawn as a bar, `percent` of its width in ink. Hidden from screen readers, which read the number instead. */
-function ShareBar({ percent, className }: { percent: number; className: string }) {
-	return (
-		<span aria-hidden="true" className={`block h-1.5 overflow-hidden rounded-[3px] bg-surface-2 ${className}`}>
-			<span className="block h-full bg-ink" style={{ width: `${percent}%` }} />
-		</span>
-	);
-}
-
-/** A part of the page: its title in the small caption style of the Overview, then its rows on the page gutters. */
-function Section({ title, children }: { title: string; children: ReactNode }) {
-	return (
-		<section className="min-w-0 pt-6">
-			<h2 className="section-caption panel-gutter pb-2">{title}</h2>
-			{children}
-		</section>
-	);
-}
-
-/** The one line a list shows when it has nothing to list. */
-function EmptyLine({ text }: { text: string }) {
-	return <p className="border-t border-line-soft panel-gutter py-2 text-[13px] text-ink-3">{text}</p>;
-}
-
-/** One row of a breakdown: the tasks with one status, or with one priority. */
-interface ShareRow {
-	key: string;
-	mark: ReactNode;
-	label: string;
-	count: number;
-}
-
-/**
- * The status rows in workflow order: the configured statuses, then any status a task has that the configuration does
- * not list, as the Tasks list orders its groups. The order of the object's keys is not used, because JSON puts
- * number-like keys first.
- */
-function statusRows(statusCounts: Record<string, number>, statuses: string[]): ShareRow[] {
-	const unconfigured = Object.keys(statusCounts).filter((status) => !statuses.includes(status));
-	return [...statuses, ...unconfigured].map((status) => ({
-		key: status,
-		// Decorative: the row prints the status name beside it.
-		mark: <StatusMark status={status} statuses={statuses} decorative />,
-		label: status,
-		count: statusCounts[status] ?? 0,
-	}));
-}
-
-/** The priority rows in the order of the statistics, highest first, then the tasks without a priority. */
-function priorityRows({ priorityCounts, noPriorityCount }: BrowserStatistics, priorities?: string[]): ShareRow[] {
-	// Hidden from screen readers, as the status mark is: the row prints the priority name beside it.
-	const bars = (priority?: string) => (
-		<span aria-hidden="true" className="inline-flex">
-			<PriorityBars priority={priority} priorities={priorities} />
-		</span>
-	);
-	return [
-		...Object.entries(priorityCounts).map(([priority, count]) => ({
-			key: `priority:${priority}`,
-			mark: bars(priority),
-			label: formatPriorityLabel(priority, priorities),
-			count,
-		})),
-		{ key: "no-priority", mark: bars(), label: "No priority", count: noPriorityCount },
-	];
-}
-
-/**
- * A breakdown of all tasks: per row its mark, its name, how many tasks it has and their share of all tasks, in numbers
- * and as a bar. Rows without tasks are left out.
- */
-function ShareList({ rows, total }: { rows: ShareRow[]; total: number }) {
-	const listed = rows.filter((row) => row.count > 0);
-	if (listed.length === 0) return <EmptyLine text="No tasks" />;
-	// role="list": Safari's VoiceOver drops the list semantics of a list without bullets.
-	return (
-		<ul role="list">
-			{listed.map(({ key, mark, label, count }) => {
-				const percent = Math.round((count / total) * 100);
-				return (
-					<li key={key} className="flex items-center gap-2.5 border-t border-line-soft panel-gutter py-2 text-[13px]">
-						{mark}
-						<span className="min-w-0 flex-1 truncate text-ink" title={label}>
-							{label}
-						</span>
-						<span className="font-mono text-ink">{count}</span>
-						<span className="w-10 text-right font-mono text-xs text-ink-3">{percent}%</span>
-						<ShareBar percent={percent} className="w-16 shrink-0" />
-					</li>
-				);
-			})}
-		</ul>
-	);
-}
-
-interface HealthListProps extends Omit<TaskRowsProps, "date"> {
+function LiveCard({
+	title,
+	count,
+	meta,
+	tone = "default",
+	link,
+	onClick,
+}: {
 	title: string;
-	titleColor: "text-ink-2" | "text-blocked";
+	count: number;
+	meta: string;
+	tone?: "default" | "accent" | "blocked" | "you";
+	link?: StatisticsLinkTarget;
+	onClick?: () => void;
+}) {
+	const countColor =
+		tone === "you"
+			? "text-you"
+			: tone === "blocked"
+				? "text-blocked"
+				: tone === "accent"
+					? "text-accent-text"
+					: "text-ink";
+	const inner = (
+		<>
+			<div className="flex items-baseline justify-between gap-2">
+				<span className="text-xs font-medium text-ink-2">{title}</span>
+				<span className={`font-mono text-xl font-semibold ${countColor}`}>{count}</span>
+			</div>
+			<p className="mt-1.5 font-mono text-[11px] text-ink-3">{meta}</p>
+		</>
+	);
+	const cardClass =
+		"flex flex-col justify-between rounded-control border border-line bg-surface p-3 text-left transition-colors hover:bg-hover focus-ring";
+
+	if (link) {
+		return (
+			<Link {...link} className={cardClass}>
+				{inner}
+			</Link>
+		);
+	}
+	return (
+		<button type="button" onClick={onClick} className={`cursor-pointer ${cardClass}`}>
+			{inner}
+		</button>
+	);
 }
 
-/**
- * The stale or the blocked tasks under Project health, each with when it last changed. Its title is a plain label under
- * the section's caption, as the fields of a Properties box are, so it reads as part of Project health rather than as a
- * section of its own. It keeps its column while it has no task, so stale stays at the left and blocked at the right.
- */
-function HealthList({ title, titleColor, ...taskRows }: HealthListProps) {
+function CollapsibleDraftsSection({
+	snapshot,
+	routeScope,
+}: {
+	snapshot: StatisticsSnapshot;
+	routeScope: StatisticsRouteScope;
+}) {
+	const { t, tPlural } = useI18n();
+	const [open, setOpen] = useState(false);
+	const { waiting } = snapshot;
+
 	return (
-		<div className="min-w-0">
-			{taskRows.tasks.length > 0 && (
-				<section className="pt-4">
-					<h3 className={`panel-gutter pb-2 text-[12.5px] font-medium ${titleColor}`}>{title}</h3>
-					<TaskRows {...taskRows} date="lastChange" />
-				</section>
+		<div className="mt-3 rounded-control border border-line-soft bg-surface-2/50">
+			<div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+				<button
+					type="button"
+					aria-expanded={open}
+					onClick={() => setOpen((prev) => !prev)}
+					className="inline-flex cursor-pointer items-center gap-2 font-medium text-ink hover:underline focus-ring"
+				>
+					<span className="font-mono text-ink-3">{open ? "▾" : "▸"}</span>
+					<span>{tPlural(waiting.draftCount, "stats.draftsToTriageOne", "stats.draftsToTriageOther")}</span>
+					<span className="font-mono text-ink-3">{t("stats.oldestDraftAge", { days: waiting.oldestDraftDays })}</span>
+				</button>
+				<Link
+					{...statisticsRecordLink("/drafts", routeScope)}
+					className="font-mono text-[11px] text-accent-text hover:underline focus-ring"
+				>
+					{t("stats.openDrafts")}
+				</Link>
+			</div>
+			{open && (
+				<ul role="list" className="divide-y divide-line-soft border-t border-line-soft px-3 py-1 text-xs">
+					{waiting.drafts.slice(0, 8).map((draft) => (
+						<li key={`${draft.projectId ?? "."}:${draft.id}`} className="flex items-center justify-between gap-2 py-1.5">
+							<span className="min-w-0 truncate text-ink">{`${draft.id}  ${draft.title}`}</span>
+							<span className="shrink-0 font-mono text-ink-3">{t("stats.daysShort", { days: draft.ageDays })}</span>
+						</li>
+					))}
+				</ul>
 			)}
 		</div>
 	);
 }
 
+function LiveActionCards({
+	snapshot,
+	statuses,
+	routeScope,
+	onOpenBottlenecks,
+}: {
+	snapshot: StatisticsSnapshot;
+	statuses: string[];
+	routeScope: StatisticsRouteScope;
+	onOpenBottlenecks: () => void;
+}) {
+	const { t, tPlural } = useI18n();
+	const { summary, waiting, bottlenecks, rigor } = snapshot;
+	const activeStatuses = statuses.filter((s) => !isInitialStatus(s, statuses) && !isTerminalStatus(s, statuses));
+
+	const riskTotal = rigor.collisionPairs.length + bottlenecks.stalledWipTasks.total + summary.overdueCount;
+	const needsYouLink =
+		waiting.openQuestionsCount === 0 && waiting.proposedDecisionsCount > 0
+			? statisticsProposedDecisionsLink(routeScope)
+			: { to: statisticsTasksHref({ needsFeedback: "true" }, routeScope) };
+
+	const blockedParts = [
+		tPlural(bottlenecks.blockedByWorkCount, "stats.blockedByWorkCountOne", "stats.blockedByWorkCountOther"),
+	];
+	if (bottlenecks.blockedByUnknownCount > 0) {
+		blockedParts.push(
+			tPlural(bottlenecks.blockedByUnknownCount, "stats.blockedByUnknownCountOne", "stats.blockedByUnknownCountOther"),
+		);
+	}
+	if (bottlenecks.blockedByAbandonedCount > 0) {
+		blockedParts.push(
+			tPlural(
+				bottlenecks.blockedByAbandonedCount,
+				"stats.blockedByAbandonedCountOne",
+				"stats.blockedByAbandonedCountOther",
+			),
+		);
+	}
+
+	return (
+		<div className="border-b border-line-soft panel-gutter py-4">
+			<div className="mb-2.5 flex items-center justify-between gap-2">
+				<h2 className="section-caption">{t("stats.now")}</h2>
+				<span className="font-mono text-[11px] text-ink-3">{t("stats.liveBoardQueue")}</span>
+			</div>
+
+			<div className="grid gap-2.5 sm:grid-cols-2 @3xl:grid-cols-4">
+				<LiveCard
+					title={t("stats.waitingOnYou")}
+					count={summary.waitingOnHumanCount}
+					meta={[
+						tPlural(waiting.openQuestionsCount, "stats.questionCountOne", "stats.questionCountOther"),
+						tPlural(waiting.proposedDecisionsCount, "stats.decisionCountOne", "stats.decisionCountOther"),
+						tPlural(waiting.draftCount, "overview.draftOne", "overview.draftOther"),
+					].join(" · ")}
+					tone={summary.waitingOnHumanCount > 0 ? "you" : "default"}
+					link={needsYouLink}
+				/>
+				<LiveCard
+					title={t("stats.blocked")}
+					count={summary.blockedCount}
+					meta={blockedParts.join(" · ")}
+					tone={summary.blockedCount > 0 ? "blocked" : "default"}
+					onClick={onOpenBottlenecks}
+				/>
+				<LiveCard
+					title={t("stats.executionRisk")}
+					count={riskTotal}
+					meta={[
+						tPlural(rigor.collisionPairs.length, "stats.collisionCountOne", "stats.collisionCountOther"),
+						tPlural(bottlenecks.stalledWipTasks.total, "stats.staleWipCountOne", "stats.staleWipCountOther"),
+						tPlural(summary.overdueCount, "stats.overdueCountOne", "stats.overdueCountOther"),
+					].join(" · ")}
+					tone={riskTotal > 0 ? "blocked" : "default"}
+					link={{
+						to: statisticsTasksHref(activeStatuses.length > 0 ? { status: activeStatuses } : { type: "bug" }, routeScope),
+					}}
+				/>
+				<LiveCard
+					title={t("stats.readyNow")}
+					count={summary.readyCount}
+					meta={[
+						tPlural(summary.unassignedReadyCount, "stats.unassignedCountOne", "stats.unassignedCountOther"),
+						tPlural(summary.inProgressCount, "stats.inProgressCountOne", "stats.inProgressCountOther"),
+					].join(" · ")}
+					tone={summary.readyCount > 0 ? "accent" : "default"}
+					link={{ to: statisticsTasksHref({ ready: "true" }, routeScope) }}
+				/>
+			</div>
+
+			{waiting.draftCount > 0 && <CollapsibleDraftsSection snapshot={snapshot} routeScope={routeScope} />}
+		</div>
+	);
+}
+
+interface PulseTabViewProps {
+	snapshot: StatisticsSnapshot;
+	statuses: string[];
+	priorities?: string[];
+	dateFormat?: string;
+	workspaceMode: boolean;
+	scopeId?: string;
+	crossFilter: StatisticsCrossFilter | null;
+	onOpenBottlenecks: () => void;
+}
+
+function PulseTabView({
+	snapshot,
+	statuses,
+	priorities,
+	dateFormat,
+	workspaceMode,
+	scopeId,
+	crossFilter,
+	onOpenBottlenecks,
+}: PulseTabViewProps) {
+	const { t } = useI18n();
+	const navigate = useNavigate();
+	const { summary, trends, timings, distributions, recentActivity, recentRefs } = snapshot;
+	const routeScope: StatisticsRouteScope = { workspaceMode, scopeId };
+
+	const terminalStatuses = statuses.filter((s) => isTerminalStatus(s, statuses));
+	const activeStatuses = statuses.filter((s) => !isInitialStatus(s, statuses) && !isTerminalStatus(s, statuses));
+
+	const priorityMatrixRows = buildPriorityMatrixRows(snapshot, priorities, t, (priority) =>
+		navigate(statisticsTasksHref({ priority }, routeScope)),
+	);
+	const unconfigured = Object.keys(snapshot.statusCounts).filter((s) => !statuses.includes(s));
+	const orderedStatuses = [...statuses, ...unconfigured];
+	const statusMatrixRows: StackedMatrixRow[] = orderedStatuses.map((status) => {
+		const count = snapshot.statusCounts[status] ?? 0;
+		const isDone = isTerminalStatus(status, statuses);
+		const isTodo = isInitialStatus(status, statuses);
+		const color = isDone
+			? "var(--color-ink)"
+			: isTodo
+				? "var(--color-syntax-string)"
+				: "var(--color-accent-strong)";
+		return {
+			key: `status:${status}`,
+			label: status,
+			mark: <StatusMark status={status} statuses={statuses} decorative />,
+			total: count,
+			onClick: () =>
+				navigate(
+					isDone ? statisticsTasksHref({ state: "completed" }, routeScope) : statisticsTasksHref({ status }, routeScope),
+				),
+			segments: [{ key: "count", label: status, value: count, color }],
+		};
+	});
+
+	const stageLegend = [
+		{ key: "active", label: t("stats.inProgress"), color: "var(--color-accent-strong)" },
+		{ key: "ready", label: t("stats.readyNow"), color: "var(--color-syntax-string)" },
+		{ key: "blocked", label: t("stats.blocked"), color: "var(--color-blocked)" },
+		{ key: "done", label: t("stats.completed"), color: "var(--color-ink)" },
+	];
+
+	const weeklyCompletedValues = trends.weeklySeries.map((w) => w.completed);
+	const trendPoints: TrendComboPoint[] = trends.weeklySeries.map((w) => ({
+		key: w.weekStart,
+		label: w.label,
+		created: w.created,
+		completed: w.completed,
+		cumulativeOpen: w.cumulativeOpen,
+	}));
+
+	const leadTimeDisplay = formatDurationHoursOrDays(timings.leadTime.medianHours, timings.leadTime.medianDays);
+	const periodLabel = trends.windowDays === null ? t("stats.windowAll") : `${trends.windowDays}d`;
+	const heatmapHeading =
+		trends.dailyActivity.length === 112
+			? t("stats.activityRhythm")
+			: `${t("stats.activityRhythm").replace(/\s*\([^)]*\)/, "")} (${trends.dailyActivity.length}d)`;
+
+	const filteredCreatedRefs = recentRefs.created.filter((item) => matchesStatisticsCrossFilter(item, crossFilter));
+	const filteredUpdatedRefs = recentRefs.updated.filter((item) => matchesStatisticsCrossFilter(item, crossFilter));
+	const emptyRecentText = snapshot.scope.windowDays === null ? t("stats.noneLast7Days") : t("stats.noTasks");
+
+	const shownTasks = [...recentActivity.created, ...recentActivity.updated];
+	const idWidth = `${Math.max(4, ...shownTasks.map((task) => task.id.length))}ch`;
+	const rowContext = { idWidth, statuses, priorities, dateFormat };
+
+	const renderRecentList = (
+		refs: typeof filteredCreatedRefs,
+		rawTasks: Task[],
+		dateMode: "created" | "lastChange",
+	): ReactNode => {
+		if (workspaceMode || crossFilter) {
+			if (refs.length === 0) return <EmptyLine text={emptyRecentText} />;
+			return (
+				<RefTaskList
+					items={refs}
+					statuses={statuses}
+					priorities={priorities}
+					workspaceMode={workspaceMode}
+					rightLabel={(item) =>
+						dateMode === "created" ? item.createdDate.slice(0, 10) : (item.updatedDate ?? item.createdDate).slice(0, 10)
+					}
+				/>
+			);
+		}
+		if (rawTasks.length === 0) return <EmptyLine text={emptyRecentText} />;
+		return <TaskRows tasks={rawTasks} date={dateMode} {...rowContext} />;
+	};
+
+	return (
+		<div>
+			<LiveActionCards
+				snapshot={snapshot}
+				statuses={statuses}
+				routeScope={routeScope}
+				onOpenBottlenecks={onOpenBottlenecks}
+			/>
+
+			<div className="border-b border-line-soft panel-gutter py-4">
+				<div className="mb-3 flex items-center justify-between gap-2">
+					<h2 className="section-caption">{`Selected period (${periodLabel})`}</h2>
+					<span className="font-mono text-xs text-ink-3">
+						{`Trailing 8w median: ${t("stats.perWeek", { value: trends.trailingPace.medianPerWeek })}`}
+					</span>
+				</div>
+
+				<div className="flex flex-wrap items-start gap-x-8 gap-y-3">
+					<KpiMetric value={summary.totalTasks} label={t("stats.totalTasks")} href={statisticsTasksHref({}, routeScope)} />
+					<KpiMetric
+						value={`${summary.completedTasks} (${summary.completionPercentage}%)`}
+						label={t("stats.completed")}
+						href={statisticsTasksHref({ state: "completed" }, routeScope)}
+					/>
+					<KpiMetric
+						value={summary.openTasks}
+						label={t("stats.remaining")}
+						href={statisticsTasksHref(terminalStatuses.length > 0 ? { excludeStatus: terminalStatuses } : {}, routeScope)}
+					/>
+					<KpiMetric
+						value={summary.inProgressCount}
+						label={t("stats.inProgress")}
+						tone={summary.inProgressCount > 0 ? "accent" : "default"}
+						href={statisticsTasksHref(activeStatuses.length > 0 ? { status: activeStatuses } : {}, routeScope)}
+					/>
+					<div className="flex items-center gap-2.5">
+						<KpiMetric value={t("stats.perWeek", { value: trends.avgCompletedPerWeek })} label={t("stats.weeklyVelocity")} />
+						<Sparkline values={weeklyCompletedValues} width={68} height={22} />
+					</div>
+					<KpiMetric value={leadTimeDisplay} label={t("stats.medianLeadTime")} />
+				</div>
+
+				<div className="mt-4">
+					<StackedBar
+						heightClass="h-2"
+						showLegend
+						segments={[
+							{
+								key: "active",
+								label: t("stats.inProgress"),
+								value: distributions.stages.inProgress,
+								color: "var(--color-accent-strong)",
+								onClick:
+									activeStatuses.length > 0
+										? () => navigate(statisticsTasksHref({ status: activeStatuses }, routeScope))
+										: undefined,
+							},
+							{
+								key: "ready",
+								label: t("stats.readyNow"),
+								value: distributions.stages.ready,
+								color: "var(--color-syntax-string)",
+								onClick: () => navigate(statisticsTasksHref({ ready: "true" }, routeScope)),
+							},
+							{
+								key: "blocked",
+								label: t("stats.blocked"),
+								value: distributions.stages.blocked,
+								color: "var(--color-blocked)",
+								onClick: onOpenBottlenecks,
+							},
+							{
+								key: "done",
+								label: t("stats.completed"),
+								value: distributions.stages.done,
+								color: "var(--color-ink)",
+								onClick: () => navigate(statisticsTasksHref({ state: "completed" }, routeScope)),
+							},
+						]}
+					/>
+				</div>
+			</div>
+
+			<div className={SECTION_PAIR}>
+				<Section
+					title={t("stats.throughputAndBurnup")}
+					badge={
+						<span className="font-mono text-xs text-ink-3">
+							{`+${trends.createdInWindow} / -${trends.completedInWindow} (${periodLabel})`}
+						</span>
+					}
+				>
+					<div className="panel-gutter">
+						<TrendComboChart
+							points={trendPoints}
+							createdLabel={t("stats.created")}
+							completedLabel={t("stats.completed")}
+							openScopeLabel={t("stats.openScope")}
+							emptyLabel={t("stats.noTasks")}
+						/>
+					</div>
+				</Section>
+
+				<Section
+					title={heatmapHeading}
+					badge={<span className="font-mono text-xs text-ink-3">{`${trends.dailyActivity.length}d`}</span>}
+				>
+					<div className="panel-gutter">
+						<ActivityHeatmap days={trends.dailyActivity} lessLabel={t("stats.less")} moreLabel={t("stats.more")} />
+					</div>
+				</Section>
+			</div>
+
+			<div className={SECTION_PAIR}>
+				<Section title={t("stats.priorityByStage")}>
+					<div className="panel-gutter">
+						<StackedMatrixChart rows={priorityMatrixRows} legend={stageLegend} emptyLabel={t("stats.noTasks")} />
+					</div>
+				</Section>
+
+				<Section title={t("stats.statusDistribution")}>
+					<div className="panel-gutter">
+						<StackedMatrixChart rows={statusMatrixRows} emptyLabel={t("stats.noTasks")} />
+					</div>
+				</Section>
+			</div>
+
+			<div className={SECTION_PAIR}>
+				<Section title={t("stats.recentlyCreated")}>
+					{renderRecentList(filteredCreatedRefs, recentActivity.created, "created")}
+				</Section>
+				<Section title={t("stats.recentlyUpdated")}>
+					{renderRecentList(filteredUpdatedRefs, recentActivity.updated, "lastChange")}
+				</Section>
+			</div>
+		</div>
+	);
+}
+
+function KpiMetric({
+	value,
+	label,
+	tone = "default",
+	href,
+}: {
+	value: number | string;
+	label: string;
+	tone?: "default" | "accent" | "blocked" | "you";
+	href?: string;
+}) {
+	const valueClass =
+		tone === "blocked"
+			? "text-blocked"
+			: tone === "you"
+				? "text-you"
+				: tone === "accent"
+					? "text-accent-text"
+					: "text-ink";
+	const content = (
+		<>
+			<p className={`font-mono text-lg font-semibold leading-tight ${valueClass}`}>{value}</p>
+			<p className="text-[12px] text-ink-2">{label}</p>
+		</>
+	);
+	if (href) {
+		return (
+			<Link to={href} className="rounded-control px-1 -mx-1 transition-colors hover:bg-hover focus-ring">
+				{content}
+			</Link>
+		);
+	}
+	return <div>{content}</div>;
+}
+
 interface TaskRowsProps extends Omit<TaskRowProps, "task"> {
 	tasks: Task[];
-	/** How many more tasks there are after these, written under them as "+N more". */
 	more?: number;
 }
 
-/** Tasks as rows in the look of the Tasks list. */
 function TaskRows({ tasks, more = 0, ...rowProps }: TaskRowsProps) {
+	const { t } = useI18n();
 	return (
 		<>
 			<ul role="list">
@@ -327,32 +931,25 @@ function TaskRows({ tasks, more = 0, ...rowProps }: TaskRowsProps) {
 					<TaskRow key={task.id} task={task} {...rowProps} />
 				))}
 			</ul>
-			{more > 0 && <p className="panel-gutter pt-1 pb-2 text-xs text-ink-3">+{more} more</p>}
+			{more > 0 && <p className="panel-gutter pt-1 pb-2 text-xs text-ink-3">{t("overview.plusMore", { count: more })}</p>}
 		</>
 	);
 }
 
 interface TaskRowProps {
 	task: Task;
-	/** The date at the right: when the task was created, or, as on the Tasks list, when it last changed. */
 	date: "created" | "lastChange";
-	/** The width of the ID column, the same for every list of the page so their titles line up. */
 	idWidth: string;
 	statuses: string[];
 	priorities?: string[];
 	dateFormat?: string;
 }
 
-/**
- * One task in the look of a top-level row of the Tasks list (TaskList.tsx): priority bars, ID, status mark, the title as
- * a link with its open questions, and the compact date. It opens the task as a Tasks list row does.
- */
 function TaskRow({ task, date, idWidth, statuses, priorities, dateFormat }: TaskRowProps) {
+	const { t } = useI18n();
 	const openTask = useOpenTask();
 	return (
 		<li>
-			{/* The title link is the keyboard and screen reader path to the task, and the way to open it in a new tab; a
-			    plain click anywhere else on the row is a shortcut for the mouse. */}
 			<div
 				onClick={(event) => {
 					if (isTaskOpeningClick(event)) openTask(task);
@@ -368,7 +965,7 @@ function TaskRow({ task, date, idWidth, statuses, priorities, dateFormat }: Task
 					<TaskLink
 						task={task}
 						title={task.title}
-						aria-label={taskLinkLabel(task)}
+						aria-label={taskLinkLabel(task, t)}
 						className="min-w-0 truncate rounded-[4px] text-sm font-medium text-ink focus-ring lg:text-[0.8125rem]/5"
 					>
 						{task.title}
@@ -378,7 +975,7 @@ function TaskRow({ task, date, idWidth, statuses, priorities, dateFormat }: Task
 				<span className="whitespace-nowrap text-xs text-ink-3">
 					{date === "created" ? (
 						<>
-							<span className="sr-only">Created </span>
+							<span className="sr-only">{`${t("common.created")} `}</span>
 							<StoredDate value={task.createdDate} dateFormat={dateFormat} compact />
 						</>
 					) : (

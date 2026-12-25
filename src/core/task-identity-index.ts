@@ -1,10 +1,13 @@
 import { isAbsolute, relative } from "node:path";
-import { ARCHIVED_TASK_DIRECTORIES } from "../constants/index.ts";
-import type { Task } from "../types/index.ts";
+import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
+import type { RecordSource, Task } from "../types/index.ts";
 import { canonicalTaskId, extractTaskIdFromFilename, taskIdsEqual } from "../utils/task-path.ts";
-import { compareTaskIds } from "../utils/task-sorting.ts";
-import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
-import type { TaskDirectoryType } from "./cross-branch-tasks.ts";
+import { sortByTaskId } from "../utils/task-sorting.ts";
+import { creationSecond, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
+import { resolveTaskFields, type TaskVersion } from "./task-fields.ts";
+
+export type TaskDirectoryType = "task" | "draft" | "archived";
 
 export interface TaskIdentityRecord {
 	id: string;
@@ -14,6 +17,10 @@ export interface TaskIdentityRecord {
 	lastModified: Date;
 	task?: Task;
 	workingCopy?: boolean;
+	baseline?: Task;
+	source?: RecordSource;
+	committed?: TaskVersion;
+	head?: TaskVersion;
 }
 
 interface TaskIdentityPathContext {
@@ -33,9 +40,7 @@ interface TaskIdentityGroup {
 }
 
 export type TaskIdentityResolution =
-	| { status: "found"; task: Task }
-	| { status: "ambiguous"; candidates: string[] }
-	| { status: "not-found" };
+	{ status: "found"; task: Task } | { status: "ambiguous"; candidates: string[] } | { status: "not-found" };
 
 /**
  * A mutation can also land on a task that exists only in the archive, which is read-only. That
@@ -63,10 +68,10 @@ export function normalizeTaskIdentityPath(path: string, backlogDirectory: string
 		const directory = path.slice(0, path.length - filename.length);
 		normalizedPath = `${directory}${canonicalTaskId(taskId).toLowerCase()}${filename.slice(separator)}`;
 	}
-	for (const lifecycleDirectory of ARCHIVED_TASK_DIRECTORIES) {
-		const lifecyclePrefix = `${backlogDirectory}/${lifecycleDirectory}/`;
-		if (normalizedPath.startsWith(lifecyclePrefix)) {
-			return `${backlogDirectory}/tasks/${normalizedPath.slice(lifecyclePrefix.length)}`;
+	for (const offBoardDir of [DEFAULT_DIRECTORIES.ARCHIVE_TASKS, DEFAULT_DIRECTORIES.COMPLETED]) {
+		const prefix = `${backlogDirectory}/${offBoardDir}/`;
+		if (normalizedPath.startsWith(prefix)) {
+			return `${backlogDirectory}/tasks/${normalizedPath.slice(prefix.length)}`;
 		}
 	}
 	return normalizedPath;
@@ -117,6 +122,7 @@ function stateRank(type: TaskDirectoryType): number {
 }
 
 function selectLifecycleRecord(records: TaskIdentityRecord[]): TaskIdentityRecord | undefined {
+	if (records.length === 1) return records[0];
 	const workingTasks = records.filter((record) => record.workingCopy && record.type === "task");
 	if (workingTasks.length > 0) {
 		return [...workingTasks].sort((left, right) => recordKey(left).localeCompare(recordKey(right)))[0];
@@ -131,28 +137,6 @@ function selectLifecycleRecord(records: TaskIdentityRecord[]): TaskIdentityRecor
 		if (timeDifference !== 0) return timeDifference;
 		const rankDifference = stateRank(right.type) - stateRank(left.type);
 		if (rankDifference !== 0) return rankDifference;
-		return recordKey(left).localeCompare(recordKey(right));
-	})[0];
-}
-
-function selectTaskRecord(
-	records: TaskIdentityRecord[],
-	statuses: string[],
-	strategy: "most_recent" | "most_progressed",
-): TaskIdentityRecord | undefined {
-	const candidates = records.filter((record) => record.task);
-	return [...candidates].sort((left, right) => {
-		if (strategy === "most_progressed") {
-			const leftRank = Math.max(0, statuses.indexOf(left.task?.status ?? ""));
-			const rightRank = Math.max(0, statuses.indexOf(right.task?.status ?? ""));
-			if (leftRank !== rightRank) return rightRank - leftRank;
-		}
-		// Equal statuses keep the editable working copy; branch-only ties use time.
-		if (Boolean(left.workingCopy) !== Boolean(right.workingCopy)) {
-			return left.workingCopy ? -1 : 1;
-		}
-		const timeDifference = right.lastModified.getTime() - left.lastModified.getTime();
-		if (timeDifference !== 0) return timeDifference;
 		return recordKey(left).localeCompare(recordKey(right));
 	})[0];
 }
@@ -177,36 +161,10 @@ function filenameTitle(path: string): string {
 	return separator === -1 ? filename : filename.slice(separator + 3);
 }
 
-/** A different title in the filename is the only reason to look up creation times. */
-export function idsWithDifferentFilenameTitles(
-	branchFiles: Iterable<{ id: string; path: string }>,
-	workingTasks: Task[],
-): Set<string> {
-	const firstTitle = new Map<string, string>();
-	const changed = new Set<string>();
-	const compare = (taskId: string, path: string) => {
-		const id = canonicalTaskId(taskId);
-		if (changed.has(id)) return;
-		const title = filenameTitle(path);
-		const first = firstTitle.get(id);
-		if (first === undefined) firstTitle.set(id, title);
-		else if (first !== title) changed.add(id);
-	};
-	for (const file of branchFiles) compare(file.id, file.path);
-	for (const task of workingTasks) {
-		if (task.filePath && filenameHasId(task.filePath, task.id)) compare(task.id, task.filePath);
-	}
-	return changed;
-}
-
-function creationSecond(record: TaskIdentityRecord): number | undefined {
+function taskCreationSecond(record: TaskIdentityRecord): number | undefined {
 	if (!record.task || !taskIdsEqual(record.task.id, record.id) || !filenameHasId(record.path, record.id))
 		return undefined;
-	const value = record.task.createdDate;
-	// A day-only date has no creation time. Legacy timestamps without a zone use UTC.
-	if (!value?.includes(":")) return undefined;
-	const date = parseStoredUtcDate(value);
-	return date ? Math.floor(date.getTime() / 1000) : undefined;
+	return creationSecond(record.task.createdDate);
 }
 
 function duplicatePathsInOneBranch(records: TaskIdentityRecord[]): Set<string> {
@@ -229,7 +187,7 @@ function mergeRenamedIdentities(group: TaskIdentityGroup): void {
 	const bySecond = new Map<number, { paths: Set<string>; records: TaskIdentityRecord[] }>();
 	for (const identity of paths) {
 		for (const record of liveRecords(identity)) {
-			const second = creationSecond(record);
+			const second = taskCreationSecond(record);
 			if (second === undefined) continue;
 			const copies = bySecond.get(second) ?? { paths: new Set<string>(), records: [] };
 			copies.paths.add(identity.path);
@@ -253,6 +211,48 @@ function mergeRenamedIdentities(group: TaskIdentityGroup): void {
 	}
 }
 
+function createdInSameSecond(records: TaskIdentityRecord[]): boolean {
+	const seconds = new Set(records.map(taskCreationSecond));
+	return seconds.size === 1 && !seconds.has(undefined);
+}
+
+/** Independent additions can use the same ID and path. Copies are one task when all were created in the same second,
+ * even if a squash merge or an amended commit also edited the file. Otherwise link them only if they share a revision. */
+function separateIndependentAdditions(group: TaskIdentityGroup): void {
+	for (const [path, identity] of group.identities) {
+		const records = liveRecords(identity);
+		if (records.length < 2 || !records.some((row) => row.source && !row.baseline)) continue;
+		if (createdInSameSecond(records)) continue;
+		const local = records.find((row) => row.workingCopy);
+		const headOrigin = records.find((row) => row.head?.introduced)?.head?.introduced;
+		// A legacy local archive may predate any tracked copy. Without proof of
+		// two creations it still owns the lifecycle for this normalized path.
+		if (
+			local?.type === "archived" &&
+			!headOrigin &&
+			records.every((row) => taskCreationSecond(row) === taskCreationSecond(local))
+		)
+			continue;
+		const localOrigin = headOrigin ?? local?.task?.revision;
+		const origins = new Map<string, TaskIdentityRecord[]>();
+		for (const record of records) {
+			const sameAsLocal = local && record.task?.revision === local.task?.revision;
+			const origin =
+				record.workingCopy || record.baseline || sameAsLocal
+					? localOrigin
+					: (record.committed?.introduced ?? record.task?.revision);
+			const key = origin ?? "unresolved";
+			const copies = origins.get(key) ?? [];
+			copies.push(record);
+			origins.set(key, copies);
+		}
+		if (origins.size < 2) continue;
+		group.identities.delete(path);
+		for (const [origin, records] of origins)
+			group.identities.set(`${path}\0${origin}`, { path: identity.path, records });
+	}
+}
+
 export class TaskIdentityIndex {
 	private readonly groups = new Map<string, TaskIdentityGroup>();
 	private readonly records: TaskIdentityRecord[];
@@ -260,20 +260,27 @@ export class TaskIdentityIndex {
 	constructor(
 		records: TaskIdentityRecord[],
 		private readonly context: TaskIdentityPathContext,
-		private readonly statuses: string[],
-		private readonly resolutionStrategy: "most_recent" | "most_progressed",
 	) {
 		this.records = records.slice();
-		for (const record of this.records) {
-			const canonicalId = canonicalTaskId(record.id);
-			const path = normalizeRecordPath(record, context);
-			const group = this.groups.get(canonicalId) ?? { id: canonicalId, identities: new Map() };
-			const identity = group.identities.get(path) ?? { path, records: [] };
-			identity.records.push(record);
-			group.identities.set(path, identity);
-			this.groups.set(canonicalId, group);
+		for (const [id, claims] of Map.groupBy(records, (record) => canonicalTaskId(record.id))) {
+			// A checkout deletion takes precedence over an inherited copy.
+			const onDisk = claims.some((record) => record.workingCopy);
+			const group: TaskIdentityGroup = { id, identities: new Map() };
+			for (const record of claims) {
+				if (record.baseline && !onDisk) continue;
+				// Only competing claims need path comparison across checkouts and archive folders.
+				const path = claims.length === 1 ? record.path : normalizeRecordPath(record, context);
+				const identity = group.identities.get(path) ?? { path, records: [] };
+				identity.records.push(record);
+				group.identities.set(path, identity);
+			}
+			if (!group.identities.size) continue;
+			if (claims.length > 1) {
+				mergeRenamedIdentities(group);
+				separateIndependentAdditions(group);
+			}
+			this.groups.set(id, group);
 		}
-		for (const group of this.groups.values()) mergeRenamedIdentities(group);
 	}
 
 	withWorkingCopyCorpus(activeTasks: Task[], archivedTasks: Task[]): TaskIdentityIndex {
@@ -304,14 +311,18 @@ export class TaskIdentityIndex {
 				workingCopy: true,
 			});
 		}
-		return new TaskIdentityIndex(records, this.context, this.statuses, this.resolutionStrategy);
+		return new TaskIdentityIndex(records, this.context);
 	}
 
 	withRecord(record: TaskIdentityRecord): TaskIdentityIndex {
-		return new TaskIdentityIndex([...this.records, record], this.context, this.statuses, this.resolutionStrategy);
+		return new TaskIdentityIndex([...this.records, record], this.context);
 	}
 
 	private getGroups(taskId: string): TaskIdentityGroup[] {
+		if (/^[a-z]+-/i.test(taskId)) {
+			const match = this.groups.get(canonicalTaskId(taskId));
+			return match ? [match] : [];
+		}
 		return [...this.groups.values()].filter((group) => taskIdsEqual(group.id, taskId));
 	}
 
@@ -330,7 +341,8 @@ export class TaskIdentityIndex {
 		const candidates = new Set<string>();
 		if (liveIdentities.length > 1) {
 			for (const identity of liveIdentities) {
-				for (const record of liveRecords(identity)) candidates.add(record.path);
+				for (const record of liveRecords(identity))
+					candidates.add(record.source ? `${record.branch}:${record.path}` : record.path);
 			}
 		}
 		for (const identity of liveIdentities) {
@@ -340,37 +352,59 @@ export class TaskIdentityIndex {
 	}
 
 	getTasks(includeArchived = false): Task[] {
-		const tasks: Task[] = [];
 		// Task ids are hierarchical numbers, so the shared comparator decides their order here.
 		// Comparing them as strings puts task-1.10 before task-1.2 for every consumer that
 		// renders this corpus without re-sorting it, which is what the board's task list does.
-		const groups = [...this.groups.values()].sort((left, right) => compareTaskIds(left.id, right.id));
+		const groups = sortByTaskId([...this.groups.values()]);
+		return this.tasksForGroups(groups, includeArchived);
+	}
+
+	private tasksForGroups(groups: TaskIdentityGroup[], includeArchived: boolean): Task[] {
+		const tasks: Task[] = [];
 		for (const group of groups) {
 			const identities = [...group.identities.values()].sort((left, right) => left.path.localeCompare(right.path));
 			for (const identity of identities) {
 				const lifecycle = selectLifecycleRecord(identity.records);
 				if (!lifecycle || (lifecycle.type !== "task" && lifecycle.type !== "archived")) continue;
 				if (lifecycle.type === "archived" && !includeArchived) continue;
-				const selected = selectTaskRecord(
-					identity.records.filter((record) => record.type === lifecycle.type),
-					this.statuses,
-					this.resolutionStrategy,
-				);
-				if (!selected?.task) continue;
-				tasks.push(lifecycle.type === "archived" ? { ...selected.task, source: "archived" } : selected.task);
+				const selected = resolveTaskFields(identity.records.filter((record) => record.type === lifecycle.type));
+				if (!selected) continue;
+				tasks.push(lifecycle.type === "archived" ? { ...selected, source: "archived" } : selected);
 			}
 		}
 		return tasks;
 	}
 
+	/** The target was verified under its write lock. Replace only its local
+	 * version, keeping the other sources captured for this edit. */
+	afterSave(task: Task): Task {
+		const group = this.groups.get(canonicalTaskId(task.id));
+		if (!group) return task;
+		for (const identity of group.identities.values()) {
+			const local = identity.records.find((row) => row.workingCopy && row.type === "task");
+			if (!local) continue;
+			const sources = identity.records.filter((row) => !row.workingCopy && row.type === "task");
+			if (!sources.length) return task;
+			const saved = { ...local, task, lastModified: task.lastModified ?? local.lastModified };
+			return taskWithDetails(resolveTaskFields([...sources, saved]) ?? task);
+		}
+		return task;
+	}
+
 	resolveForRead(taskId: string): TaskIdentityResolution {
+		const result = this.resolveSummary(taskId);
+		return result.status === "found" ? { status: "found", task: taskWithDetails(result.task) } : result;
+	}
+
+	/** Resolve identity and branch fields without interpreting the Markdown sections. */
+	resolveSummary(taskId: string): TaskIdentityResolution {
 		const groups = this.getGroups(taskId);
 		if (groups.length === 0) return { status: "not-found" };
 		if (groups.length > 1) return { status: "ambiguous", candidates: this.candidatesAcrossGroups(groups) };
 		const group = groups[0] as TaskIdentityGroup;
 		const candidates = this.ambiguousCandidates(group);
 		if (candidates.length > 0) return { status: "ambiguous", candidates };
-		const tasks = this.getTasks(true).filter((task) => taskIdsEqual(task.id, taskId));
+		const tasks = this.tasksForGroups(groups, true).filter((task) => taskIdsEqual(task.id, taskId));
 		return tasks[0] ? { status: "found", task: tasks[0] } : { status: "not-found" };
 	}
 
@@ -390,7 +424,7 @@ export class TaskIdentityIndex {
 			.filter((record) => record.workingCopy && record.task)
 			.sort((left, right) => recordKey(left).localeCompare(recordKey(right)));
 		const active = workingRecords.find((record) => record.type === "task")?.task;
-		if (active) return { status: "found", task: { ...active, source: "local" } };
+		if (active) return { status: "found", task: { ...taskWithDetails(active), source: "local" } };
 		const archived = workingRecords.find((record) => record.type === "archived")?.task;
 		return archived ? { status: "archived", taskId: archived.id } : { status: "not-found" };
 	}
@@ -400,11 +434,12 @@ export class TaskIdentityIndex {
 		for (const group of this.groups.values()) {
 			for (const [identityKey, identity] of group.identities) {
 				for (const record of identity.records) {
+					const path = normalizeRecordPath(record, this.context);
 					entries.push(
 						[
 							record.branch,
-							normalizeRecordPath(record, this.context),
-							identityKey,
+							path,
+							group.identities.size === 1 && identity.records.length === 1 ? path : identityKey,
 							record.id,
 							record.type,
 							record.workingCopy ? "1" : "0",

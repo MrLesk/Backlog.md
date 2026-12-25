@@ -7,6 +7,7 @@ import type { Milestone, Task } from "../types/index.ts";
 import Board from "../web/components/Board.tsx";
 import { apiClient, type MoveTasksPayload } from "../web/lib/api.ts";
 import { createUnfilteredNesting } from "../web/lib/task-nesting.ts";
+import { selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 
 const STATUSES = ["To Do", "In Progress", "Done"];
 
@@ -203,11 +204,7 @@ const getColumn = (container: HTMLElement, status: string): HTMLElement => {
 
 /** Milestone view renders one column per status per lane, so the column has to be found inside its lane. */
 const getLaneColumn = (container: HTMLElement, laneLabel: string, status: string): HTMLElement => {
-	const lane = Array.from(container.querySelectorAll("h3")).find(
-		(heading) => heading.textContent?.trim() === laneLabel,
-	);
-	expect(lane).toBeTruthy();
-	const laneRoot = lane?.closest("[role='group']") as HTMLElement | null;
+	const laneRoot = container.querySelector(`[role='group'][aria-label='${laneLabel}']`);
 	expect(laneRoot).toBeTruthy();
 	const column = Array.from((laneRoot as HTMLElement).querySelectorAll("h3"))
 		.find((heading) => heading.textContent === status)
@@ -309,13 +306,9 @@ describe("Web board batch move", () => {
 			await clickCard(getCard(container, "TASK-1"), { ctrlKey: true });
 			await clickCard(getCard(container, "TASK-3"), { ctrlKey: true });
 
-			const select = container.querySelector("#batch-move-status") as HTMLSelectElement;
+			const select = container.querySelector("#batch-move-status") as HTMLElement;
 			expect(select).toBeTruthy();
-			await act(async () => {
-				select.value = "Done";
-				select.dispatchEvent(new window.Event("change", { bubbles: true }));
-				await Promise.resolve();
-			});
+			await selectComboboxOption(select, "Done");
 
 			await act(async () => {
 				findButton(container, "Move").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
@@ -421,12 +414,8 @@ describe("Web board batch move", () => {
 			const container = renderMilestoneBoard();
 			await clickCard(getCard(container, "TASK-1"), { ctrlKey: true });
 
-			const select = container.querySelector("#batch-move-status") as HTMLSelectElement;
-			await act(async () => {
-				select.value = "Done";
-				select.dispatchEvent(new window.Event("change", { bubbles: true }));
-				await Promise.resolve();
-			});
+			const select = container.querySelector("#batch-move-status") as HTMLElement;
+			await selectComboboxOption(select, "Done");
 			await act(async () => {
 				findButton(container, "Move").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 				await Promise.resolve();
@@ -620,12 +609,8 @@ describe("Web board batch move", () => {
 			const container = renderBoard();
 			await clickCard(getCard(container, "TASK-1"), { ctrlKey: true });
 
-			const select = container.querySelector("#batch-move-status") as HTMLSelectElement;
-			await act(async () => {
-				select.value = "To Do";
-				select.dispatchEvent(new window.Event("change", { bubbles: true }));
-				await Promise.resolve();
-			});
+			const select = container.querySelector("#batch-move-status") as HTMLElement;
+			await selectComboboxOption(select, "To Do");
 			await act(async () => {
 				findButton(container, "Move").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 				await Promise.resolve();
@@ -690,6 +675,28 @@ describe("Web board batch move", () => {
 			await Promise.resolve();
 		});
 
+		expect(container.textContent).toContain("1 selected");
+		expect(selectedCardIds(container)).toEqual(["TASK-1"]);
+	});
+
+	it("removes cards hidden by the completed group from a batch, keeping unassigned work visible", async () => {
+		const container = renderMilestoneBoard([
+			{ ...buildTask("TASK-1", 1), status: "Done" },
+			{ ...buildTask("TASK-2", 2), status: "Done", milestone: MILESTONE.id },
+		]);
+		const toggle = (label: string) => {
+			const header = Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")).find(
+				(button) => button.textContent?.startsWith(label),
+			);
+			if (!header) throw new Error(`Missing toggle: ${label}`);
+			act(() => header.click());
+		};
+		toggle("Completed milestones");
+		toggle(MILESTONE.title);
+		await clickCard(getCard(container, "TASK-1"), { ctrlKey: true });
+		await clickCard(getCard(container, "TASK-2"), { ctrlKey: true });
+		expect(container.textContent).toContain("2 selected");
+		toggle("Completed milestones");
 		expect(container.textContent).toContain("1 selected");
 		expect(selectedCardIds(container)).toEqual(["TASK-1"]);
 	});
@@ -840,6 +847,84 @@ describe("Web board batch move", () => {
 			expect(container.textContent).toContain("Could not move 1 of 2 tasks");
 		} finally {
 			apiClient.moveTasks = originalMoveTasks;
+		}
+	});
+});
+
+describe("Web board quick add", () => {
+	const openWithTitle = async (container: HTMLElement, status: string, title: string) => {
+		const column = getColumn(container, status);
+		await act(async () => column.querySelector<HTMLButtonElement>(`button[aria-label='Add task to ${status}']`)?.click());
+		const field = column.querySelector("textarea") as HTMLTextAreaElement;
+		await act(async () => setNativeInputValue(field, title));
+		return field;
+	};
+	const pressEnter = (field: HTMLTextAreaElement) =>
+		act(async () => {
+			field.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+		});
+
+	it("keeps the cursor in the field and adds the task once", async () => {
+		const originalCreateTask = apiClient.createTask;
+		const added: string[] = [];
+		let finishSave = () => {};
+		apiClient.createTask = async ({ title }) => {
+			added.push(title);
+			await new Promise<void>((resolve) => {
+				finishSave = resolve;
+			});
+			return buildTask("TASK-4", 4000);
+		};
+		try {
+			const field = await openWithTitle(renderBoard(), "To Do", "Release");
+			const addButton = findButton(field.parentElement as HTMLElement, "Add task");
+			// A mouse click takes the cursor to the button.
+			addButton.focus();
+			await act(async () => addButton.click());
+			await pressEnter(field);
+			await act(async () => finishSave());
+
+			expect(added).toEqual(["Release"]);
+			expect(field.value).toBe("");
+			expect(document.activeElement).toBe(field);
+		} finally {
+			apiClient.createTask = originalCreateTask;
+		}
+	});
+
+	it("asks before adding a finished task with open items, keeping the title when declined", async () => {
+		const originalFetch = globalThis.fetch;
+		const requests: { title: string; status: string; force?: boolean }[] = [];
+		globalThis.fetch = (async (_input, options) => {
+			const request = JSON.parse(String(options?.body));
+			requests.push(request);
+			if (request.force) return Response.json({ ...buildTask("TASK-4", 4000), ...request }, { status: 201 });
+			return Response.json({ code: "UNCHECKED_CRITERIA", error: "Unchecked items" }, { status: 409 });
+		}) as typeof fetch;
+		let refreshes = 0;
+		try {
+			const container = renderBoard(undefined, {
+				onRefreshData: async () => {
+					refreshes += 1;
+				},
+			});
+			const field = await openWithTitle(container, "Done", "Release");
+
+			window.confirm = () => false;
+			await pressEnter(field);
+			expect(requests).toHaveLength(1);
+			expect(field.value).toBe("Release");
+			expect(container.textContent).not.toContain("Unchecked items");
+			expect(refreshes).toBe(0);
+
+			window.confirm = () => true;
+			await pressEnter(field);
+			expect(requests).toHaveLength(3);
+			expect(requests.at(-1)).toMatchObject({ title: "Release", status: "Done", force: true });
+			expect(field.value).toBe("");
+			expect(refreshes).toBe(1);
+		} finally {
+			globalThis.fetch = originalFetch;
 		}
 	});
 });

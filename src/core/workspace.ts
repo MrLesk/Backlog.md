@@ -1,11 +1,17 @@
+import { basename, resolve } from "node:path";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
-import { readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
+import {
+	normalizeSubprojectSelector,
+	readWorkspaceProjects,
+	resolveSuperprojectRoot,
+	type WorkspaceProject,
+} from "../file-system/workspace.ts";
 import { type BacklogConfig, type Decision, EntityType, type Task } from "../types/index.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { getPrefixForType } from "../utils/prefix-config.ts";
-import { createReadinessGraph, getTaskReadiness, type TaskReadiness } from "../utils/readiness.ts";
 import { countTasksByStatus, getTerminalStatus } from "../utils/terminal-status.ts";
 import { Core } from "./backlog.ts";
+import { type TaskListItem, taskCorpusFromSnapshot, withReadiness } from "./task-detail.ts";
 
 export interface WorkspaceProjectCounts {
 	projectName: string;
@@ -13,7 +19,7 @@ export interface WorkspaceProjectCounts {
 	draftCount?: number;
 }
 
-export type WorkspaceOverviewTask = Task & Pick<TaskReadiness, "isReady" | "isBlocked">;
+export type WorkspaceOverviewTask = TaskListItem;
 
 export interface WorkspaceProjectData {
 	config: BacklogConfig;
@@ -26,50 +32,43 @@ export interface WorkspaceProjectData {
 	drafts: Task[];
 }
 
-/** Workspace reads must work on a config-only checkout without creating any directories or starting the editor's services. */
-async function readCheckoutTasks(core: Core) {
-	const config = await core.filesystem.loadConfig({ useCache: false });
-	if (!config) throw new Error("No readable Backlog project configuration found.");
-	const index = await core.loadWorkingCopyTaskIndex();
-	const tasks = index.getTasks();
+async function readProjectTasks(core: Core) {
+	const snapshot = await core.readTaskSnapshot();
+	const { config, identityIndex: index, tasks } = snapshot;
+	if (!config || !index) throw new Error("No readable Backlog project configuration found.");
 	const statuses = config.statuses ?? DEFAULT_STATUSES;
 	const statusCounts = countTasksByStatus(tasks, statuses);
 	const terminal = getTerminalStatus(statuses);
 	const openTasks = tasks.length - (terminal ? (statusCounts.get(terminal) ?? 0) : 0);
-	return { config, index, tasks, statusCounts, openTasks };
+	return { config, snapshot, tasks, statusCounts, openTasks };
 }
 
-/** Project pages only need a display name and a count for each sidebar entry. */
 export async function readWorkspaceProjectCounts(
 	core: Core,
 	includeDraftCount: boolean,
 ): Promise<WorkspaceProjectCounts> {
-	const { config, openTasks } = await readCheckoutTasks(core);
+	const { config, openTasks } = await readProjectTasks(core);
 	const counts = { projectName: config.projectName, openTasks };
 	if (!includeDraftCount) return counts;
 	return { ...counts, draftCount: (await core.filesystem.listDrafts()).length };
 }
 
+export async function readProjectTaskList(core: Core) {
+	const { config, snapshot, tasks, statusCounts, openTasks } = await readProjectTasks(core);
+	const items = withReadiness(tasks, taskCorpusFromSnapshot(snapshot));
+	return { config, tasks: items, statusCounts, openTasks };
+}
+
 export async function readWorkspaceProjectData(core: Core): Promise<WorkspaceProjectData> {
-	const { config, index, tasks, statusCounts, openTasks } = await readCheckoutTasks(core);
+	const { config, tasks, statusCounts, openTasks } = await readProjectTaskList(core);
 	const [branch, decisions, drafts] = await Promise.all([
 		config.filesystemOnly ? null : core.git.getCurrentBranch(),
-		core.filesystem.listDecisions(),
+		core.listDecisions(),
 		core.filesystem.listDrafts(),
 	]);
-	const archivedTasks = index.getTasks(true).filter((task) => task.source === "archived");
-	const graph = createReadinessGraph({
-		tasks,
-		archivedTasks,
-		statuses: config.statuses,
-		ambiguousIds: index.getContestedIds(),
-	});
 	return {
 		config,
-		tasks: tasks.map((task) => {
-			const { isReady, isBlocked } = getTaskReadiness(task, graph);
-			return { ...task, isReady, isBlocked };
-		}),
+		tasks,
 		openTasks,
 		statusCounts: [...statusCounts],
 		branch: branch || null,
@@ -78,40 +77,112 @@ export async function readWorkspaceProjectData(core: Core): Promise<WorkspacePro
 	};
 }
 
-/** Count the active tasks in the named checkout. Loading other branches can fetch remote refs. */
+/** Count the same active tasks the project list displays. */
 export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
-	const { id, path } = project;
+	const { id, path, relativePath, treePath, parentId, domainName, ancestors, children, isSuperproject, hasOwnRecords } =
+		project;
+	const metadata = {
+		...(relativePath ? { relativePath } : {}),
+		...(treePath ? { treePath } : {}),
+		...(parentId ? { parentId } : {}),
+		...(domainName ? { domainName } : {}),
+		...(ancestors?.length ? { ancestors } : {}),
+		...(children?.length ? { children } : {}),
+		...(isSuperproject ? { isSuperproject } : {}),
+		...(hasOwnRecords !== undefined ? { hasOwnRecords } : {}),
+	};
 	let name = project.name ?? id;
-	if (project.error) return { id, name, path, error: project.error };
+	if (project.error) return { id, name, path, ...metadata, error: project.error };
 
 	try {
-		const { config, statusCounts } = await readCheckoutTasks(new Core(path));
+		const { config, statusCounts, openTasks } = await readProjectTasks(new Core(path));
 		name = project.name ?? config.projectName ?? id;
 
 		return {
 			id,
 			name,
 			path,
+			...metadata,
+			openTasks,
 			taskPrefix: getPrefixForType(EntityType.Task, config),
 			statusCounts,
 		};
 	} catch (error) {
-		return { id, name, path, error: error instanceof Error ? error.message : String(error) };
+		return { id, name, path, ...metadata, error: error instanceof Error ? error.message : String(error) };
 	}
 }
 
-/** A workspace key selects exactly the checkout named in the manifest, never an ancestor or a display name. */
-export async function selectWorkspaceProject(workspaceFile: string, projectId: string): Promise<WorkspaceProject> {
-	return requireWorkspaceProject(await readWorkspaceProjects(workspaceFile), projectId);
+/**
+ * The mounted project that `--project <selector>` names. `--project .`, the workspace root's own
+ * records, is handled by the command line before this runs, so an unknown value is pointed to `.` as
+ * well as to the workspace list.
+ */
+export async function selectWorkspaceProject(rootOrConfigPath: string, selector: string): Promise<WorkspaceProject> {
+	const rootDir = resolveSuperprojectRoot(rootOrConfigPath);
+	const project = findWorkspaceProject(await readWorkspaceProjects(rootDir), selector, rootDir);
+	if (!project) {
+		throw new Error(
+			`Unknown project "${selector}". Use --project . for the workspace root. Run backlog workspace list to see available projects.`,
+		);
+	}
+	return requireReadableProject(project);
 }
 
-export function requireWorkspaceProject(projects: readonly WorkspaceProject[], projectId: string): WorkspaceProject {
-	const project = projects.find((entry) => entry.id === projectId);
-	if (!project)
-		throw new Error(`Unknown workspace project "${projectId}". Run backlog workspace list to see the project keys.`);
-	if (project.error) throw new Error(`Workspace project "${projectId}": ${project.error}`);
+/**
+ * The mounted project `selector` names. Its unknown-project message does not offer `--project .`:
+ * decision and document moves cannot use the workspace root as a mounted project, and the statistics
+ * scope comes from the browser's `?scope=` address, never from `--project`.
+ */
+export function requireWorkspaceProject(
+	projects: readonly WorkspaceProject[],
+	selector: string,
+	superprojectRoot?: string,
+): WorkspaceProject {
+	const project = findWorkspaceProject(projects, selector, superprojectRoot);
+	if (!project) {
+		throw new Error(`Unknown project "${selector}". Run backlog workspace list to see available projects.`);
+	}
+	return requireReadableProject(project);
+}
+
+/** Matches a project key, tree path, relative path, folder or project name. Refuses a name several projects share. */
+export function findWorkspaceProject(
+	projects: readonly WorkspaceProject[],
+	selector: string,
+	superprojectRoot?: string,
+): WorkspaceProject | undefined {
+	const cleaned = normalizeSubprojectSelector(selector);
+	const exact = projects.find(
+		(entry) =>
+			entry.id === cleaned ||
+			entry.treePath === cleaned ||
+			(entry.relativePath && normalizeSubprojectSelector(entry.relativePath) === cleaned),
+	);
+	let project = exact;
+	if (!project && superprojectRoot) {
+		const resolvedCandidate = resolve(superprojectRoot, selector);
+		project = projects.find((entry) => resolve(entry.path) === resolvedCandidate);
+	}
+	if (!project) {
+		const byName = projects.filter(
+			(entry) =>
+				basename(entry.path).toLowerCase() === cleaned.toLowerCase() ||
+				(entry.name && entry.name.trim().toLowerCase() === cleaned.toLowerCase()),
+		);
+		if (byName.length > 1) {
+			throw new Error(
+				`Project "${selector}" is ambiguous (${byName.map((item) => item.id).join(", ")}). Pass an explicit project key to --project.`,
+			);
+		}
+		project = byName[0];
+	}
+	return project;
+}
+
+function requireReadableProject(project: WorkspaceProject): WorkspaceProject {
+	if (project.error) throw new Error(`Project "${project.id}": ${project.error}`);
 	if (!resolveBacklogDirectory(project.path).configPath) {
-		throw new Error(`Workspace project "${projectId}" has no Backlog project configuration at ${project.path}.`);
+		throw new Error(`Project "${project.id}" has no Backlog project configuration at ${project.path}.`);
 	}
 	return project;
 }

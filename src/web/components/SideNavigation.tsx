@@ -6,11 +6,14 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { Tooltip } from 'react-tooltip';
 import { type Decision, type Document } from '../../types';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
+import { useI18n } from '../contexts/I18nContext';
 import ErrorBoundary from './ErrorBoundary';
-import { OpenQuestionsIcon } from './OpenQuestionsMark';
 import BrandMark from './BrandMark';
+import { MilestoneIcon } from './ui/icons';
 import SearchDialog, { SearchIcon } from './SearchDialog';
+import LanguageSwitcher from './LanguageSwitcher';
 import ThemeToggle from './ThemeToggle';
+import { Button, ChevronLeftIcon, ChevronRightIcon, CloseIcon, IconButton, SearchGlyphIcon } from './ui';
 import { getWebVersion } from '../utils/version';
 import { APP_PAGES } from '../lib/app-pages';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, taskLayoutOfPath } from '../lib/task-view';
@@ -26,25 +29,33 @@ const NavigationCount = ({
 	error?: Error | null;
 	label: string;
 }) => {
+	const { t } = useI18n();
 	if (isLoading) {
 		return (
 			<span
 				className="inline-block h-3 w-5 animate-pulse rounded bg-line align-middle"
-				aria-label={`Loading ${label} count`}
+				aria-label={t('nav.loadingCount', { label })}
 			/>
 		);
 	}
-	return error ? <span aria-label={`${label} count unavailable`}>—</span> : <span className="font-mono">{count}</span>;
+	return error ? <span aria-label={t('nav.countUnavailable', { label })}>—</span> : <span className="font-mono">{count}</span>;
 };
 
 // Icon components for better semantics and performance
 const Icons = {
+	Overview: () => (
+		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 16 16">
+			<rect x="2" y="2" width="4.5" height="4.5" rx="1" strokeWidth={1.4} />
+			<rect x="9" y="2" width="4.5" height="4.5" rx="1" strokeWidth={1.4} />
+			<rect x="2" y="9" width="4.5" height="4.5" rx="1" strokeWidth={1.4} />
+			<rect x="9" y="9" width="4.5" height="4.5" rx="1" strokeWidth={1.4} />
+		</svg>
+	),
 	Tasks: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
 		</svg>
 	),
-	Feedback: () => <OpenQuestionsIcon className="w-4 h-4" />,
 	Draft: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -55,30 +66,10 @@ const Icons = {
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
 		</svg>
 	),
-	DocumentCode: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
-		</svg>
-	),
-	DocumentBook: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-		</svg>
-	),
-	DocumentChart: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-		</svg>
-	),
 	DocumentSettings: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-		</svg>
-	),
-	DocumentInfo: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
 		</svg>
 	),
 	Decision: () => (
@@ -86,51 +77,18 @@ const Icons = {
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
 		</svg>
 	),
-	DecisionArchitecture: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-		</svg>
-	),
-	DecisionTech: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-		</svg>
-	),
-	DecisionProcess: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-		</svg>
-	),
-	DecisionBusiness: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2-2v2m8 0V6a2 2 0 012 2v6a2 2 0 01-2 2H8a2 2 0 01-2-2V8a2 2 0 012-2V6" />
-		</svg>
-	),
-	Search: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-		</svg>
-	),
-	ChevronLeft: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-		</svg>
-	),
-	ChevronRight: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-		</svg>
-	),
 	Statistics: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
 		</svg>
 	),
-	Milestone: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<circle cx="12" cy="12" r="9" strokeWidth={2} />
-			<circle cx="12" cy="12" r="5" strokeWidth={2} />
-			<circle cx="12" cy="12" r="1" strokeWidth={2} />
+	Milestone: MilestoneIcon,
+	Architecture: () => (
+		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 16 16">
+			<rect x="2" y="2" width="4.5" height="3.5" rx="0.8" strokeWidth={1.5} />
+			<rect x="9.5" y="2" width="4.5" height="3.5" rx="0.8" strokeWidth={1.5} />
+			<rect x="5.75" y="10.5" width="4.5" height="3.5" rx="0.8" strokeWidth={1.5} />
+			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4.25 5.5V8h7.5V5.5M8 8v2.5" />
 		</svg>
 	),
 };
@@ -145,8 +103,9 @@ const navItemClass = (isActive: boolean) =>
 
 interface SideNavigationProps {
 	taskCount?: number;
-	feedbackCount?: number;
+	waitingCount?: number;
 	milestoneCount?: number;
+	hasArchitecture?: boolean;
 	docs?: Document[];
 	decisions?: Decision[];
 	/** The project's statuses in workflow order, for the status marks of task results in search without a workspace. */
@@ -159,7 +118,7 @@ interface SideNavigationProps {
 
 const SideNavigation = memo(function SideNavigation({ 
 	taskCount = 0,
-	feedbackCount = 0,
+	waitingCount = 0,
 	milestoneCount,
 	docs = [],
 	decisions = [],
@@ -172,8 +131,8 @@ const SideNavigation = memo(function SideNavigation({
 	const workspace = useWorkspace();
 	const inWorkspace = workspace !== null;
 	const selectedProject = workspace?.projects.find(project => project.id === workspace.selectedId);
-	const { canWrite, sections } = useBrowserAccess();
-	const canSearch = sections.tasks || sections.docs || sections.decisions;
+	const { canWrite, sections, canSearch } = useBrowserAccess();
+	const { t } = useI18n();
 	const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
 		const saved = localStorage.getItem('sideNavCollapsed');
 		return saved ? JSON.parse(saved) : false;
@@ -210,107 +169,117 @@ const SideNavigation = memo(function SideNavigation({
 			openSearch();
 		};
 
+		const handleMapShortcut = (event: MessageEvent) => {
+			if (event.origin !== window.location.origin || event.data?.gromaOpenSearch !== true) return;
+			const map = document.querySelector<HTMLIFrameElement>('iframe[data-groma-map]');
+			if (event.source && event.source === map?.contentWindow) openSearch();
+		};
 		document.addEventListener('keydown', handleKeyDown);
-		return () => document.removeEventListener('keydown', handleKeyDown);
+		window.addEventListener('message', handleMapShortcut);
+		return () => {
+			document.removeEventListener('keydown', handleKeyDown);
+			window.removeEventListener('message', handleMapShortcut);
+		};
 	}, [canSearch, openSearch]);
 
 	const toggleCollapse = useCallback(() => setDesktopCollapsed(!isCollapsed), [isCollapsed]);
 
 	// The Tasks entry follows the layout on screen, or the layout last used in this browser.
 	const tasksPath = TASK_LAYOUT_PATHS[taskLayoutOfPath(location.pathname) ?? readRememberedTaskLayout()];
-	const feedbackPath = tasksPath + "?needsFeedback=true";
-	const viewingFeedback = new URLSearchParams(location.search).get("needsFeedback") === "true";
 	const countBadge = (value: number | undefined, label: string) =>
 		value !== undefined || isLoading || error
 			? <NavigationCount count={value ?? 0} isLoading={isLoading} error={error} label={label} />
 			: null;
+	const overviewCount =
+		!isLoading && !error && waitingCount > 0 ? (
+			<span className="font-mono font-medium text-you">{waitingCount}</span>
+		) : null;
 	const milestoneLink = {
-		...APP_PAGES.milestones, Icon: Icons.Milestone, visible: sections.milestones,
-		count: inWorkspace ? countBadge(milestoneCount, 'milestone') : null,
+		path: APP_PAGES.milestones.path, label: t(APP_PAGES.milestones.labelKey), Icon: Icons.Milestone, visible: sections.milestones,
+		count: inWorkspace ? countBadge(milestoneCount, t('nav.nounMilestone')) : null,
 	};
 	const draftLink = {
-		...APP_PAGES.drafts, Icon: Icons.Draft, visible: canWrite,
-		count: inWorkspace ? countBadge(selectedProject?.draftCount, 'draft') : null,
+		path: APP_PAGES.drafts.path, label: t(APP_PAGES.drafts.labelKey), Icon: Icons.Draft, visible: canWrite,
+		count: inWorkspace ? countBadge(selectedProject?.draftCount, t('nav.nounDraft')) : null,
 	};
-	const pageLinks: Array<{ path: string; label: string; Icon: ComponentType; visible: boolean; count?: ReactNode }> = [
-		{ path: tasksPath, label: APP_PAGES.tasks.label, Icon: Icons.Tasks, visible: sections.tasks, count: countBadge(taskCount, 'task') },
-		{ path: feedbackPath, label: "Needs feedback", Icon: Icons.Feedback, visible: sections.tasks, count: countBadge(feedbackCount, "tasks needing feedback") },
+	const showArchitecture = canWrite;
+	const pageLinks: Array<{ path: string; label: string; Icon: ComponentType; visible: boolean; end?: boolean; count?: ReactNode }> = [
+		{ path: APP_PAGES.overview.path, label: t(APP_PAGES.overview.labelKey), Icon: Icons.Overview, visible: canWrite && sections.tasks, end: true, count: overviewCount },
+		{ path: tasksPath, label: t(APP_PAGES.tasks.labelKey), Icon: Icons.Tasks, visible: sections.tasks, count: countBadge(taskCount, t('nav.nounTask')) },
 		...(isCollapsed && !inWorkspace ? [draftLink, milestoneLink] : [milestoneLink, draftLink]),
-		{ ...APP_PAGES.documents, Icon: Icons.DocumentPage, visible: sections.docs, count: countBadge(docs.length, 'document') },
-		{ ...APP_PAGES.decisions, Icon: Icons.Decision, visible: sections.decisions, count: countBadge(decisions.length, 'decision') },
-		{ ...APP_PAGES.statistics, Icon: Icons.Statistics, visible: sections.tasks },
-		{ ...APP_PAGES.settings, Icon: Icons.DocumentSettings, visible: inWorkspace },
+		{ path: APP_PAGES.documents.path, label: t(APP_PAGES.documents.labelKey), Icon: Icons.DocumentPage, visible: sections.docs, count: countBadge(docs.length, t('nav.nounDocument')) },
+		{ path: APP_PAGES.decisions.path, label: t(APP_PAGES.decisions.labelKey), Icon: Icons.Decision, visible: sections.decisions, count: countBadge(decisions.length, t('nav.nounDecision')) },
+		{ path: APP_PAGES.architecture.path, label: t(APP_PAGES.architecture.labelKey), Icon: Icons.Architecture, visible: showArchitecture },
+		{ path: APP_PAGES.statistics.path, label: t(APP_PAGES.statistics.labelKey), Icon: Icons.Statistics, visible: sections.tasks },
+		{ path: APP_PAGES.settings.path, label: t(APP_PAGES.settings.labelKey), Icon: Icons.DocumentSettings, visible: inWorkspace },
 	].filter(({ visible }) => visible);
 
 	const expandedRowSize = inWorkspace ? 'px-2 lg:h-7' : 'px-3 py-2 lg:h-[30px] lg:px-2 lg:py-0';
 	const rowSize = isCollapsed ? 'justify-center min-h-12' : `min-h-11 lg:min-h-0 ${expandedRowSize}`;
-	const pageItems = pageLinks.map(({ path, label, Icon, count }) => {
-		const matchesFilter = path === feedbackPath ? viewingFeedback : path !== tasksPath || !viewingFeedback;
-		return (
+	const pageItems = pageLinks.map(({ path, label, Icon, end, count }) => (
 		<li key={path}>
 			<NavLink
 				to={path}
-				aria-current={matchesFilter ? "page" : false}
+				end={end}
 				aria-label={isCollapsed ? label : undefined}
 				data-tooltip-id={isCollapsed ? 'sidebar-tooltip' : undefined}
 				data-tooltip-content={isCollapsed ? label : undefined}
-				className={({ isActive }) => `flex items-center ${rowSize} ${navItemClass(isActive && matchesFilter)}`}
+				className={({ isActive }) => `flex items-center ${rowSize} ${navItemClass(isActive)}`}
 			>
 				<Icon />
 				{!isCollapsed && (
 					<>
-						<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{label}</span>
-						{count && <span className="ml-auto text-xs text-ink-3">{count}</span>}
+						<span className="ml-3 truncate whitespace-nowrap text-sm lg:ml-[9px] lg:text-[13px]">{label}</span>
+						{count && <span className="ml-auto shrink-0 text-xs text-ink-3">{count}</span>}
 					</>
 				)}
 			</NavLink>
 		</li>
-		);
-	});
+	));
 
-	const desktopSidebarSize = isCollapsed ? 'w-16' : 'w-56 shrink-0';
-	const sidebarSize = onCloseDrawer ? 'h-full w-full' : `min-h-full transition-all duration-300 ${desktopSidebarSize}`;
+	const desktopSidebarSize = isCollapsed ? 'w-16 shrink-0' : 'w-56 shrink-0';
+	const sidebarSize = onCloseDrawer
+		? 'h-full w-full'
+		: `min-h-full overflow-x-hidden transition-[width] duration-200 ease-[var(--ease-out-expo)] motion-reduce:transition-none ${desktopSidebarSize}`;
 
 	return (
 		<ErrorBoundary>
 			<div className={`flex flex-col ${sidebarSize}`}>
-			{/* Brand row: the logo, and the control that collapses the sidebar or closes the drawer. */}
-			<div className={`flex h-14 shrink-0 items-center gap-2 lg:h-12 ${isCollapsed ? 'justify-center px-2' : 'pl-4 pr-2'}`}>
-				{!isCollapsed && <BrandMark />}
-				{onCloseDrawer ? (
-					<button
-						type="button"
-						onClick={onCloseDrawer}
-						className="flex size-11 shrink-0 items-center justify-center rounded-control text-xl text-ink-2 hover:bg-hover hover:text-ink focus-ring"
-						aria-label="Close navigation menu"
-					>
-						×
-					</button>
-				) : (
-					<button
-						onClick={toggleCollapse}
-						className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink transition-colors duration-200 focus-ring"
-						aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-						title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-					>
-						{isCollapsed ? <Icons.ChevronRight /> : <Icons.ChevronLeft />}
-					</button>
-				)}
-			</div>
+			{/* Brand row: the logo links to Overview (/), beside the control that collapses the sidebar or closes the drawer. */}
+			{isCollapsed ? (
+				<div className="flex shrink-0 flex-col items-center gap-1 px-2 pt-2 pb-1">
+					<BrandMark href="/" iconOnly label={t('nav.overview')} tooltipId="sidebar-tooltip" />
+					<IconButton label={t('nav.expandSidebar')} onClick={toggleCollapse}>
+						<ChevronRightIcon />
+					</IconButton>
+				</div>
+			) : (
+				<div className="flex h-12 shrink-0 items-center gap-2 pl-4 pr-2">
+					<BrandMark href="/" label={t('nav.overview')} onClick={onCloseDrawer} />
+					{onCloseDrawer ? (
+						<IconButton label={t('nav.closeMenu')} touchTarget onClick={onCloseDrawer}>
+							<CloseIcon />
+						</IconButton>
+					) : (
+						<IconButton label={t('nav.collapseSidebar')} onClick={toggleCollapse}>
+							<ChevronLeftIcon />
+						</IconButton>
+					)}
+				</div>
+			)}
 
 			{/* Search: a button drawn as a field, which opens the search dialog, in a project and in the workspace view. The
 			    collapsed sidebar shows only the icon. */}
 			{canSearch && (isCollapsed ? (
 				<div className="flex shrink-0 justify-center px-2 pb-2">
-					<button
-						type="button"
+					<IconButton
+						label={t('nav.searchShortcut')}
+						title={t('nav.searchShortcut')}
 						onClick={openSearch}
 						aria-haspopup="dialog"
-						className="flex items-center justify-center p-2 text-ink-2 hover:bg-hover hover:text-ink rounded-control transition-colors duration-200 focus-ring"
-						title="Search (⌘K)"
 					>
-						<Icons.Search />
-					</button>
+						<SearchGlyphIcon className="size-4 shrink-0" />
+					</IconButton>
 				</div>
 			) : (
 				<div className="shrink-0 px-4 pb-3 lg:pl-1.5 lg:pr-0.5">
@@ -318,10 +287,10 @@ const SideNavigation = memo(function SideNavigation({
 						type="button"
 						onClick={openSearch}
 						aria-haspopup="dialog"
-						className="flex h-11 w-full items-center gap-2 rounded-control border border-line bg-surface pl-3 pr-2 text-left text-sm text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring lg:h-8 lg:text-[13px]"
+						className="flex h-8 w-full items-center gap-2 rounded-control border border-line bg-surface pl-2.5 pr-2 text-left text-[13px] text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring"
 					>
 						<SearchIcon />
-						<span className="min-w-0 flex-1 truncate">Search or jump to</span>
+						<span className="min-w-0 flex-1 truncate">{t('nav.searchOrJump')}</span>
 						{/* The drawer is for narrow screens, mostly touch screens, so there the button leaves out the shortcut. */}
 						{!onCloseDrawer && (
 							<kbd className="rounded-[4px] border border-line px-1 py-[3px] font-mono text-[11px] leading-none font-medium text-ink-3">
@@ -332,7 +301,7 @@ const SideNavigation = memo(function SideNavigation({
 				</div>
 			))}
 
-			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} tasksPath={tasksPath}>
+			{workspace ? <WorkspaceNavigation collapsed={isCollapsed}>
 				{pageItems}
 			</WorkspaceNavigation> : <nav className="flex-1 overflow-y-auto">
 				{/* Error State */}
@@ -342,25 +311,22 @@ const SideNavigation = memo(function SideNavigation({
 							type="button"
 							onClick={onRetry}
 							className="flex w-full items-center justify-center rounded-control bg-blocked-bg p-3 font-bold text-blocked hover:bg-hover focus-ring"
-							aria-label="Failed to load navigation. Retry"
-							title="Failed to load navigation. Retry"
+							aria-label={t('nav.failedToLoadRetry')}
+							title={t('nav.failedToLoadRetry')}
 						>
 							<span aria-hidden="true">!</span>
-							<span className="sr-only">Retry</span>
+							<span className="sr-only">{t('common.retry')}</span>
 						</button>
 					</div>
 				)}
 				{error && !isCollapsed && (
 					<div className="px-4 py-4">
 						<div className="text-center p-4 bg-blocked-bg border border-blocked rounded-control">
-							<p className="text-sm text-blocked mb-2">Failed to load navigation</p>
-								{onRetry && (
-									<button
-										onClick={onRetry}
-										className="text-xs px-3 py-1 bg-ink text-on-ink rounded-control hover:opacity-90 transition-colors duration-200 focus-ring"
-									>
-										Retry
-									</button>
+							<p className="text-sm text-blocked mb-2">{t('nav.failedToLoad')}</p>
+							{onRetry && (
+								<Button variant="primary" size="sm" onClick={onRetry}>
+									{t('common.retry')}
+								</Button>
 							)}
 						</div>
 					</div>
@@ -383,14 +349,14 @@ const SideNavigation = memo(function SideNavigation({
 						}
 					>
 						<Icons.DocumentSettings />
-						<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{APP_PAGES.settings.label}</span>
+						<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{t(APP_PAGES.settings.labelKey)}</span>
 					</NavLink>
 				) : (
 					<NavLink
 						to={APP_PAGES.settings.path}
 						data-tooltip-id="sidebar-tooltip"
-						aria-label={APP_PAGES.settings.label}
-						data-tooltip-content={APP_PAGES.settings.label}
+						aria-label={t(APP_PAGES.settings.labelKey)}
+						data-tooltip-content={t(APP_PAGES.settings.labelKey)}
 						className={({ isActive }) =>
 							`flex items-center justify-center p-3 ${navItemClass(isActive)}`
 						}
@@ -401,7 +367,10 @@ const SideNavigation = memo(function SideNavigation({
 					</NavLink>
 				))}
 				<div className={isCollapsed ? 'flex flex-col items-center gap-0.5' : 'flex items-center justify-between'}>
-					<ThemeToggle />
+					<div className={isCollapsed ? 'flex flex-col items-center gap-0.5' : 'flex items-center gap-0.5'}>
+						<ThemeToggle />
+						<LanguageSwitcher variant="sidebar" collapsed={isCollapsed} />
+					</div>
 					{version && (
 						<span className={`font-mono text-ink-3 ${isCollapsed ? 'text-[10px] wrap-anywhere text-center' : 'pr-1 text-xs'}`}>
 							v{version}
@@ -413,9 +382,11 @@ const SideNavigation = memo(function SideNavigation({
 			<Tooltip id="sidebar-tooltip" place="right" className="z-20" />
 			{/* The dialog goes into the body: on a narrow screen the sidebar sits inside the drawer's dialog element, which
 			    hides everything in it once it closes. */}
-			{searchOpen &&
+			{canSearch &&
+				typeof document !== 'undefined' &&
 				createPortal(
 					<SearchDialog
+						isOpen={searchOpen}
 						query={searchQuery}
 						onQueryChange={setSearchQuery}
 						statuses={statuses}

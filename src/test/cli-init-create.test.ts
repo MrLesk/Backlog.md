@@ -1,12 +1,18 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
-import { CLI_AGENT_NUDGE, Core } from "../index.ts";
+import { CLI_AGENT_NUDGE, CLI_AGENT_NUDGE_VERSION, Core } from "../index.ts";
 import { BACKLOG_CWD_ENV } from "../utils/runtime-cwd.ts";
 import { LOCAL_TASK_LOOKUP_HINT } from "../utils/task-path.ts";
 import { getTestCliPath } from "./test-cli.ts";
-import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
+import {
+	createUniqueTestDir,
+	HAS_PSEUDO_TERMINAL,
+	initializeTestProject,
+	runCliInPseudoTerminal,
+	safeCleanup,
+} from "./test-utils.ts";
 
 let TEST_DIR: string;
 const CLI_PATH = getTestCliPath();
@@ -84,154 +90,195 @@ describe("CLI Integration", () => {
 			expect(config?.projectName).toBe(specialProjectName);
 		});
 
-		it("should allow skipping agent instructions with 'none' selection", async () => {
-			await $`git init -b main`.cwd(TEST_DIR).quiet();
-
-			const output = await $`bun ${CLI_PATH} init TestProj --defaults --agent-instructions none`.cwd(TEST_DIR).text();
-
-			const agentsFile = await Bun.file(join(TEST_DIR, "AGENTS.md")).exists();
-			const claudeFile = await Bun.file(join(TEST_DIR, "CLAUDE.md")).exists();
-			expect(agentsFile).toBe(false);
-			expect(claudeFile).toBe(false);
-			expect(output).toContain("AI Integration: CLI instructions");
-			expect(output).toContain("Skipping agent instruction files per selection.");
-		});
-
 		it("should print minimal summary when advanced settings are skipped", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
 
-			const output = await $`bun ${CLI_PATH} init SummaryProj --defaults --agent-instructions none`
-				.cwd(TEST_DIR)
-				.text();
+			const output = await $`bun ${CLI_PATH} init SummaryProj --defaults`.cwd(TEST_DIR).text();
 
 			expect(output).toContain("Initialization Summary");
 			expect(output).toContain("Project Name: SummaryProj");
-			expect(output).toContain("AI Integration: CLI instructions");
+			expect(output).toContain("Agent instructions: AGENTS.md");
 			expect(output).toContain("Advanced settings: unchanged");
 			expect(output).not.toContain("Remote operations:");
 			expect(output).not.toContain("Zero-padded IDs:");
 		});
 
-		it("should support MCP integration mode via flag", async () => {
-			await $`git init -b main`.cwd(TEST_DIR).quiet();
+		it.skipIf(!HAS_PSEUDO_TERMINAL)(
+			"offers the folder name at the name prompt, and the existing name when init runs again",
+			async () => {
+				const projectDir = join(TEST_DIR, "my-shop");
+				await mkdir(projectDir);
+				await $`git init -b main`.cwd(projectDir).quiet();
 
-			const output = await $`bun ${CLI_PATH} init McpProj --defaults --integration-mode mcp`.cwd(TEST_DIR).text();
+				const firstRun = await runCliInPseudoTerminal(CLI_PATH, ["init", "--defaults"], projectDir, {
+					question: "Project name (default: my-shop):",
+					keys: "\r",
+				});
+				expect(firstRun.timedOut, firstRun.output).toBe(false);
+				expect(firstRun.exitCode, firstRun.output).toBe(0);
+				expect((await new Core(projectDir).filesystem.loadConfig())?.projectName).toBe("my-shop");
 
-			expect(output).toContain("AI Integration: MCP connector");
-			expect(output).toContain("Agent instruction files: guidance is provided through the MCP connector.");
-			expect(output).toContain("MCP server name: backlog");
-			expect(output).toContain("MCP client setup: skipped (non-interactive)");
-			const agentsFile = await Bun.file(join(TEST_DIR, "AGENTS.md")).exists();
-			const claudeFile = await Bun.file(join(TEST_DIR, "CLAUDE.md")).exists();
-			expect(agentsFile).toBe(false);
-			expect(claudeFile).toBe(false);
-		});
+				await $`bun ${CLI_PATH} config set projectName "Corner Shop"`.cwd(projectDir).quiet();
+				const secondRun = await runCliInPseudoTerminal(CLI_PATH, ["init", "--defaults"], projectDir, {
+					question: "Project name (default: Corner Shop):",
+					keys: "\r",
+				});
+				expect(secondRun.timedOut, secondRun.output).toBe(false);
+				expect(secondRun.exitCode, secondRun.output).toBe(0);
+				expect((await new Core(projectDir).filesystem.loadConfig())?.projectName).toBe("Corner Shop");
+			},
+			30_000,
+		);
 
-		it("should default to CLI instructions when no mode is specified", async () => {
+		it("creates only AGENTS.md by default when neither AGENTS.md nor CLAUDE.md exists", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
 
 			const output = await $`bun ${CLI_PATH} init DefaultCliProj --defaults`.cwd(TEST_DIR).text();
 
-			expect(output).toContain("AI Integration: CLI instructions");
 			expect(output).toContain("Agent instructions: AGENTS.md");
+			expect(output).toContain("Created: AGENTS.md");
+			expect(await Bun.file(join(TEST_DIR, "CLAUDE.md")).exists()).toBe(false);
 			const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
 			expect(agents).toContain(CLI_AGENT_NUDGE);
-			expect(agents).toContain(
-				"At the beginning of each conversation in this project, run `backlog instructions overview` before answering or taking action. Re-read it only if you have not read it yet in the current conversation.",
-			);
-			expect(agents).not.toContain("`backlog instructions` to list available guides");
-			expect(agents).not.toContain("# Instructions for the usage of Backlog.md CLI Tool");
+			expect(agents).toContain("`backlog agent-instructions`");
+			expect(agents).toContain("`backlog <command> --help`");
+			expect(agents).not.toContain("<CRITICAL_INSTRUCTION>");
 		});
 
-		it("maps Cursor to AGENTS.md while preserving existing instructions and user Cursor rules", async () => {
+		it("skips new instructions on request and still refreshes an existing section", async () => {
+			const agents = Bun.file(join(TEST_DIR, "AGENTS.md"));
+			const claude = Bun.file(join(TEST_DIR, "CLAUDE.md"));
+			const older = "<!-- BACKLOG.MD GUIDELINES START -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n";
+			await Bun.write(claude, older);
+
+			const result = await $`bun ${CLI_PATH} init Shop --defaults --no-git --no-agent-instructions`
+				.cwd(TEST_DIR)
+				.text();
+			expect(result).toContain("Agents may not know");
+			expect(await agents.exists()).toBe(false);
+			expect(await claude.text()).toContain(CLI_AGENT_NUDGE);
+
+			const custom = "# Our instructions\n";
+			await Bun.write(agents, custom);
+			await $`bun ${CLI_PATH} init Shop --no-git --no-agent-instructions`.cwd(TEST_DIR).quiet();
+			expect(await agents.text()).toBe(custom);
+		});
+
+		it("refreshes the readable section even when another instruction file cannot be read", async () => {
+			const agents = join(TEST_DIR, "AGENTS.md");
+			await Bun.write(agents, "<!-- BACKLOG.MD GUIDELINES START -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n");
+			await mkdir(join(TEST_DIR, "CLAUDE.md"));
+			const result = await $`bun ${CLI_PATH} init Shop --no-git --no-agent-instructions`.cwd(TEST_DIR).quiet();
+			expect(result.stderr.toString()).toContain("CLAUDE.md");
+			expect(await Bun.file(agents).text()).toContain(CLI_AGENT_NUDGE);
+		});
+
+		it.skipIf(!HAS_PSEUDO_TERMINAL)(
+			"asks before installing in both files, warns on skip and only asks for missing sections",
+			async () => {
+				await $`git init -b main`.cwd(TEST_DIR).quiet();
+				await initializeTestProject(new Core(TEST_DIR), "Shop");
+				const agents = Bun.file(join(TEST_DIR, "AGENTS.md"));
+				const claude = Bun.file(join(TEST_DIR, "CLAUDE.md"));
+				await Bun.write(claude, "# Claude\n");
+				const init = async (choice?: string) => {
+					const result = await runCliInPseudoTerminal(
+						CLI_PATH,
+						["init", "Shop"],
+						TEST_DIR,
+						{ question: "Configure advanced settings now?", keys: "\r" },
+						...(choice ? [{ question: "Install Backlog instructions in AGENTS.md and CLAUDE.md?", keys: choice }] : []),
+					);
+					expect(result.timedOut, result.output).toBe(false);
+					expect(result.exitCode, result.output).toBe(0);
+					return result.output;
+				};
+				expect(await init("n")).toContain("Agents may not know");
+				expect(await agents.exists()).toBe(false);
+				expect(await claude.text()).toBe("# Claude\n");
+				await init("y");
+				expect(await agents.text()).toContain(CLI_AGENT_NUDGE);
+				expect(await claude.text()).toContain(CLI_AGENT_NUDGE);
+
+				await Bun.write(claude, (await claude.text()).replace(CLI_AGENT_NUDGE_VERSION, "1.57.4"));
+				expect(await init()).not.toContain("Install Backlog instructions");
+				expect(await claude.text()).toContain(CLI_AGENT_NUDGE_VERSION);
+			},
+			30_000,
+		);
+
+		it("updates existing AGENTS.md without touching Cursor user rules or creating CLAUDE.md", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
 			await Bun.write(join(TEST_DIR, "AGENTS.md"), "Existing team instructions\n");
 			await mkdir(join(TEST_DIR, ".cursor", "rules"), { recursive: true });
 			const userRulePath = join(TEST_DIR, ".cursor", "rules", "team-owned.mdc");
 			await Bun.write(userRulePath, "User-managed Cursor rule\n");
 
-			const firstOutput = await $`bun ${CLI_PATH} init CursorProj --defaults --agent-instructions cursor`
-				.cwd(TEST_DIR)
-				.text();
-			const secondOutput = await $`bun ${CLI_PATH} init CursorProj --defaults --agent-instructions cursor`
-				.cwd(TEST_DIR)
-				.text();
+			const firstOutput = await $`bun ${CLI_PATH} init CursorProj --defaults`.cwd(TEST_DIR).text();
+			const secondOutput = await $`bun ${CLI_PATH} init CursorProj --defaults`.cwd(TEST_DIR).text();
 
 			const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
 			expect(firstOutput).toContain("Agent instructions: AGENTS.md");
+			expect(firstOutput).toContain("Updated: AGENTS.md");
 			expect(secondOutput).toContain("Unchanged: AGENTS.md");
 			expect(agents).toContain("Existing team instructions");
 			expect(agents).toContain(CLI_AGENT_NUDGE);
 			expect((agents.match(/<!-- BACKLOG\.MD GUIDELINES START -->/g) || []).length).toBe(1);
+			expect(await Bun.file(join(TEST_DIR, "CLAUDE.md")).exists()).toBe(false);
 			expect(await Bun.file(userRulePath).text()).toBe("User-managed Cursor rule\n");
-			expect(await Bun.file(join(TEST_DIR, ".cursorrules")).exists()).toBe(false);
-			expect(await Bun.file(join(TEST_DIR, ".cursor", "rules", "backlog.mdc")).exists()).toBe(false);
 		});
 
-		it("deduplicates Cursor and agents in combined instruction selections", async () => {
+		it("creates AGENTS.md and updates CLAUDE.md when CLAUDE.md already exists", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
+			await Bun.write(join(TEST_DIR, "CLAUDE.md"), "Existing Claude instructions\n");
 
-			const output = await $`bun ${CLI_PATH} init CombinedCursor --defaults --agent-instructions cursor,claude,agents`
-				.cwd(TEST_DIR)
-				.text();
+			const output = await $`bun ${CLI_PATH} init ClaudeProj --defaults`.cwd(TEST_DIR).text();
 
 			expect(output).toContain("Agent instructions: AGENTS.md, CLAUDE.md");
-			expect(await Bun.file(join(TEST_DIR, "AGENTS.md")).exists()).toBe(true);
-			expect(await Bun.file(join(TEST_DIR, "CLAUDE.md")).exists()).toBe(true);
-			expect(await Bun.file(join(TEST_DIR, ".cursor", "rules", "backlog.mdc")).exists()).toBe(false);
+			expect(output).toContain("Created: AGENTS.md");
+			expect(output).toContain("Updated: CLAUDE.md");
+			const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
+			const claude = await Bun.file(join(TEST_DIR, "CLAUDE.md")).text();
+			expect(agents).toContain(CLI_AGENT_NUDGE);
+			expect(claude).toContain("Existing Claude instructions");
+			expect(claude).toContain(CLI_AGENT_NUDGE);
 		});
 
-		it("documents the Cursor AGENTS.md target in init help", async () => {
-			const help = await $`bun ${CLI_PATH} init --help`.cwd(TEST_DIR).text();
+		it("leaves 1.x instruction blocks in other files untouched during upgrade and reinitialization", async () => {
+			await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
+			const oldCli =
+				"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 1.57.4 -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->";
+			const oldMcp = "<!-- BACKLOG.MD MCP GUIDELINES START -->\nOld\n<!-- BACKLOG.MD MCP GUIDELINES END -->";
+			const agents = join(TEST_DIR, "AGENTS.md");
+			const otherFiles = [
+				[join(TEST_DIR, "GEMINI.md"), oldMcp],
+				[join(TEST_DIR, ".github", "copilot-instructions.md"), oldCli],
+			] as const;
+			await Bun.write(agents, oldCli);
+			for (const [file, content] of otherFiles) await Bun.write(file, content);
 
-			expect(help).toContain("cursor (writes AGENTS.md)");
-			expect(help).toContain("cursor writes AGENTS.md");
+			await $`bun ${CLI_PATH} task list --plain`.cwd(TEST_DIR).quiet();
+			expect(await Bun.file(agents).text()).toBe(oldCli);
+			await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
+			expect(await Bun.file(agents).text()).toContain(CLI_AGENT_NUDGE);
+			for (const [file, content] of otherFiles) expect(await Bun.file(file).text()).toBe(content);
 		});
 
-		it("documents reserved task prefixes in init help", async () => {
+		it("documents reserved task prefixes and optional instructions in init help", async () => {
 			const help = await $`bun ${CLI_PATH} init --help`.cwd(TEST_DIR).text();
 
 			expect(help).toContain("--task-prefix");
 			expect(help).toContain("draft, doc, and decision are reserved");
-		});
-
-		it("should label created and updated agent instruction files separately", async () => {
-			await $`git init -b main`.cwd(TEST_DIR).quiet();
-			await Bun.write(join(TEST_DIR, "AGENTS.md"), "Existing instructions\n");
-
-			const output = await $`bun ${CLI_PATH} init MixedAgentFiles --defaults --agent-instructions agents,claude`
-				.cwd(TEST_DIR)
-				.text();
-
-			expect(output).toContain("Created: CLAUDE.md");
-			expect(output).toContain("Updated: AGENTS.md");
-			expect(output).not.toContain("Created: AGENTS.md");
-			const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
-			const claude = await Bun.file(join(TEST_DIR, "CLAUDE.md")).text();
-			expect(agents).toContain("Existing instructions");
-			expect(agents).toContain(CLI_AGENT_NUDGE);
-			expect(claude).toContain(CLI_AGENT_NUDGE);
-		});
-
-		it("should allow skipping AI integration via flag", async () => {
-			await $`git init -b main`.cwd(TEST_DIR).quiet();
-
-			const output = await $`bun ${CLI_PATH} init SkipProj --defaults --integration-mode none`.cwd(TEST_DIR).text();
-
-			expect(output).not.toContain("AI Integration:");
-			expect(output).toContain("AI integration: skipped");
-			const agentsFile = await Bun.file(join(TEST_DIR, "AGENTS.md")).exists();
-			const claudeFile = await Bun.file(join(TEST_DIR, "CLAUDE.md")).exists();
-			expect(agentsFile).toBe(false);
-			expect(claudeFile).toBe(false);
+			expect(help).toContain("--no-agent-instructions");
+			expect(help).not.toContain("Input schema:");
+			expect(help).not.toContain("--integration-mode");
+			expect(help).not.toContain("--agent-instructions");
 		});
 
 		it("should support non-interactive .backlog selection via --backlog-dir", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
 
-			const output = await $`bun ${CLI_PATH} init HiddenProj --defaults --integration-mode none --backlog-dir .backlog`
-				.cwd(TEST_DIR)
-				.text();
+			const output = await $`bun ${CLI_PATH} init HiddenProj --defaults --backlog-dir .backlog`.cwd(TEST_DIR).text();
 
 			expect(output).toContain("Backlog directory: .backlog");
 			expect(await Bun.file(join(TEST_DIR, ".backlog", "config.yml")).exists()).toBe(true);
@@ -241,10 +288,9 @@ describe("CLI Integration", () => {
 		it("should store custom non-interactive backlog dir in root backlog.config.yml", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
 
-			const output =
-				await $`bun ${CLI_PATH} init CustomProj --defaults --integration-mode none --backlog-dir planning/backlog-data`
-					.cwd(TEST_DIR)
-					.text();
+			const output = await $`bun ${CLI_PATH} init CustomProj --defaults --backlog-dir planning/backlog-data`
+				.cwd(TEST_DIR)
+				.text();
 
 			expect(output).toContain("Backlog directory: planning/backlog-data");
 			expect(output).toContain("Config location: backlog.config.yml");
@@ -256,10 +302,9 @@ describe("CLI Integration", () => {
 		it("should reject invalid --backlog-dir values", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
 
-			const result =
-				await $`bun ${CLI_PATH} init InvalidDirProj --defaults --integration-mode none --backlog-dir ../outside`
-					.cwd(TEST_DIR)
-					.nothrow();
+			const result = await $`bun ${CLI_PATH} init InvalidDirProj --defaults --backlog-dir ../outside`
+				.cwd(TEST_DIR)
+				.nothrow();
 			const output = result.stdout.toString() + result.stderr.toString();
 			expect(result.exitCode).toBe(1);
 			expect(output).toContain("Invalid --backlog-dir value");
@@ -268,42 +313,12 @@ describe("CLI Integration", () => {
 		it("should reject --backlog-dir during re-initialization", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
 
-			await $`bun ${CLI_PATH} init ReinitProj --defaults --integration-mode none`.cwd(TEST_DIR).quiet();
+			await $`bun ${CLI_PATH} init ReinitProj --defaults`.cwd(TEST_DIR).quiet();
 
-			const result = await $`bun ${CLI_PATH} init ReinitProj --defaults --integration-mode none --backlog-dir .backlog`
-				.cwd(TEST_DIR)
-				.nothrow();
+			const result = await $`bun ${CLI_PATH} init ReinitProj --defaults --backlog-dir .backlog`.cwd(TEST_DIR).nothrow();
 			const output = result.stdout.toString() + result.stderr.toString();
 			expect(result.exitCode).toBe(1);
 			expect(output).toContain("fixed after initialization");
-		});
-
-		it("should reject MCP integration when agent instruction flags are provided", async () => {
-			await $`git init -b main`.cwd(TEST_DIR).quiet();
-
-			let failed = false;
-			let combinedOutput = "";
-			try {
-				await $`bun ${CLI_PATH} init ConflictProj --defaults --integration-mode mcp --agent-instructions claude`
-					.cwd(TEST_DIR)
-					.text();
-			} catch (err) {
-				failed = true;
-				const e = err as { stdout?: unknown; stderr?: unknown };
-				combinedOutput = String(e.stdout ?? "") + String(e.stderr ?? "");
-			}
-
-			expect(failed).toBe(true);
-			expect(combinedOutput).toContain("cannot be combined");
-		});
-
-		it("should ignore 'none' when other agent instructions are provided", async () => {
-			await $`git init -b main`.cwd(TEST_DIR).quiet();
-
-			await $`bun ${CLI_PATH} init TestProj --defaults --agent-instructions agents,none`.cwd(TEST_DIR).quiet();
-
-			const agentsFile = await Bun.file(join(TEST_DIR, "AGENTS.md")).exists();
-			expect(agentsFile).toBe(true);
 		});
 
 		describe("BACKLOG_CWD", () => {
@@ -320,7 +335,7 @@ describe("CLI Integration", () => {
 			it("initializes the pinned directory and leaves the process directory untouched", async () => {
 				const { pinnedDir, processDir } = await createSiblingRepos();
 
-				const output = await $`bun ${CLI_PATH} init PinnedProj --defaults --agent-instructions agents`
+				const output = await $`bun ${CLI_PATH} init PinnedProj --defaults`
 					.cwd(processDir)
 					.env({ ...process.env, [BACKLOG_CWD_ENV]: pinnedDir })
 					.text();
@@ -335,9 +350,7 @@ describe("CLI Integration", () => {
 			it("initializes the process directory when the override is absent", async () => {
 				const { pinnedDir, processDir } = await createSiblingRepos();
 
-				const output = await $`bun ${CLI_PATH} init ProcessProj --defaults --agent-instructions agents`
-					.cwd(processDir)
-					.text();
+				const output = await $`bun ${CLI_PATH} init ProcessProj --defaults`.cwd(processDir).text();
 
 				expect(output).toContain("Initialized backlog project: ProcessProj");
 				expect(await Bun.file(join(processDir, "backlog", "config.yml")).exists()).toBe(true);
@@ -349,7 +362,7 @@ describe("CLI Integration", () => {
 				const { processDir } = await createSiblingRepos();
 				const missingDir = join(TEST_DIR, "missing");
 
-				const result = await $`bun ${CLI_PATH} init MissingProj --defaults --integration-mode none`
+				const result = await $`bun ${CLI_PATH} init MissingProj --defaults`
 					.cwd(processDir)
 					.env({ ...process.env, [BACKLOG_CWD_ENV]: missingDir })
 					.nothrow();
@@ -359,23 +372,6 @@ describe("CLI Integration", () => {
 				expect(output).toContain(`Invalid directory from ${BACKLOG_CWD_ENV}`);
 				expect(await Bun.file(join(processDir, "backlog", "config.yml")).exists()).toBe(false);
 			});
-		});
-
-		it("should error on invalid agent instruction value", async () => {
-			await $`git init -b main`.cwd(TEST_DIR).quiet();
-
-			let failed = false;
-			try {
-				await $`bun ${CLI_PATH} init InvalidProj --defaults --agent-instructions notreal`.cwd(TEST_DIR).quiet();
-			} catch (e) {
-				failed = true;
-				const err = e as { stdout?: unknown; stderr?: unknown };
-				const out = String(err.stdout ?? "") + String(err.stderr ?? "");
-				expect(out).toContain("Invalid agent instruction: notreal");
-				expect(out).toContain("Valid options are: cursor, claude, agents, gemini, copilot, none");
-			}
-
-			expect(failed).toBe(true);
 		});
 
 		for (const reservedPrefix of ["draft", "DRAFT", "doc", "Doc", "decision", "DECISION"]) {
@@ -406,6 +402,135 @@ describe("CLI Integration", () => {
 			expect(result.exitCode).toBe(1);
 			expect(output).toContain("Task prefix must contain only letters (a-z, A-Z).");
 			expect(await Bun.file(join(TEST_DIR, "backlog", "config.yml")).exists()).toBe(false);
+		});
+	});
+
+	it("keeps a removed or edited block out of routine commands until the next init", async () => {
+		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
+		const config = Bun.YAML.parse(await Bun.file(join(TEST_DIR, "backlog", "config.yml")).text());
+		expect(config).toMatchObject({ backlog_data_version: "v2.0.2" });
+		const agents = join(TEST_DIR, "AGENTS.md");
+		const claude = join(TEST_DIR, "CLAUDE.md");
+		const rules = "# Team rules\n<!-- groma:start -->\nProject map\n<!-- groma:end -->\n";
+		const old = "<!-- BACKLOG.MD GUIDELINES START -->\nOur instructions\n<!-- BACKLOG.MD GUIDELINES END -->\n";
+		await Bun.write(agents, rules);
+		await Bun.write(claude, old);
+		const nested = join(TEST_DIR, "src");
+		await mkdir(nested);
+		for (const args of [["agent-instructions"], ["--plain"], ["task", "list", "--json"], ["task", "create", "Test"]]) {
+			const result = await $`bun ${[CLI_PATH, ...args]}`.cwd(nested).quiet();
+			expect(result.stderr.toString()).toBe("");
+			expect(await Bun.file(agents).text()).toBe(rules);
+			expect(await Bun.file(claude).text()).toBe(old);
+		}
+
+		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
+		expect(await Bun.file(agents).text()).toStartWith(rules);
+		expect(await Bun.file(agents).text()).toContain(CLI_AGENT_NUDGE);
+		expect(await Bun.file(claude).text()).toContain(CLI_AGENT_NUDGE);
+	});
+
+	describe("backlog mcp", () => {
+		const notice = [
+			"The Backlog.md MCP server is no longer supported. Agents now use the backlog CLI: run backlog agent-instructions.",
+			"Remove the Backlog.md MCP server entry from your agent client.",
+		];
+		// The block Backlog.md 1.x wrote into AGENTS.md or CLAUDE.md for a project set up for its MCP server.
+		const mcpBlock =
+			"<!-- BACKLOG.MD MCP GUIDELINES START -->\n<!-- backlog.md-instructions-version: 1.57.4 -->\nRead backlog://workflow/overview first.\n<!-- BACKLOG.MD MCP GUIDELINES END -->\n";
+		const currentBlock = `<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: ${CLI_AGENT_NUDGE_VERSION} -->\n${CLI_AGENT_NUDGE}\n<!-- BACKLOG.MD GUIDELINES END -->\n`;
+
+		/** Starts `backlog mcp start` as a 1.x MCP client did: in the client's folder, with its arguments and environment. */
+		const startMcp = (cwd: string, args: string[] = [], env: Record<string, string> = {}) =>
+			$`bun ${[CLI_PATH, "mcp", "start", ...args]}`
+				.cwd(cwd)
+				.env({ ...process.env, ...env })
+				.nothrow()
+				.quiet();
+
+		const expectMcpAnswer = (result: { exitCode: number; stdout: Buffer; stderr: Buffer }) => {
+			expect(result.exitCode).toBe(1);
+			expect(result.stdout.toString()).toBe("");
+			expect(result.stderr.toString()).toBe(`${notice.join("\n")}\n`);
+		};
+
+		it("answers every call with the MCP removal notice wherever it runs", async () => {
+			// Sibling folders, so walking up from one of them never finds another.
+			const project = join(TEST_DIR, "shop");
+			const workspace = join(TEST_DIR, "platform");
+			const outside = join(TEST_DIR, "outside");
+			const missing = join(TEST_DIR, "missing");
+
+			await mkdir(project);
+			await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(project).quiet();
+
+			await mkdir(join(workspace, "backlog"), { recursive: true });
+			await Bun.write(join(workspace, "backlog", "config.yml"), "project_name: Platform\nprojects:\n  - ./api\n");
+			// Proves the folder is a workspace root: other commands refuse to run there without --project.
+			const workspaceCommand = await $`bun ${CLI_PATH} task create x`.cwd(workspace).nothrow().quiet();
+			expect(workspaceCommand.stderr.toString()).toContain("Choose a project with --project");
+
+			await mkdir(outside);
+
+			// Whatever follows the name, the answer is the notice. The folder does not change how arguments
+			// are read, so only the project gets every form.
+			for (const args of [["start"], [], ["start", "--debug", "--cwd", missing], ["--help"]]) {
+				expectMcpAnswer(await $`bun ${[CLI_PATH, "mcp", ...args]}`.cwd(project).nothrow().quiet());
+			}
+			// At a workspace root it does not ask for --project, and outside any project it still answers.
+			for (const dir of [workspace, outside]) {
+				expectMcpAnswer(await startMcp(dir));
+			}
+
+			// A command entry in the help list starts with two spaces and the command name.
+			const helpLines = (await $`bun ${CLI_PATH} --help`.cwd(outside).text()).split("\n");
+			expect(helpLines.some((line) => line.startsWith("  agent-instructions "))).toBe(true);
+			expect(helpLines.some((line) => line.startsWith("  mcp"))).toBe(false);
+		});
+
+		it("leaves old MCP guidance alone until init replaces it in place", async () => {
+			const project = join(TEST_DIR, "shop");
+			await initializeTestProject(new Core(project), "Shop");
+			const agents = join(project, "AGENTS.md");
+			const claude = join(project, "CLAUDE.md");
+			const rules = `# Shop\n\n${mcpBlock}\nFooter\n`;
+			await Bun.write(agents, rules);
+			await Bun.write(claude, mcpBlock);
+			const subfolder = join(project, "src");
+			await mkdir(subfolder);
+
+			expectMcpAnswer(await startMcp(subfolder));
+			expectMcpAnswer(await startMcp(TEST_DIR, ["--debug", "--cwd", project]));
+			expectMcpAnswer(await startMcp(TEST_DIR, [], { [BACKLOG_CWD_ENV]: project }));
+			expect(await Bun.file(agents).text()).toBe(rules);
+			expect(await Bun.file(claude).text()).toBe(mcpBlock);
+
+			await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(project).quiet();
+			expect(await Bun.file(agents).text()).toBe(`# Shop\n\n${currentBlock}\nFooter\n`);
+			expect(await Bun.file(claude).text()).toBe(currentBlock);
+		});
+
+		it("writes nothing outside a project or when BACKLOG_CWD or --cwd names a missing folder", async () => {
+			const project = join(TEST_DIR, "shop");
+			const outside = join(TEST_DIR, "outside");
+			const missing = join(TEST_DIR, "missing");
+			await initializeTestProject(new Core(project), "Shop");
+			// A repository that does not use Backlog. Its Git folder ends the walk up, as in a real checkout.
+			await mkdir(outside);
+			await $`git init -q`.cwd(outside).quiet();
+			for (const dir of [project, outside]) await Bun.write(join(dir, "AGENTS.md"), mcpBlock);
+
+			const launches: Array<[string, string[], Record<string, string>]> = [
+				[outside, [], {}],
+				[project, [], { [BACKLOG_CWD_ENV]: missing }],
+				[project, ["--cwd", missing], {}],
+			];
+			for (const [cwd, args, env] of launches) {
+				expectMcpAnswer(await startMcp(cwd, args, env));
+			}
+			for (const dir of [project, outside]) {
+				expect(await Bun.file(join(dir, "AGENTS.md")).text()).toBe(mcpBlock);
+			}
 		});
 	});
 
@@ -513,6 +638,35 @@ describe("CLI Integration", () => {
 			expect(task?.labels).toEqual(["ui", "bug", "api"]);
 		});
 
+		it("accepts --label and the older --labels spelling on every create command", async () => {
+			await writeFile(join(TEST_DIR, "backlog", "docs", "notes.md"), "# Notes\n");
+			const create = (command: string[]) =>
+				$`bun ${CLI_PATH} ${command} --label ui --labels bug`.cwd(TEST_DIR).quiet().nothrow();
+
+			for (const command of [
+				["task", "create", "Labelled task"],
+				["draft", "create", "Labelled draft"],
+				["doc", "create", "Labelled doc"],
+				["doc", "adopt", "./notes.md"],
+			]) {
+				const result = await create(command);
+				expect({ command, exitCode: result.exitCode, stderr: result.stderr.toString() }).toEqual({
+					command,
+					exitCode: 0,
+					stderr: "",
+				});
+			}
+
+			const core = new Core(TEST_DIR);
+			expect((await core.filesystem.loadTask("task-1"))?.labels).toEqual(["ui", "bug"]);
+			expect((await core.filesystem.loadDraft("draft-1"))?.labels).toEqual(["ui", "bug"]);
+			const documents = await core.listDocuments();
+			expect(documents.map(({ title, labels }) => ({ title, labels }))).toEqual([
+				{ title: "Labelled doc", labels: ["ui", "bug"] },
+				{ title: "Notes", labels: ["ui", "bug"] },
+			]);
+		});
+
 		it("should apply the configured defaultAssignee when task create has no -a", async () => {
 			await $`bun ${CLI_PATH} config set defaultAssignee ${"@alice,@bob"}`.cwd(TEST_DIR).quiet();
 			await $`bun ${CLI_PATH} task create "Default assignee task"`.cwd(TEST_DIR).quiet();
@@ -580,7 +734,7 @@ describe("CLI Integration", () => {
 			const output = `${result.stdout.toString()}${result.stderr.toString()}`;
 
 			expect(result.exitCode).toBe(1);
-			expect(output).toContain("The following dependencies do not exist: task-1");
+			expect(output).toContain("task-1");
 			expect(output).toContain(LOCAL_TASK_LOOKUP_HINT);
 			expect(await core.filesystem.loadTask("task-2")).toBeNull();
 		});

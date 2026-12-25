@@ -1,23 +1,33 @@
-import { type ScreenInterface, scrollabletext } from "neo-neo-bblessed";
+import { scrollabletext } from "neo-neo-bblessed";
 import type { Core } from "../../core/backlog.ts";
 import { formatDecisionPlainText } from "../../formatters/decision-plain-text.ts";
 import type { Decision, Task, TaskQuestion } from "../../types/index.ts";
 import { formatSourceQuestion, sameSourceQuestion } from "../../utils/decision-source-question.ts";
-import { addScrollKeys } from "../tui.ts";
+import { addScrollKeys, type ScreenInterface, type ScrollableTextInterface } from "../tui.ts";
 import { createPopupChrome } from "./filter-popup.ts";
 
-/** Enter follows the source question, then returns to the decision. Esc returns to the task. */
+/** Enter (or clicking the toggle hint) follows the source question, then returns to the decision. Esc returns to the task. */
 async function readQuestionDecision(screen: ScreenInterface, decision: Decision, task: Task, question: TaskQuestion) {
 	const source = formatSourceQuestion({ taskId: task.id, index: question.index });
 	const decisionText = formatDecisionPlainText(decision);
 	const questionText = `${source}\n\n${question.body}\n\nAnswer\n\n${question.answer?.body ?? ""}`;
 	await new Promise<void>((resolve) => {
+		let settled = false;
+		let atSource = false;
+		let toggleView: () => void = () => {};
+		let finish: () => void = () => {};
 		const { popup, close, reflow } = createPopupChrome({
 			screen,
 			title: decision.id,
 			helpText: "",
 			width: "85%",
 			height: "80%",
+			onDismiss: () => finish(),
+			onHelpClick: (relX) => {
+				const toggleEnd = 1 + 7 + (atSource ? decision.id : source).length + 1;
+				if (relX <= toggleEnd) toggleView();
+				else finish();
+			},
 		});
 		const viewer = scrollabletext({
 			parent: popup,
@@ -31,24 +41,31 @@ async function readQuestionDecision(screen: ScreenInterface, decision: Decision,
 			mouse: true,
 			tags: false,
 			wrap: true,
-		});
+		}) as ScrollableTextInterface;
 		addScrollKeys(viewer, screen);
-		let atSource = false;
-		const present = () => {
-			viewer.setContent(atSource ? questionText : decisionText);
-			viewer.setScrollPerc?.(0);
-			reflow("85%", "80%", ` [Enter] ${atSource ? decision.id : source} | [Esc] Back to task`);
-			screen.render();
-		};
-		viewer.key(["enter"], () => {
-			atSource = !atSource;
-			present();
-			return false;
-		});
-		viewer.key(["escape", "q"], () => {
+		finish = () => {
+			if (settled) return;
+			settled = true;
 			close();
 			screen.render();
 			resolve();
+		};
+		const present = () => {
+			viewer.setContent(atSource ? questionText : decisionText);
+			viewer.setScrollPerc?.(0);
+			reflow("85%", "80%", ` [Enter]${atSource ? decision.id : source} | [Esc]Back to task`);
+			screen.render();
+		};
+		toggleView = () => {
+			atSource = !atSource;
+			present();
+		};
+		viewer.key(["enter"], () => {
+			toggleView();
+			return false;
+		});
+		viewer.key(["escape", "q"], () => {
+			finish();
 			return false;
 		});
 		viewer.focus();
@@ -66,11 +83,11 @@ export async function openQuestionDecision(
 	const record = edits
 		? await core.promoteTaskAnswer(task.id, question.index, edits)
 		: question.decisionId
-			? await core.getDecision(question.decisionId)
+			? await core.getAnswerDecision(question.decisionId)
 			: null;
 	if (!record || !sameSourceQuestion(record.sourceQuestion, { taskId: task.id, index: question.index })) {
 		throw new Error("The project decision for this answer is no longer available.");
 	}
 	await readQuestionDecision(screen, record, task, question);
-	return edits ? core.getTask(task.id, { includeCrossBranch: false }) : null;
+	return edits ? core.getTask(task.id) : null;
 }

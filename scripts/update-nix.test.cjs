@@ -25,7 +25,7 @@ async function run(root, env = {}, args = [script]) {
 async function localGenerator(root, version) {
 	await writeFile(
 		path.join(root, "bun2nix"),
-		`#!${process.execPath}\nconst fs=require('node:fs'); if(process.argv.includes('--version')) console.log(${JSON.stringify(version)}); else fs.writeFileSync('generated.json',JSON.stringify({args:process.argv.slice(2),bypass:process.env.GIT_SSL_NO_VERIFY}));`,
+		`#!${process.execPath}\nconst fs=require('node:fs'); if(process.argv.includes('--version')) console.log(${JSON.stringify(version)}); else { fs.writeFileSync('bun.nix','{}'); fs.writeFileSync('generated.json',JSON.stringify({args:process.argv.slice(2),bypass:process.env.GIT_SSL_NO_VERIFY})); }`,
 		{ mode: 0o755 },
 	);
 }
@@ -64,6 +64,7 @@ it("uses only the exact local generator version and omits the inherited Git TLS 
 		assert.equal(result.code, 0, result.stderr);
 	}
 	assert.deepEqual(JSON.parse(await readFile(path.join(root, "generated.json"), "utf8")), { args: ["-o", "bun.nix"] });
+	assert.equal(await readFile(path.join(root, "bun.nix"), "utf8"), "{}\n");
 });
 
 it("runs pinned npm resolution on the same Node with strict TLS while retaining native config", async (t) => {

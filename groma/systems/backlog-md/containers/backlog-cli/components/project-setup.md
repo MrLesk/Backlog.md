@@ -14,17 +14,15 @@ groma:
       file: src/commands/configure-advanced-settings.ts
       symbol: configureAdvancedSettings
     - scanner: typescript
-      file: src/utils/agent-selection.ts
-    - scanner: typescript
-      file: src/utils/mcp-client-setup.ts
-description: 'Creates and configures a project: backlog init and backlog config'
+      file: src/core/upgrade-v1.ts
+description: Creates, configures and upgrades a project
 ---
 
-Runs `backlog init` and `backlog config`. Initialization creates the backlog folder and config, reserves ID prefixes, and connects AI tools: it writes agent instruction files or, when the developer picks MCP, registers the connector with Claude Code, Codex, Gemini CLI or Kiro. The browser setup screen runs the same initialization. The advanced config wizard covers cross-branch, Git, ID, editor and Web UI settings.
+`backlog init` creates the project folder and config, reserves ID prefixes and can add agent instructions. Browser setup uses the same initialization. `backlog config` manages settings for Git, cross-branch work, IDs, the editor and the browser. The first 2.0 command in a 1.x project upgrades its data here: a task's old project field and a document's tags become labels, and finished tasks in the archive move to Completed. The config then records the data version, so the upgrade runs only once.
 
 ## Relationships
 
 | Source | Target | Description | Technology |
 | --- | --- | --- | --- |
-| [src/core/init.ts](../../../../../../src/core/init.ts) | [src/agent-instructions.ts](../../../../../../src/agent-instructions.ts) | Writes agent instruction files | In-process call |
 | [src/core/init.ts](../../../../../../src/core/init.ts) | [src/file-system/operations.ts](../../../../../../src/file-system/operations.ts) | Creates the backlog folder | In-process call |
+| [src/core/upgrade-v1.ts](../../../../../../src/core/upgrade-v1.ts) | [src/file-system/operations.ts](../../../../../../src/file-system/operations.ts) | Converts 1.x records | In-process call |

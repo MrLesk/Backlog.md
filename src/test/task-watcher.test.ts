@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { EventEmitter } from "node:events";
 import * as nodeFs from "node:fs";
-import { mkdir, rename, unlink } from "node:fs/promises";
+import * as nodeFsPromises from "node:fs/promises";
+import { mkdir, rename, symlink, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { ContentStore } from "../core/content-store.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import type { Task } from "../types/index.ts";
 import { watchTasks } from "../utils/task-watcher.ts";
@@ -15,6 +17,7 @@ import {
 	initializeTestProject,
 	safeCleanup,
 	sleep,
+	waitUntil,
 	withTimeout,
 } from "./test-utils.ts";
 
@@ -50,7 +53,7 @@ describe("task watcher reconciliation", () => {
 		) => {
 			const callback = args.findLast((argument) => typeof argument === "function");
 			if (typeof callback !== "function") throw new Error("Expected task watcher callback");
-			watcherCallback = callback as WatchCallback;
+			if (String(_path) === core.fs.tasksDir) watcherCallback = callback as WatchCallback;
 			const watcher = new EventEmitter() as EventEmitter & { close(): void };
 			watcher.close = () => {};
 			return watcher as unknown as nodeFs.FSWatcher;
@@ -59,9 +62,19 @@ describe("task watcher reconciliation", () => {
 
 	afterEach(async () => {
 		stopWatcher?.();
+		core.disposeContentStore();
 		watchSpy.mockRestore();
 		await safeCleanup(testDir);
 	});
+
+	// A live session of `core` reads every record once more after its start. That read could show an edit that the
+	// check once a second misses, so the tests of linked files open only the store.
+	async function openStoreWithoutExtraRead(): Promise<ContentStore> {
+		const store = new ContentStore(core.fs, undefined, true);
+		stopWatcher = () => store.dispose();
+		await store.ensureInitialized();
+		return store;
+	}
 
 	it("recovers a partial create after one filesystem event and publishes it once", async () => {
 		const fileName = "task-1 - Partial-create.md";
@@ -71,7 +84,7 @@ describe("task watcher reconciliation", () => {
 		const published = new Promise<void>((resolve) => {
 			resolveAdded = resolve;
 		});
-		const handle = watchTasks(core, {
+		const handle = watchTasks(await core.openLiveSession(), {
 			onTaskAdded(task) {
 				added.push(task);
 				resolveAdded?.();
@@ -98,7 +111,7 @@ describe("task watcher reconciliation", () => {
 		const added = new Promise<Task>((resolve) => {
 			resolveAdded = resolve;
 		});
-		const handle = watchTasks(core, {
+		const handle = watchTasks(await core.openLiveSession(), {
 			onTaskAdded(task) {
 				resolveAdded?.(task);
 			},
@@ -126,7 +139,7 @@ describe("task watcher reconciliation", () => {
 			resolveChanged = resolve;
 		});
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskChanged(task) {
 					resolveChanged?.(task);
@@ -161,7 +174,7 @@ describe("task watcher reconciliation", () => {
 		const allChanged = Promise.withResolvers<void>();
 		const listTasksSpy = spyOn(core.filesystem, "listTasks");
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskChanged(task) {
 					changedStatuses.set(task.id, task.status);
@@ -183,7 +196,7 @@ describe("task watcher reconciliation", () => {
 
 		await withTimeout(allChanged.promise, "burst task edit publication", getPlatformTimeout(5000));
 		expect(changedStatuses).toEqual(new Map(initialTasks.map((task) => [task.id, "Done"])));
-		// Each task needs two stable reads, so one read per task per event would make 2 x taskCount.
+		// A burst must not require a separate directory scan for each changed file.
 		expect(listTasksSpy.mock.calls.length).toBeLessThan(taskCount);
 	});
 
@@ -194,22 +207,20 @@ describe("task watcher reconciliation", () => {
 		await Bun.write(path, serializeTask(task));
 		const initial = await core.filesystem.listTasks();
 
-		const secondRead = Promise.withResolvers<void>();
+		const firstRead = Promise.withResolvers<void>();
 		const releaseRead = Promise.withResolvers<void>();
-		const listTasks = core.filesystem.listTasks.bind(core.filesystem);
-		let reads = 0;
-		const spy = spyOn(core.filesystem, "listTasks").mockImplementation(async () => {
-			const tasks = await listTasks();
-			if (++reads === 2) {
-				secondRead.resolve();
-				await releaseRead.promise;
-			}
-			return tasks;
+		await core.openLiveSession();
+		const read = core.filesystem.readActiveTaskFile.bind(core.filesystem);
+		const spy = spyOn(core.filesystem, "readActiveTaskFile").mockImplementationOnce(async (path) => {
+			const loaded = await read(path);
+			firstRead.resolve();
+			await releaseRead.promise;
+			return loaded;
 		});
 		const statuses: string[] = [];
 		const finished = Promise.withResolvers<void>();
 		stopWatcher = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskChanged(task) {
 					statuses.push(task.status);
@@ -222,7 +233,7 @@ describe("task watcher reconciliation", () => {
 		try {
 			await Bun.write(path, serializeTask({ ...task, status: "In Progress" }));
 			watcherCallback("change", fileName);
-			await withTimeout(secondRead.promise, "second read of the first edit", getPlatformTimeout(1200));
+			await withTimeout(firstRead.promise, "a read of the first edit", getPlatformTimeout(1200));
 			await Bun.write(path, serializeTask({ ...task, status: "Done" }));
 			watcherCallback("change", fileName);
 			releaseRead.resolve();
@@ -247,7 +258,7 @@ describe("task watcher reconciliation", () => {
 			resolveRemoved = resolve;
 		});
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -275,7 +286,7 @@ describe("task watcher reconciliation", () => {
 		const filePath = join(core.filesystem.tasksDir, fileName);
 		await Bun.write(filePath, "---\nid: task-5\n");
 		const publications: string[] = [];
-		const handle = watchTasks(core, {
+		const handle = watchTasks(await core.openLiveSession(), {
 			onTaskAdded: (task) => {
 				publications.push(task.id);
 			},
@@ -309,7 +320,7 @@ describe("task watcher reconciliation", () => {
 
 		const removed: string[] = [];
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -332,10 +343,11 @@ describe("task watcher reconciliation", () => {
 		await Bun.write(join(core.filesystem.tasksDir, fileName), serializeTask(task));
 		const initial = await core.filesystem.loadTask(task.id);
 		if (!initial) throw new Error("Expected initial task");
-		const loadTaskSpy = spyOn(core.filesystem, "loadTask").mockResolvedValue(null);
+		await core.openLiveSession();
+		const loadTaskSpy = spyOn(core.filesystem, "readActiveTaskFile").mockRejectedValue(new Error("Cannot read file"));
 		const removed: string[] = [];
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -365,7 +377,7 @@ describe("task watcher reconciliation", () => {
 			resolveRemoved = resolve;
 		});
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -377,9 +389,13 @@ describe("task watcher reconciliation", () => {
 		stopWatcher = handle.stop;
 
 		await Bun.write(filePath, "---\nid: task-11\ntitle: [unterminated\n---\n");
+		await Bun.write(join(core.filesystem.tasksDir, "task-12 - New.md"), serializeTask(sampleTask("task-12", "New")));
 		watcherCallback("rename", ".atomic-write");
 		await sleep(500);
 		expect(removed).toEqual([]);
+		const store = await core.getContentStore();
+		expect(store.resolveTaskForRead("11")).toMatchObject({ status: "found", task: { title: task.title } });
+		expect(store.resolveTaskForRead("12")).toMatchObject({ status: "found", task: { title: "New" } });
 
 		await unlink(filePath);
 		watcherCallback("rename", ".atomic-write");
@@ -389,9 +405,10 @@ describe("task watcher reconciliation", () => {
 
 	it("does not reconcile branch-only tasks from the current checkout watcher", async () => {
 		const removed: string[] = [];
-		const branchTask = { ...sampleTask("task-8", "Other branch"), branch: "feature/other-worktree" };
+		const branchTask = { ...sampleTask("TASK-8", "Other branch"), branch: "feature/other-worktree" };
+		core.loadTasks = async () => [branchTask];
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -404,6 +421,123 @@ describe("task watcher reconciliation", () => {
 		watcherCallback("rename", ".unrelated-atomic-write");
 		await sleep(400);
 		expect(removed).toEqual([]);
+	});
+
+	it("reads every record once more after the last watcher of a session has started", async () => {
+		await $`git init`.cwd(testDir).quiet();
+		const files = {
+			"task-7": join(core.fs.tasksDir, "task-7 - Edited.md"),
+			"doc-7": join(core.fs.docsDir, "edited.md"),
+			"decision-7": join(core.fs.decisionsDir, "edited.md"),
+		};
+		const write = (title: string) => {
+			for (const [id, path] of Object.entries(files))
+				nodeFs.writeFileSync(path, `---\nid: ${id}\ntitle: ${title}\nstatus: To Do\n---\n`);
+		};
+		write("Before");
+		// The watchers here never report anything. Edit the files when the first branch check starts to
+		// watch the Git folder, because a new session starts its last watchers there.
+		const startWatcher = watchSpy.getMockImplementation();
+		watchSpy.mockImplementation((path: string, ...args: unknown[]) => {
+			if (basename(path) === ".git") write("After");
+			return startWatcher?.(path, ...args);
+		});
+
+		const store = await core.openLiveSession();
+		const taskReads = spyOn(store, "refreshTasks");
+		const contentReads = spyOn(store, "refreshContentRecords");
+		const titles = () =>
+			[store.getTasks(), store.getDocuments(), store.getDecisions()].map(([record]) => record?.title);
+		expect(titles()).toEqual(["Before", "Before", "Before"]);
+		await waitUntil(
+			() => titles().every((title) => title === "After"),
+			"show the edits without an event",
+			getPlatformTimeout(4000),
+		);
+
+		// An idle session does not keep reading. This is longer than the pause between two checks.
+		await sleep(1200);
+		expect(taskReads).toHaveBeenCalledTimes(1);
+		expect(contentReads).toHaveBeenCalledTimes(1);
+	});
+
+	// Creating file symlinks on Windows needs extra privileges.
+	it.skipIf(process.platform === "win32")("shows edits to linked files and stays quiet while idle", async () => {
+		const outside = join(testDir, "outside");
+		const folders = { "task-7": core.fs.tasksDir, "doc-7": core.fs.docsDir, "decision-7": core.fs.decisionsDir };
+		const write = async (title: string) => {
+			for (const id of Object.keys(folders))
+				await Bun.write(join(outside, `${id}.md`), `---\nid: ${id}\ntitle: ${title}\nstatus: To Do\n---\n`);
+		};
+		await write("Before");
+		for (const [id, folder] of Object.entries(folders))
+			await symlink(join(outside, `${id}.md`), join(folder, `${id}.md`));
+		await symlink(core.fs.docsDir, join(core.fs.docsDir, "loop"));
+		await symlink("missing.md", join(core.fs.docsDir, "broken.md"));
+		const log = join(outside, "app.log");
+		await Bun.write(log, "Start");
+		await symlink(log, join(core.fs.tasksDir, "app.log"));
+		const plainTask = join(core.fs.tasksDir, "task-8.md");
+		await Bun.write(plainTask, serializeTask(sampleTask("task-8", "Plain")));
+
+		const store = await openStoreWithoutExtraRead();
+		const titles = () =>
+			[store.getTasks(), store.getDocuments(), store.getDecisions()].map(([record]) => record?.title);
+		expect(titles()).toEqual(["Before", "Before", "Before"]);
+		await write("After");
+		await waitUntil(
+			() => titles().every((title) => title === "After"),
+			"show the edits to linked files",
+			getPlatformTimeout(4000),
+		);
+
+		// While idle, the check looks only at folders and links, and reads no record.
+		const reads = (["listTasks", "listDocuments", "listDecisions"] as const).map((name) => spyOn(core.fs, name));
+		const stat = spyOn(nodeFsPromises, "stat");
+		const checks = (path: string) => stat.mock.calls.filter(([checked]) => checked === path).length;
+		try {
+			await Bun.write(log, "A growing log is no record");
+			const linkedDocument = join(core.fs.docsDir, "doc-7.md");
+			await waitUntil(() => checks(linkedDocument) > 1, "check the linked document twice", getPlatformTimeout(4000));
+			for (const read of reads) expect(read).not.toHaveBeenCalled();
+			expect(checks(plainTask)).toBe(0);
+		} finally {
+			stat.mockRestore();
+		}
+	});
+
+	it("shows the first document of an empty linked folder", async () => {
+		const outside = join(testDir, "guides");
+		await mkdir(outside);
+		// Junctions link directories on Windows without extra privileges; elsewhere they are symlinks.
+		await symlink(outside, join(core.fs.docsDir, "guides"), "junction");
+		const store = await openStoreWithoutExtraRead();
+		await Bun.write(join(outside, "doc-7.md"), "---\nid: doc-7\ntitle: First\n---\n");
+		await waitUntil(
+			() => store.getDocuments()[0]?.title === "First",
+			"show the first document in the linked folder",
+			getPlatformTimeout(4000),
+		);
+	});
+
+	it("shows edits in a document folder that is moved out and linked back while open", async () => {
+		const inside = join(core.fs.docsDir, "guides");
+		const outside = join(testDir, "guides");
+		const write = (folder: string, title: string) =>
+			Bun.write(join(folder, "doc-7.md"), `---\nid: doc-7\ntitle: ${title}\n---\n`);
+		await write(inside, "Before");
+		const store = await openStoreWithoutExtraRead();
+		// The check runs once a second. Let it see the folder before and after the move.
+		await sleep(1100);
+		await rename(inside, outside);
+		await symlink(outside, inside, "junction");
+		await sleep(1100);
+		await write(outside, "After");
+		await waitUntil(
+			() => store.getDocuments()[0]?.title === "After",
+			"show the edit in the linked folder",
+			getPlatformTimeout(4000),
+		);
 	});
 
 	it("reconciles an atomic CLI edit through a real filesystem watcher", async () => {
@@ -420,7 +554,7 @@ describe("task watcher reconciliation", () => {
 			resolveChanged = resolve;
 		});
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskChanged(task) {
 					resolveChanged?.(task);

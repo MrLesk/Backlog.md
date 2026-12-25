@@ -23,6 +23,11 @@ const DOC_PREFIX = "doc";
 const DECISION_PREFIX = "decision";
 
 /**
+ * Hardcoded milestone prefix. Not configurable - always "m".
+ */
+const MILESTONE_PREFIX = "m";
+
+/**
  * Prefixes owned by system entity types. A configurable task prefix matching one
  * of these collides with drafts, documents, or decisions and misroutes their IDs.
  */
@@ -274,6 +279,11 @@ export function extractAnyPrefix(id: string): string | null {
 	return match?.[1] ? match[1].toLowerCase() : null;
 }
 
+/** Where tasks and drafts share a command, bare numbers always mean tasks. */
+export function isDraftId(id: string): boolean {
+	return extractAnyPrefix(id) === DRAFT_PREFIX;
+}
+
 /**
  * Compares two IDs for equality, ignoring case in the prefix.
  *
@@ -317,16 +327,17 @@ export function extractIdFromFilename(filename: string, prefix: string): string 
  * @param existingIds - Every ID already in use: frontmatter IDs and the IDs file names claim
  * @param prefix - The prefix to use
  * @param zeroPadding - Optional zero padding width (e.g., 3 for "001")
+ * @param firstNumber - The number to use when no existing ID has the prefix
  * @returns Next ID in sequence (e.g., "task-43")
  *
  * @example
  * generateNextId(["task-1", "task-2", "task-5"], "task") // => "task-6"
  * generateNextId(["task-001", "task-002"], "task", 3) // => "task-003"
  */
-export function generateNextId(existingIds: string[], prefix: string, zeroPadding?: number): string {
+export function generateNextId(existingIds: string[], prefix: string, zeroPadding?: number, firstNumber = 1): string {
 	const regex = buildIdRegex(prefix);
 	const upperPrefix = prefix.toUpperCase();
-	let max = 0n;
+	let max = BigInt(firstNumber) - 1n;
 
 	for (const id of existingIds) {
 		const match = id.match(regex);
@@ -355,7 +366,7 @@ export function generateNextId(existingIds: string[], prefix: string, zeroPaddin
  * Generates the next subtask ID for a parent task.
  *
  * @param existingIds - Array of existing IDs (including subtasks)
- * @param parentId - The parent task ID (e.g., "task-5")
+ * @param parentId - The parent task ID as its own file spells it (e.g., "task-5"); the new ID copies its zero padding
  * @param prefix - The prefix being used
  * @param zeroPadding - Optional zero padding width for subtask number
  * @returns Next subtask ID (e.g., "task-5.3")
@@ -469,6 +480,7 @@ export function escapeRegex(str: string): string {
  * getPrefixForType(EntityType.Draft) // => "draft"
  * getPrefixForType(EntityType.Document) // => "doc"
  * getPrefixForType(EntityType.Decision) // => "decision"
+ * getPrefixForType(EntityType.Milestone) // => "m"
  */
 export function getPrefixForType(type: EntityType, config?: BacklogConfig): string {
 	switch (type) {
@@ -480,6 +492,8 @@ export function getPrefixForType(type: EntityType, config?: BacklogConfig): stri
 			return DOC_PREFIX;
 		case EntityType.Decision:
 			return DECISION_PREFIX;
+		case EntityType.Milestone:
+			return MILESTONE_PREFIX;
 		default:
 			return type;
 	}

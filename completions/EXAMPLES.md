@@ -51,8 +51,8 @@ backlog task create --<TAB>
 **What happens internally:**
 - Buffer: `"backlog task create --"`
 - Cursor: `22`
-- CLI returns: `--title\n--description\n--priority\n--status\n--assignee\n--labels`
-- Zsh shows: `--title  --description  --priority  --status  --assignee  --labels`
+- CLI returns: `--title\n--description\n--priority\n--status\n--assignee\n--label`
+- Zsh shows: `--title  --description  --priority  --status  --assignee  --label`
 
 ### Dynamic Task ID Completion
 

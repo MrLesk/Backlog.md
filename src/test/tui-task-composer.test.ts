@@ -4,20 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { TaskCompletionConflict } from "../core/task-completion.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import type { Task, TaskCreateInput } from "../types/index.ts";
 import { getCreatedTaskBoardOutcome, renderBoardTui, upsertBoardTask } from "../ui/board.ts";
-import { openSingleSelectFilterPopup } from "../ui/components/filter-popup.ts";
-import type { CaretLines } from "../ui/components/task-composer.ts";
 import {
+	type CaretLines,
 	caretIndexFromCursor,
-	createTaskComposerValues,
 	cursorFromCaretIndex,
 	deletionEnd,
 	deletionStart,
+} from "../ui/components/composer-input.ts";
+import { openSingleSelectFilterPopup } from "../ui/components/filter-popup.ts";
+import {
+	createTaskComposerValues,
 	getTaskComposerLayout,
 	getTaskComposerPriorityChoices,
-	getTaskComposerProjectChoices,
 	getTaskComposerStatusChoices,
 	getTaskComposerTypeChoices,
 	openTaskComposer,
@@ -43,7 +45,7 @@ function task(overrides: Partial<Task> = {}): Task {
 
 async function initializeGitRepository(testDir: string): Promise<void> {
 	await $`git init -b main`.cwd(testDir).quiet();
-	await $`git add backlog`.cwd(testDir).quiet();
+	await $`git add .`.cwd(testDir).quiet();
 	await $`git commit -m init`.cwd(testDir).quiet();
 }
 
@@ -68,6 +70,7 @@ type TestWidget = {
 	children?: unknown[];
 	getCursor?: () => { x: number; y: number };
 	setCursor?: (x: number, y: number) => void;
+	getScreenLines?: () => string[];
 	getValue?: () => string;
 	height?: number;
 	hidden?: boolean;
@@ -124,6 +127,20 @@ function typeText(widget: TestWidget | undefined, value: string): void {
 async function settleComposerFocus(): Promise<void> {
 	await new Promise<void>((resolve) => setImmediate(resolve));
 	await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+const DISCARD_QUESTION = "Discard this unsaved task?";
+
+function isAskingToDiscard(screen: { children?: unknown[] }): boolean {
+	return collectWidgets(screen).some((widget) => widget.content === DISCARD_QUESTION);
+}
+
+/** Closes a composer that has entered fields: Esc asks first, then the answer is Discard. */
+async function escapeAndDiscard(screen: { focused?: TestWidget; children?: unknown[] }): Promise<void> {
+	pressKey(screen.focused, "escape", "\x1b");
+	await settleComposerFocus();
+	expect(isAskingToDiscard(screen)).toBe(true);
+	pressKey(screen.focused, "y", "y");
 }
 
 describe("TUI task composer model", () => {
@@ -219,12 +236,6 @@ describe("TUI task composer model", () => {
 			{ label: "Urgent", value: "urgent" },
 			{ label: "Eventually", value: "eventually" },
 		]);
-		expect(getTaskComposerProjectChoices(["Web", "API"])).toEqual([
-			{ label: "None", value: "" },
-			{ label: "Web", value: "Web" },
-			{ label: "API", value: "API" },
-		]);
-		expect(getTaskComposerProjectChoices()).toEqual([{ label: "None", value: "" }]);
 	});
 
 	it("builds the canonical first-slice payload and omits unset fields", () => {
@@ -235,7 +246,6 @@ describe("TUI task composer model", () => {
 				status: "Review",
 				type: "Feature",
 				priority: "urgent",
-				project: "",
 				dueDate: "2026-08-10",
 			}),
 		).toEqual({
@@ -254,41 +264,12 @@ describe("TUI task composer model", () => {
 				status: "To Do",
 				type: "",
 				priority: "",
-				project: "",
 				dueDate: "",
 			}),
 		).toEqual({
 			title: "Minimal",
 			status: "To Do",
 		});
-
-		expect(
-			toTaskCreateInput({
-				title: "Projected task",
-				description: "",
-				status: "To Do",
-				type: "",
-				priority: "",
-				project: "Web",
-				dueDate: "",
-			}),
-		).toEqual({
-			title: "Projected task",
-			status: "To Do",
-			project: "Web",
-		});
-	});
-
-	it("adds one row to the details frame only when projects are configured", () => {
-		const withoutProjects = getTaskComposerLayout(100, 30, { types: ["Feature"], priorities: ["High"] });
-		const withProjects = getTaskComposerLayout(100, 30, {
-			types: ["Feature"],
-			priorities: ["High"],
-			projects: ["Web", "API"],
-		});
-
-		expect(withProjects.detailsHeight).toBe(withoutProjects.detailsHeight + 1);
-		expect(withProjects.actionsTop).toBe(withoutProjects.actionsTop + 1);
 	});
 
 	it("rejects a due date that names no calendar day before persistence", async () => {
@@ -383,7 +364,6 @@ describe("TUI task composer model", () => {
 			status: "Review",
 			type: "",
 			priority: "",
-			project: "",
 			dueDate: "",
 		});
 	});
@@ -407,21 +387,21 @@ describe("TUI task composer canonical persistence", () => {
 		setup: (id: string) => Promise<void>,
 		operation: () => Promise<T>,
 	): Promise<T> {
-		const generateNextId = core.generateNextId.bind(core);
+		const getPath = core.fs.getTaskWritePath.bind(core.fs);
 		let didSetup = false;
-		core.generateNextId = async (type, parent) => {
-			const id = await generateNextId(type, parent);
+		core.fs.getTaskWritePath = async (task, isDraft) => {
+			const path = await getPath(task, isDraft);
 			if (!didSetup) {
 				didSetup = true;
-				await setup(id);
+				await setup(task.id);
 			}
-			return id;
+			return path;
 		};
 
 		try {
 			return await operation();
 		} finally {
-			core.generateNextId = generateNextId;
+			core.fs.getTaskWritePath = getPath;
 		}
 	}
 
@@ -1072,7 +1052,7 @@ describe("TUI task composer canonical persistence", () => {
 		const added = new Promise<Task>((resolve) => {
 			resolveAdded = resolve;
 		});
-		const watcher = watchTasks(core, { onTaskAdded: resolveAdded }, []);
+		const watcher = watchTasks(await core.openLiveSession(), { onTaskAdded: resolveAdded }, []);
 		try {
 			const controller = new TaskComposerController(["To Do", "Done"]);
 			controller.values.title = "Watched task";
@@ -1085,13 +1065,12 @@ describe("TUI task composer canonical persistence", () => {
 			expect(reconciled.map((candidate) => candidate.id)).toEqual(["TASK-1"]);
 		} finally {
 			watcher.stop();
+			core.disposeContentStore();
 		}
 	});
 });
 
 describe("TUI task composer selector navigation", () => {
-	const PROJECTS = ["Web"];
-
 	/**
 	 * Tab from the initial focus until the selector whose label starts with `prefix` is focused,
 	 * then press Down and report the content of whatever ends up focused. Tab traversal and the
@@ -1111,7 +1090,6 @@ describe("TUI task composer selector navigation", () => {
 			const resultPromise = openTaskComposer({
 				screen,
 				statuses: ["To Do", "Done"],
-				projects: PROJECTS,
 				persist: async () => task(),
 			});
 			await settleComposerFocus();
@@ -1136,21 +1114,8 @@ describe("TUI task composer selector navigation", () => {
 		}
 	}
 
-	// Unstacked compact keeps Type and Priority on one row, so Down from Type drops past both
-	// to the full-width Project row below them.
-	it("moves Down from Type to Project when Type and Priority share a row", async () => {
-		const layout = getTaskComposerLayout(100, 30, { projects: PROJECTS });
-		expect(layout.compact).toBe(true);
-		expect(layout.stackSelectors).toBe(false);
-
-		expect(await focusSelectorThenPressDown(100, 30, "Type:")).toStartWith("Project:");
-	});
-
-	// Stacked compact puts Type on its own row above Priority, so Down from Type must still
-	// reach Priority. An unconditional project override used to skip Priority entirely, leaving
-	// it unreachable by arrow keys on a narrow terminal.
 	it("moves Down from Type to Priority in the stacked compact layout", async () => {
-		const layout = getTaskComposerLayout(46, 18, { projects: PROJECTS });
+		const layout = getTaskComposerLayout(46, 18);
 		expect(layout.compact).toBe(true);
 		expect(layout.stackSelectors).toBe(true);
 
@@ -1184,6 +1149,143 @@ describe("TUI task composer interaction", () => {
 
 			expect(await withTimeout(resultPromise, "composer cancel", 1000)).toBeNull();
 			expect(writes).toBe(0);
+		} finally {
+			screen.destroy();
+		}
+	});
+
+	it("asks before Esc or the Close badge discards a typed title, and Keep editing keeps it for creation", async () => {
+		const screen = createScreen({ smartCSR: false });
+		Object.defineProperty(screen, "width", { configurable: true, value: 100, writable: true });
+		Object.defineProperty(screen, "height", { configurable: true, value: 30, writable: true });
+		const eventScreen = screen as unknown as { focused?: TestWidget; children?: unknown[] };
+		const persisted: TaskCreateInput[] = [];
+		try {
+			const resultPromise = openTaskComposer({
+				screen,
+				statuses: ["To Do", "Done"],
+				persist: async (input) => {
+					persisted.push(input);
+					return task({ title: input.title });
+				},
+			});
+			await settleComposerFocus();
+			const widgets = collectWidgets(eventScreen);
+			const title = widgets.find((widget) => widget.options?.label === " Title ");
+			typeText(eventScreen.focused, "Refund partial orders");
+
+			pressKey(eventScreen.focused, "escape", "\x1b");
+			await settleComposerFocus();
+			expect(isAskingToDiscard(eventScreen)).toBe(true);
+			pressKey(eventScreen.focused, "n", "n");
+			await settleComposerFocus();
+			expect(isAskingToDiscard(eventScreen)).toBe(false);
+			expect(eventScreen.focused).toBe(title);
+			expect(title?._reading).toBe(true);
+			expect(title?.getValue?.()).toBe("Refund partial orders");
+
+			clickWidget(widgets.find((widget) => widget.content === " [Esc]Close "));
+			await settleComposerFocus();
+			expect(isAskingToDiscard(eventScreen)).toBe(true);
+			pressKey(eventScreen.focused, "n", "n");
+			await settleComposerFocus();
+			expect(eventScreen.focused).toBe(title);
+
+			pressKey(
+				widgets.find((widget) => widget.content === "Create task"),
+				"enter",
+				"\r",
+			);
+			expect((await withTimeout(resultPromise, "composer creation after Keep editing", 1000))?.title).toBe(
+				"Refund partial orders",
+			);
+			expect(persisted).toEqual([{ title: "Refund partial orders", status: "To Do" }]);
+		} finally {
+			screen.destroy();
+		}
+	});
+
+	it("closes without writing when Cancel is answered with Discard", async () => {
+		const screen = createScreen({ smartCSR: false });
+		const eventScreen = screen as unknown as { focused?: TestWidget; children?: unknown[] };
+		let writes = 0;
+		try {
+			const resultPromise = openTaskComposer({
+				screen,
+				statuses: ["To Do", "Done"],
+				persist: async () => {
+					writes += 1;
+					return task();
+				},
+			});
+			await settleComposerFocus();
+			typeText(eventScreen.focused, "Refund partial orders");
+			pressKey(
+				collectWidgets(eventScreen).find((widget) => widget.content === "Cancel"),
+				"enter",
+				"\r",
+			);
+			await settleComposerFocus();
+			expect(isAskingToDiscard(eventScreen)).toBe(true);
+			pressKey(eventScreen.focused, "y", "y");
+
+			expect(await withTimeout(resultPromise, "composer discard", 1000)).toBeNull();
+			expect(writes).toBe(0);
+		} finally {
+			screen.destroy();
+		}
+	});
+
+	it("asks before creating a finished task with open items and keeps the form when declined", async () => {
+		const screen = createScreen({ smartCSR: false });
+		Object.defineProperty(screen, "width", { configurable: true, value: 100, writable: true });
+		Object.defineProperty(screen, "height", { configurable: true, value: 30, writable: true });
+		const eventScreen = screen as unknown as { focused?: TestWidget; children?: unknown[] };
+		// Enough open items to wrap the question over more lines than a short one needs.
+		const openItems = Array.from({ length: 12 }, (_, index) => ({ index: index + 1, text: "Check", checked: false }));
+		const refusal = new TaskCompletionConflict(
+			task({ acceptanceCriteriaItems: openItems, definitionOfDoneItems: openItems }),
+			"Done",
+		);
+		const findQuestion = () => collectWidgets(eventScreen).find((widget) => widget.content === refusal.prompt);
+		const attempts: TaskCreateInput[] = [];
+		try {
+			const resultPromise = openTaskComposer({
+				screen,
+				statuses: ["To Do", "Done"],
+				initialStatus: "Done",
+				persist: async (input) => {
+					attempts.push(input);
+					if (!input.force) throw refusal;
+					return task({ title: input.title, status: input.status });
+				},
+			});
+			await settleComposerFocus();
+			const widgets = collectWidgets(eventScreen);
+			const title = widgets.find((widget) => widget.options?.label === " Title ");
+			const create = widgets.find((widget) => widget.content === "Create task");
+			typeText(eventScreen.focused, "Release");
+
+			clickWidget(create);
+			// The button holds the keys during the save. In a text field, "e" would open the external editor.
+			expect(eventScreen.focused).toBe(create);
+			await settleComposerFocus();
+			const question = findQuestion();
+			expect(question?.getScreenLines?.().length).toBeGreaterThan(3);
+			expect(question?.height).toBe(question?.getScreenLines?.().length);
+			pressKey(eventScreen.focused, "n", "n");
+			await settleComposerFocus();
+			expect(findQuestion()).toBeUndefined();
+			expect(eventScreen.focused).toBe(create);
+			expect(title?.getValue?.()).toBe("Release");
+			expect(collectWidgets(eventScreen).some((widget) => widget.content === " Creating task...")).toBe(false);
+			expect(attempts).toHaveLength(1);
+
+			pressKey(eventScreen.focused, "enter", "\r");
+			await settleComposerFocus();
+			pressKey(eventScreen.focused, "y", "y");
+			expect((await withTimeout(resultPromise, "confirmed composer creation", 1000))?.status).toBe("Done");
+			expect(attempts.at(-1)).toEqual({ title: "Release", status: "Done", force: true });
 		} finally {
 			screen.destroy();
 		}
@@ -1245,7 +1347,7 @@ describe("TUI task composer interaction", () => {
 			typeText(eventScreen.focused, " again");
 			expect(title?.getValue?.()).toBe("First again");
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "mouse text-field cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1372,7 +1474,7 @@ describe("TUI task composer interaction", () => {
 			pressKey(description, "delete", "");
 			expect(description?.getValue?.()).toBe("abcd");
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "composer deletion cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1434,7 +1536,7 @@ describe("TUI task composer interaction", () => {
 			pressKey(description, "backspace", "\x7f");
 			expect(description?.getValue?.()).toBe("firstsecond");
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "description line join", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1478,7 +1580,7 @@ describe("TUI task composer interaction", () => {
 			// on its final line. The exact offset can vary with the terminal's wrapping geometry.
 			expect(description?.childBase).toBeLessThan((description?._clines?.length ?? 1) - 1);
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "description viewport cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1643,7 +1745,7 @@ describe("TUI task composer interaction", () => {
 			pressKey(eventScreen.focused, "down");
 			expect(eventScreen.focused?.content).toBe("Status: To Do ▼");
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "composer text navigation cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1678,7 +1780,7 @@ describe("TUI task composer interaction", () => {
 			expect(eventScreen.focused?.content).toBe("Status: Draft ▼");
 			expect(eventScreen.focused?.style).toMatchObject({ inverse: true, bold: true });
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "composer selector cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();

@@ -1,3 +1,4 @@
+import { taskRow } from "../server/task-rows.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
@@ -5,15 +6,16 @@ import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { withReadiness } from "../core/task-detail.ts";
 import type { Milestone, Task } from "../types/index.ts";
+import MilestonesPage from "../web/components/MilestonesPage.tsx";
 import TasksPage from "../web/components/TasksPage.tsx";
 import { apiClient } from "../web/lib/api.ts";
 import type { TaskLayout } from "../web/lib/task-view.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
+import { comboboxValue, findCombobox, readComboboxChoices, selectComboboxOption } from "./react-dom-input.ts";
 import { ORDER_FIXTURE_PRIORITIES, ORDER_FIXTURE_TASKS } from "./task-list-order-fixture.ts";
 
 const STATUSES = ["To Do", "In Progress", "Done"];
 const TYPES = ["Bug", "Docs", "Enhancement"];
-const PROJECTS = ["Web", "API"];
 const MILESTONES: Milestone[] = [
 	{ id: "m-1", title: "Release 1", description: "", rawContent: "" },
 	{ id: "m-2", title: "Release 2", description: "", rawContent: "" },
@@ -40,7 +42,6 @@ const TASKS: Task[] = [
 		milestone: "m-1",
 		priority: "high",
 		type: "Bug",
-		project: "Web",
 	}),
 	createTask({
 		id: "task-102",
@@ -51,7 +52,6 @@ const TASKS: Task[] = [
 		milestone: "m-2",
 		priority: "medium",
 		type: "Docs",
-		project: "API",
 	}),
 	createTask({
 		id: "task-103",
@@ -71,7 +71,6 @@ interface PageOptions {
 	statuses?: string[];
 	priorities?: string[];
 	types?: string[];
-	projects?: string[];
 	isLoading?: boolean;
 	dateFormat?: string;
 	onRefreshData?: () => Promise<void>;
@@ -109,7 +108,6 @@ const renderTaskRoutes = (options: PageOptions) => {
 			archivedMilestones={[]}
 			availablePriorities={options.priorities}
 			availableTypes={options.types ?? TYPES}
-			availableProjects={options.projects ?? PROJECTS}
 			isLoading={options.isLoading ?? false}
 			hideEmptyColumns={false}
 			dateFormat={options.dateFormat}
@@ -125,6 +123,15 @@ const renderTaskRoutes = (options: PageOptions) => {
 				<Routes>
 					<Route path="/tasks" element={page("list")} />
 					<Route path="/board" element={page("board")} />
+					<Route path="/flow" element={page("flow")} />
+					<Route path="/milestones" element={
+						<MilestonesPage
+							tasks={options.tasks ?? TASKS}
+							statuses={options.statuses ?? STATUSES}
+							milestoneEntities={MILESTONES}
+							archivedMilestones={[]}
+						/>
+					} />
 				</Routes>
 			</BrowserRouter>,
 		);
@@ -147,12 +154,8 @@ const click = async (element: Element) => {
 	});
 };
 
-const setSelectValue = async (select: HTMLSelectElement, value: string) => {
-	await act(async () => {
-		Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set?.call(select, value);
-		select.dispatchEvent(new window.Event("change", { bubbles: true }));
-		await Promise.resolve();
-	});
+const setSelectValue = async (select: HTMLElement, value: string) => {
+	await selectComboboxOption(select, value);
 };
 
 const typeInto = async (input: HTMLInputElement, value: string) => {
@@ -183,7 +186,7 @@ const button = (container: HTMLElement, name: string): HTMLButtonElement => {
 	return match as HTMLButtonElement;
 };
 
-const layoutLink = (container: HTMLElement, name: "List" | "Board"): HTMLAnchorElement => {
+const layoutLink = (container: HTMLElement, name: "List" | "Board" | "Flow"): HTMLAnchorElement => {
 	const link = Array.from(container.querySelectorAll("nav[aria-label='Layout'] a")).find(
 		(element) => element.textContent?.trim() === name,
 	);
@@ -191,11 +194,7 @@ const layoutLink = (container: HTMLElement, name: "List" | "Board"): HTMLAnchorE
 	return link as HTMLAnchorElement;
 };
 
-const select = (container: HTMLElement, name: string): HTMLSelectElement => {
-	const match = container.querySelector(`select[aria-label='${name}']`);
-	expect(match).toBeTruthy();
-	return match as HTMLSelectElement;
-};
+const select = (container: HTMLElement, name: string): HTMLButtonElement => findCombobox(container, name);
 
 const idOf = (openLabel: string | null): string => openLabel?.match(/^Open ([^:]+):/)?.[1] ?? "";
 
@@ -256,6 +255,105 @@ describe("Tasks page layouts", () => {
 		expect(window.location.search).toBe(query);
 	});
 
+	it("traces an outside blocker in milestone Flow and selects the newly ready task when the blocker finishes", async () => {
+		const start = createTask({
+			id: "task-1", title: "Prepare", milestone: "m-1", status: "In Progress",
+			priority: "now", assignee: ["@alice", "@bob"],
+			questions: [{ index: 1, body: "Which version?", createdDate: "2026-01-02" }],
+			acceptanceCriteriaItems: [
+				{ index: 1, text: "Build", checked: true },
+				{ index: 2, text: "Test", checked: false },
+			],
+		});
+		const finish = createTask({ id: "task-2", title: "Ship", milestone: "m-2", dependencies: [start.id] });
+		const data = (tasks: Task[]) => ({
+			tasks: withReadiness(tasks, { tasks, archivedTasks: [], statuses: STATUSES }).map(taskRow),
+			priorities: ["now", "later"],
+		});
+		const container = renderPage("/tasks?milestone=m-2", data([start, finish]));
+		await click(layoutLink(container, "Flow"));
+		expect(window.location.search).toBe("?milestone=m-2");
+		expect(container.textContent).toContain("Outside filter");
+		const ship = () => Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.includes("Ship"));
+		const target = ship();
+		if (!target) throw new Error("Missing dependent");
+		const blocker = container.querySelector('button[title="Prepare"]');
+		expect(blocker?.querySelector('[role="progressbar"]')?.textContent).toBe("1/2");
+		expect(blocker?.querySelector('[aria-label="now priority"]')).toBeTruthy();
+		expect(target.querySelector('[role="progressbar"]')).toBeNull();
+		await click(target);
+		expect(container.textContent).not.toContain("@alice");
+		await click(button(container, "Show blocker"));
+		const selectedId = () => idOf(container.querySelector("a[aria-label^='Open ']")?.getAttribute("aria-label") ?? null);
+		expect(selectedId()).toBe(start.id);
+		expect(container.textContent).toContain("@alice, @bob");
+		expect(container.querySelector('[aria-label="1 open question"]')).toBeTruthy();
+
+		renderTaskRoutes(data([{ ...start, status: "Done" }, finish]));
+		expect(container.textContent).not.toContain("Prepare");
+		expect(ship()?.getAttribute("aria-pressed")).toBe("true");
+		expect(selectedId()).toBe(finish.id);
+	});
+
+	it("does not attribute progress or an assignee to an ambiguous Flow task", () => {
+		const tasks = [createTask({
+			id: "TASK-1",
+			assignee: ["@alice"],
+			acceptanceCriteriaItems: [{ index: 1, text: "Build", checked: true }],
+		})];
+		const page = renderPage("/flow", {
+			tasks: withReadiness(tasks, { tasks, archivedTasks: [], statuses: STATUSES, ambiguousIds: new Set(["TASK-1"]) }),
+		});
+		expect(page.textContent).toContain("Ambiguous task ID");
+		expect(page.querySelector('[role="progressbar"]')).toBeNull();
+		expect(page.textContent).not.toContain("@alice");
+	});
+
+	it("keeps the Flow milestone picker available to recover from no matches without clearing other filters", async () => {
+		const page = renderPage("/flow?assignee=alice", {
+			tasks: withReadiness(TASKS, { tasks: TASKS, archivedTasks: [], statuses: STATUSES }),
+		});
+		const milestone = () => select(page, "Filter by milestone");
+		await setSelectValue(milestone(), "__none");
+
+		expect(milestone().closest("[hidden]")).toBeNull();
+		expect(comboboxValue(milestone())).toBe("__none");
+		expect(page.textContent).toContain("No tasks match these filters");
+		expect(page.textContent).not.toContain("No open tasks");
+
+		await setSelectValue(milestone(), "");
+		expect(search().has("milestone")).toBe(false);
+		expect(search().get("assignee")).toBe("alice");
+		expect(page.textContent).toContain("Fix login bug");
+		expect(page.textContent).not.toContain("Write docs");
+	});
+
+	it("keeps Ready in the Flow filter panel and carries it between layouts with the milestone", async () => {
+		const tasks = [
+			createTask({ title: "Build", milestone: "m-1" }),
+			createTask({ id: "task-2", title: "Ship", milestone: "m-1", dependencies: ["task-1"] }),
+		];
+		const page = renderPage("/tasks?milestone=m-1&ready=true", {
+			tasks: withReadiness(tasks, { tasks, archivedTasks: [], statuses: STATUSES }),
+		});
+		await click(layoutLink(page, "Flow"));
+		const filter = page.querySelector<HTMLButtonElement>("button[aria-controls='task-filters']")!;
+		expect(filter.textContent).toContain("2 active");
+		expect(page.textContent).not.toContain("Ship");
+		await click(filter);
+		const ready = button(page, "Ready");
+		expect(ready.closest("#task-filters")).toBeTruthy();
+		expect(ready.getAttribute("aria-pressed")).toBe("true");
+		await click(ready);
+		expect(page.textContent).toContain("Ship");
+		expect(search().has("ready")).toBe(false);
+		expect(search().get("milestone")).toBe("m-1");
+		await click(ready);
+		await click(layoutLink(page, "Board"));
+		expect(button(page, "Ready").getAttribute("aria-pressed")).toBe("true");
+		expect(boardTaskIds(page)).toEqual(["task-1"]);
+	});
+
 	it("filters both layouts by readiness and keeps the other filters when Ready is toggled", async () => {
 		const tasks = [
 			...TASKS,
@@ -304,8 +402,8 @@ describe("Tasks page layouts", () => {
 		const filterButton = board.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement;
 		expect(filterButton.textContent).toBe("Filter2 active");
 		await click(filterButton);
-		expect(select(board, "Filter by assignee").value).toBe("alice");
-		expect(select(board, "Filter by priority").value).toBe("high");
+		expect(comboboxValue(select(board, "Filter by assignee"))).toBe("alice");
+		expect(comboboxValue(select(board, "Filter by priority"))).toBe("high");
 		act(() => activeRoot?.unmount());
 
 		const list = renderPage("/tasks?status=In%20Progress");
@@ -321,7 +419,6 @@ describe("Tasks page layouts", () => {
 		["unassigned", "assignee=__unassigned__", ["task-104"]],
 		["label in its configured casing", "label=Bug", ["task-101", "task-104"]],
 		["type", "type=Docs", ["task-102"]],
-		["project", "project=Web", ["task-101"]],
 		["priority", "priority=medium", ["task-102", "task-104"]],
 		["milestone", "milestone=m-1", ["task-101", "task-103"]],
 		["no milestone", "milestone=__none", ["task-104"]],
@@ -348,8 +445,12 @@ describe("Tasks page layouts", () => {
 		createTask({ id: "task-204", title: "Labelled otherwise", status: "Done", labels: ["frontend"] }),
 	];
 
-	it("reads every label of the old comma-separated form in both layouts", async () => {
-		await expectSameTasksInBothLayouts("labels=bug&labels=docs,support", ["task-201", "task-202", "task-203"], MATCHING_TASKS);
+	it("requires every repeated label in both layouts", async () => {
+		await expectSameTasksInBothLayouts(
+			"label=bug&label=docs&label=support",
+			["task-205"],
+			[...MATCHING_TASKS, createTask({ id: "task-205", title: "All labels", labels: ["docs", "support", "bug"] })],
+		);
 	});
 
 	it("matches an assignee in any letter case, but only the whole name, in both layouts", async () => {
@@ -358,17 +459,22 @@ describe("Tasks page layouts", () => {
 		// One option per name: @Alex and @alex select the same tasks, @alexa is another person.
 		await click(container.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
 		const assignee = select(container, "Filter by assignee");
-		expect(Array.from(assignee.options, (option) => option.textContent)).toEqual([
+		expect(readComboboxChoices(assignee).map((option) => option.label)).toEqual([
 			"All",
 			"Unassigned",
 			"@Alex",
 			"@alexa",
 		]);
-		expect(assignee.value).toBe("@Alex");
+		expect(comboboxValue(assignee)).toBe("@Alex");
 	});
 
-	it("searches task descriptions through the shared task search in both layouts", async () => {
-		const container = renderPage("/tasks", { tasks: ORDER_FIXTURE_TASKS, priorities: ORDER_FIXTURE_PRIORITIES });
+	it.each(["published", "live"])("searches %s descriptions in both layouts", async (mode) => {
+		const fetchTasks = apiClient.fetchTasks;
+		const tasks = mode === "live" ? ORDER_FIXTURE_TASKS.map(taskRow) : ORDER_FIXTURE_TASKS;
+		apiClient.fetchTasks = async (options) =>
+			ORDER_FIXTURE_TASKS.filter(task => options?.search && task.description?.includes(options.search)).map(taskRow);
+		try {
+		const container = renderPage("/tasks", { tasks, priorities: ORDER_FIXTURE_PRIORITIES });
 		const field = container.querySelector("input[aria-label='Search tasks']") as HTMLInputElement;
 
 		// Only the descriptions of the To Do tasks say "orchard"; a search of titles alone would find nothing.
@@ -378,11 +484,14 @@ describe("Tasks page layouts", () => {
 
 		await click(layoutLink(container, "Board"));
 		expect(boardTaskIds(container).sort()).toEqual(["TASK-1", "TASK-3", "TASK-5", "TASK-6"]);
+		} finally {
+			apiClient.fetchTasks = fetchTasks;
+		}
 	});
 
 	it("writes the configured spelling of filter values once the configuration is known", async () => {
 		const container = renderPage(
-			"/board?type=customer%20request&priority=VeRy%20HiGh&status=in%20progress&labels=bug,docs&excludeStatuses=done",
+			"/board?type=customer%20request&priority=VeRy%20HiGh&status=in%20progress&label=bug&label=docs&excludeStatus=done",
 			{ types: ["Bug", "Customer Request"], priorities: ["Very High", "High", "Medium", "Low"] },
 		);
 
@@ -391,35 +500,23 @@ describe("Tasks page layouts", () => {
 		expect(search().getAll("status")).toEqual(["In Progress"]);
 		expect(search().getAll("label")).toEqual(["bug", "docs"]);
 		expect(search().getAll("excludeStatus")).toEqual(["Done"]);
-		expect(search().has("labels")).toBe(false);
-		expect(search().has("excludeStatuses")).toBe(false);
 		await click(container.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
 		const priority = select(container, "Filter by priority");
-		expect(Array.from(priority.options, (option) => option.textContent)).toEqual([
+		expect(readComboboxChoices(priority).map((option) => option.label)).toEqual([
 			"All",
 			"Very High",
 			"High",
 			"Medium",
 			"Low",
 		]);
-		expect(priority.value).toBe("very high");
+		expect(comboboxValue(priority)).toBe("very high");
 	});
 
 	it("drops filter values that are not configured", async () => {
-		const container = renderPage("/board?type=unsupported&priority=urgent&project=mobile&view=compact");
+		const container = renderPage("/board?type=unsupported&priority=urgent&view=compact");
 
 		await waitFor(() => window.location.search === "?view=compact");
 		expect(boardTaskIds(container).sort()).toEqual(["task-101", "task-102", "task-103", "task-104"]);
-	});
-
-	it("keeps a project that is not resolved yet when a filter changes before the configuration loads", async () => {
-		const container = renderPage("/tasks?project=Web&status=In%20Progress", { projects: [], isLoading: true });
-
-		await typeInto(container.querySelector("input[aria-label='Search tasks']") as HTMLInputElement, "doc");
-		await click(container.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
-		await setSelectValue(select(container, "Filter by priority"), "low");
-
-		expect(window.location.search).toBe("?project=Web&status=In+Progress&search=doc&priority=low");
 	});
 
 	it("says when the filters match nothing, in both layouts and with milestone lanes", async () => {
@@ -555,17 +652,6 @@ describe("Tasks page layouts", () => {
 		expect(container.querySelector("button[aria-controls='task-filters-labels']")?.textContent).toContain("2 selected");
 		await click(button(container, "Clear label filter"));
 		expect(search().has("label")).toBe(false);
-	});
-
-	it("offers the Project filter only while projects are configured", async () => {
-		const withProjects = renderPage("/tasks?project=Web");
-		await click(withProjects.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
-		expect(select(withProjects, "Filter by project").value).toBe("Web");
-		act(() => activeRoot?.unmount());
-
-		const withoutProjects = renderPage("/tasks", { projects: [] });
-		await click(withoutProjects.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
-		expect(withoutProjects.querySelector("select[aria-label='Filter by project']")).toBeNull();
 	});
 });
 
@@ -718,7 +804,15 @@ describe("Tasks page board", () => {
 		expect(boardTaskIds(container).sort()).toEqual(["task-101", "task-103"]);
 	});
 
-	it("uses the configured final status for each milestone lane's progress", () => {
+	const milestoneToggle = (container: HTMLElement, name: string) => {
+		const toggle = Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")).find(
+			(element) => element.textContent?.startsWith(name),
+		);
+		if (!toggle) throw new Error(`Missing milestone toggle: ${name}`);
+		return toggle;
+	};
+
+	it("groups only finished milestones using the configured final status and keeps their cards accessible", async () => {
 		const container = renderPage("/board?lane=milestone", {
 			statuses: ["Open", "Done", "Closed"],
 			tasks: [
@@ -726,11 +820,77 @@ describe("Tasks page board", () => {
 				createTask({ id: "task-2", title: "Ready to ship", milestone: "m-2", status: "CLOSED" }),
 			],
 		});
+		const history = milestoneToggle(container, "Completed milestones");
+		expect(history.getAttribute("aria-expanded")).toBe("false");
+		expect(history.textContent).toContain("1");
+		expect(boardTaskIds(container)).toEqual(["task-1"]);
+		await click(history);
+		expect(boardTaskIds(container)).toEqual(["task-1"]);
 		const laneHeaders = Array.from(container.querySelectorAll("button[aria-expanded]"));
 		for (const [milestone, progress] of [["Release 1", "0%"], ["Release 2", "100%"]] as const) {
 			const header = laneHeaders.find((element) => element.textContent?.includes(milestone));
 			expect(header?.textContent).toContain(progress);
 		}
+		await click(milestoneToggle(container, "Release 2"));
+		expect(boardTaskIds(container)).toEqual(["task-1", "task-2"]);
+	});
+
+	const milestoneCards = [
+		createTask({ id: "task-1", title: "Email receipts", milestone: "m-1", status: "Done" }),
+		createTask({ id: "task-2", title: "Email labels", milestone: "m-2", status: "Done" }),
+		createTask({ id: "task-3", title: "Test refunds", milestone: "m-2" }),
+	];
+
+	it("reveals search results across closed lanes without changing milestone progress or normal folds", async () => {
+		const container = renderPage("/board?lane=milestone", { tasks: milestoneCards });
+		await click(milestoneToggle(container, "Release 2"));
+		const field = container.querySelector("input[aria-label='Search tasks']") as HTMLInputElement;
+		await typeInto(field, "Email");
+		expect(boardTaskIds(container)).toEqual(["task-2", "task-1"]);
+		expect(milestoneToggle(container, "Release 2").textContent).toContain("50%");
+		await click(milestoneToggle(container, "Completed milestones"));
+		await typeInto(field, "receipts");
+		expect(boardTaskIds(container)).toEqual(["task-1"]);
+		await typeInto(field, "");
+		expect(milestoneToggle(container, "Completed milestones").getAttribute("aria-expanded")).toBe("false");
+		expect(milestoneToggle(container, "Release 2").getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("keeps whole-milestone progress in search and opens the linked board with its name and cards", async () => {
+		const container = renderPage("/milestones", { tasks: milestoneCards });
+		await typeInto(container.querySelector("input[aria-label='Search tasks']") as HTMLInputElement, "Email");
+		expect(container.textContent).toContain("50%");
+		expect(container.textContent).not.toContain("Test refunds");
+		const link = container.querySelector("a[href='/board?lane=milestone&milestone=m-1']");
+		expect(link).toBeTruthy();
+		await click(link as HTMLAnchorElement);
+		expect(milestoneToggle(container, "Release 1").getAttribute("aria-expanded")).toBe("true");
+		expect(boardTaskIds(container)).toEqual(["task-1"]);
+		expect(container.textContent).not.toContain("Completed milestones");
+	});
+
+	it("keeps a just-finished lane in place until the next visit and opens a reopened milestone on a live update", async () => {
+		const container = renderPage("/board?lane=milestone", { tasks: milestoneCards });
+		const activeHeader = milestoneToggle(container, "Release 2");
+		const finished = milestoneCards.map((task) => ({ ...task, status: "Done" }));
+		renderTaskRoutes({ tasks: finished });
+		expect(milestoneToggle(container, "Release 2")).toBe(activeHeader);
+		expect(activeHeader.textContent).toContain("100%");
+		expect(boardTaskIds(container)).toContain("task-3");
+
+		await click(layoutLink(container, "List"));
+		await click(layoutLink(container, "Board"));
+		expect(milestoneToggle(container, "Completed milestones").textContent).toContain("2");
+		expect(boardTaskIds(container)).toEqual([]);
+		// A keyboard user had inspected the completed milestone, then closed it before the live update.
+		const closedHeader = milestoneToggle(container, "Release 2");
+		closedHeader.focus();
+		await click(closedHeader);
+		await click(closedHeader);
+		renderTaskRoutes({ tasks: milestoneCards });
+		expect(boardTaskIds(container)).toEqual(["task-3", "task-2"]);
+		expect(document.activeElement).toBe(milestoneToggle(container, "Release 2"));
+		expect(milestoneToggle(container, "Completed milestones").textContent).toContain("1");
 	});
 
 	it("offers cleanup on the final configured status in both layouts when it is not named Done", async () => {
@@ -808,5 +968,60 @@ describe("List task links", () => {
 		expect(preventedByApp).toEqual([false, false]);
 		expect(opened).toEqual([]);
 		expect(window.location.pathname).toBe("/tasks");
+	});
+
+	it("switches between Active, Completed, and Archived task state tabs on the list page", async () => {
+		const originalFetchTasks = apiClient.fetchTasks;
+		const requestedStates: string[] = [];
+		apiClient.fetchTasks = (async (options?: { state?: string }) => {
+			requestedStates.push(options?.state ?? "active");
+			if (options?.state === "completed") {
+				return [createTask({ id: "task-201", title: "Shipped auth flow", status: "Done", source: "archived" })];
+			}
+			if (options?.state === "archived") {
+				return [createTask({ id: "task-202", title: "Parked spike idea", status: "To Do", source: "archived" })];
+			}
+			return TASKS;
+		}) as typeof apiClient.fetchTasks;
+
+		try {
+			const container = renderPage("/tasks");
+			expect(container.textContent).toContain("Fix login bug");
+
+			await click(button(container, "Completed"));
+			await waitFor(() => (container.textContent ?? "").includes("Shipped auth flow"));
+			expect(window.location.search).toBe("?state=completed");
+			expect(container.textContent).not.toContain("Parked spike idea");
+
+			await click(button(container, "Archived"));
+			await waitFor(() => (container.textContent ?? "").includes("Parked spike idea"));
+			expect(window.location.search).toBe("?state=archived");
+			expect(container.textContent).not.toContain("Shipped auth flow");
+			expect(requestedStates).toEqual(["completed", "archived"]);
+		} finally {
+			apiClient.fetchTasks = originalFetchTasks;
+		}
+	});
+
+	it("says what an empty Completed or Archived tab is missing instead of calling the project empty", async () => {
+		const originalFetchTasks = apiClient.fetchTasks;
+		apiClient.fetchTasks = (async () => []) as typeof apiClient.fetchTasks;
+
+		try {
+			const container = renderPage("/tasks", { tasks: [] });
+			expect(container.textContent).toContain("No tasks yet");
+
+			await click(button(container, "Completed"));
+			await waitFor(() => (container.textContent ?? "").includes("off the board"));
+			// The text names the cleanup by its button, the one that moves finished tasks to Completed.
+			expect(container.textContent).toContain("Clean up old tasks");
+			expect(container.textContent).not.toContain("No tasks yet");
+
+			await click(button(container, "Archived"));
+			await waitFor(() => (container.textContent ?? "").includes("No archived tasks"));
+			expect(container.textContent).not.toContain("No tasks yet");
+		} finally {
+			apiClient.fetchTasks = originalFetchTasks;
+		}
 	});
 });

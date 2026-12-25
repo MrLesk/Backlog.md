@@ -1,7 +1,7 @@
 import type { TaskUpdateInput } from "../types/index.ts";
 import type { TaskEditArgs } from "../types/task-edit-args.ts";
 import { normalizeAcceptanceCriterionText } from "./acceptance-criteria.ts";
-import { normalizeStringList } from "./task-builders.ts";
+import { normalizeStringList } from "./list-values.ts";
 
 function sanitizeStringArray(values: string[] | undefined): string[] | undefined {
 	if (!values) return undefined;
@@ -62,10 +62,6 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.type = args.type;
 	}
 
-	if (typeof args.project === "string") {
-		updateInput.project = args.project;
-	}
-
 	if (args.milestone === null) {
 		updateInput.milestone = null;
 	} else if (typeof args.milestone === "string") {
@@ -106,6 +102,16 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.dependencies = dependencies;
 	}
 
+	const addDependencies = sanitizeStringArray(args.addDependencies);
+	if (addDependencies) {
+		updateInput.addDependencies = addDependencies;
+	}
+
+	const removeDependencies = sanitizeStringArray(args.removeDependencies);
+	if (removeDependencies) {
+		updateInput.removeDependencies = removeDependencies;
+	}
+
 	const references = sanitizeClearableStringArray(args.references);
 	if (references) {
 		updateInput.references = references;
@@ -136,9 +142,34 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.removeDocumentation = removeDocumentation;
 	}
 
-	const modifiedFiles = sanitizeStringArray(args.modifiedFiles);
+	const decisions = sanitizeClearableStringArray(args.decisions);
+	if (decisions) {
+		updateInput.decisions = decisions;
+	}
+
+	const addDecisions = sanitizeStringArray(args.addDecisions);
+	if (addDecisions) {
+		updateInput.addDecisions = addDecisions;
+	}
+
+	const removeDecisions = sanitizeStringArray(args.removeDecisions);
+	if (removeDecisions) {
+		updateInput.removeDecisions = removeDecisions;
+	}
+
+	const modifiedFiles = sanitizeClearableStringArray(args.modifiedFiles);
 	if (modifiedFiles) {
 		updateInput.modifiedFiles = modifiedFiles;
+	}
+
+	const addModifiedFiles = sanitizeStringArray(args.addModifiedFiles);
+	if (addModifiedFiles) {
+		updateInput.addModifiedFiles = addModifiedFiles;
+	}
+
+	const removeModifiedFiles = sanitizeStringArray(args.removeModifiedFiles);
+	if (removeModifiedFiles) {
+		updateInput.removeModifiedFiles = removeModifiedFiles;
 	}
 
 	const planSet = args.planSet ?? args.implementationPlan;
@@ -169,16 +200,12 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.clearImplementationNotes = true;
 	}
 
-	const commentsAppends = sanitizeAppend(args.commentsAppend);
-	if (commentsAppends) {
-		const author =
-			typeof args.commentAuthor === "string" && args.commentAuthor.trim().length > 0
-				? args.commentAuthor.trim()
-				: undefined;
-		updateInput.appendComments = commentsAppends.map((body) => ({
-			body,
-			...(author && { author }),
-		}));
+	if (args.commentAuthor !== undefined && !args.commentsAppend?.length) {
+		throw new Error("--comment-author requires --comment.");
+	}
+	if (args.commentsAppend?.length) {
+		const author = args.commentAuthor?.trim();
+		updateInput.appendComments = args.commentsAppend.map((body) => ({ body, ...(author && { author }) }));
 	}
 
 	if (typeof args.finalSummary === "string") {
@@ -222,10 +249,7 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 	}
 
 	if (Array.isArray(args.definitionOfDoneAdd) && args.definitionOfDoneAdd.length > 0) {
-		const additions = args.definitionOfDoneAdd
-			.map((text) => String(text).trim())
-			.filter((text) => text.length > 0)
-			.map((text) => ({ text, checked: false }));
+		const additions = args.definitionOfDoneAdd.map((text) => ({ text, checked: false }));
 		if (additions.length > 0) {
 			updateInput.addDefinitionOfDone = additions;
 		}

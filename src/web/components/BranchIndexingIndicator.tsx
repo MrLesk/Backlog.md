@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../contexts/I18nContext";
 
 interface BranchIndexingIndicatorProps {
 	message?: string | null;
@@ -21,6 +22,7 @@ export function BranchIndexingIndicator({
 	appearDelayMs = 250,
 	exitDurationMs = 200,
 }: BranchIndexingIndicatorProps) {
+	const { t } = useI18n();
 	const [mounted, setMounted] = useState(false);
 	const [active, setActive] = useState(false);
 	const lastMessageRef = useRef<string | null>(null);
@@ -58,8 +60,8 @@ export function BranchIndexingIndicator({
 					className="h-3 w-3 shrink-0 animate-spin rounded-circle border-2 border-line border-t-accent-strong motion-reduce:animate-none"
 					aria-hidden="true"
 				/>
-				<span aria-hidden="true">Indexing branches</span>
-				<span className="sr-only">{detail ?? "Indexing branches"}</span>
+				<span aria-hidden="true">{t("nav.indexingBranches")}</span>
+				<span className="sr-only">{detail ?? t("nav.indexingBranches")}</span>
 			</div>
 			<div
 				aria-hidden="true"

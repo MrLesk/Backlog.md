@@ -149,6 +149,26 @@ Just a basic task.`;
 			expect(task.subtasks).toBeUndefined();
 		});
 
+		it("keeps empty body fields independent and includes trailing whitespace in the revision", () => {
+			const header = "---\nid: task-2\ntitle: Simple task\n---";
+			const task = parseTask(header);
+			const padded = parseTask(`${header}\r\n \t\r\n`);
+
+			expect(task).toMatchObject({
+				rawContent: "",
+				description: "",
+				acceptanceCriteriaItems: [],
+				definitionOfDoneItems: [],
+				comments: [],
+			});
+			expect(task).not.toHaveProperty("questions");
+			expect(padded.revision).not.toBe(task.revision);
+			expect(padded).toStrictEqual({ ...task, revision: padded.revision });
+			expect(padded.acceptanceCriteriaItems).not.toBe(task.acceptanceCriteriaItems);
+			expect(padded.definitionOfDoneItems).not.toBe(task.definitionOfDoneItems);
+			expect(padded.comments).not.toBe(task.comments);
+		});
+
 		it("should parse unquoted created_date", () => {
 			const content = `---
 id: task-5
@@ -161,7 +181,7 @@ created_date: 2025-06-08
 			expect(task.createdDate).toBe("2025-06-08");
 		});
 
-		it("should parse created_date in short format", () => {
+		it("leaves ambiguous two-digit year dates untouched instead of guessing a century", () => {
 			const content = `---
 id: task-6
 title: "Short"
@@ -170,7 +190,7 @@ created_date: 08-06-25
 
 			const task = parseTask(content);
 
-			expect(task.createdDate).toBe("2025-06-08");
+			expect(task.createdDate).toBe("08-06-25");
 		});
 
 		it("should preserve frontmatter when title contains dollar-sign digit sequences", () => {
@@ -364,13 +384,12 @@ Some context.`;
 	});
 
 	describe("parseDocument", () => {
-		it("should parse a document", () => {
+		it("should parse and serialize a document with labels and omit empty labels", () => {
 			const content = `---
 id: doc-1
 title: "API Guide"
-type: "guide"
 created_date: 2025-06-07
-tags: [api]
+labels: [api, guide]
 ---
 
 Document body.`;
@@ -379,10 +398,14 @@ Document body.`;
 
 			expect(doc.id).toBe("doc-1");
 			expect(doc.title).toBe("API Guide");
-			expect(doc.type).toBe("guide");
 			expect(doc.createdDate).toBe("2025-06-07");
-			expect(doc.tags).toEqual(["api"]);
+			expect(doc.labels).toEqual(["api", "guide"]);
 			expect(doc.rawContent).toBe("Document body.");
+
+			const serialized = serializeDocument({ ...doc, labels: [] });
+			const reparsed = parseMarkdown(serialized);
+			expect(reparsed.frontmatter).not.toHaveProperty("labels");
+			expect(reparsed.frontmatter).not.toHaveProperty("type");
 		});
 	});
 });

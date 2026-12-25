@@ -1,15 +1,15 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import type { Decision, TaskQuestion } from "../../types";
+import type { ResolvedTaskQuestion } from "../../core/task-lifecycle";
+import type { Decision, LinkedDecisionSummary, TaskQuestion } from "../../types";
 import { formatSourceQuestion, sameSourceQuestion } from "../../utils/decision-source-question";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
-import { projectPageBase } from "../lib/workspace";
-import { createRecordUrlPath } from "../utils/urlHelpers";
+import { useI18n } from "../contexts/I18nContext";
+import { splitProjectReference } from "../../utils/record-reference";
+import { RecordLink } from "./RecordProjects";
+import { Button, INPUT_FIELD } from "./ui";
 
-const button =
-	"rounded-md border border-line px-3 py-1.5 text-sm font-medium hover:bg-surface-2 focus-ring disabled:opacity-50";
-const field = "w-full rounded-md border border-line bg-paper px-3 py-2 text-sm text-ink focus-ring";
+const TEXTAREA_FIELD =
+	"w-full rounded-control border border-line bg-surface px-2.5 py-2 text-[13px] text-ink placeholder:text-ink-3 transition-colors duration-200 focus-ring";
 
 /** An ID may be reused after a decision leaves the project. Only link to the decision made from this answer. */
 function QuestionDecisionLink({
@@ -17,51 +17,74 @@ function QuestionDecisionLink({
 	taskId,
 	index,
 	created,
+	resolved,
 }: {
 	id: string;
 	taskId: string;
 	index: number;
 	created?: Decision;
+	resolved?: ResolvedTaskQuestion;
 }) {
-	const { apiClient, canWrite } = useBrowserAccess();
-	const project = useOverviewTaskProject();
+	const { apiClient, canWrite, projectId } = useBrowserAccess();
+	const { t } = useI18n();
 	const link = useRef<HTMLAnchorElement>(null);
 	useEffect(() => {
 		if (created) link.current?.focus();
 	}, [created]);
-	const [found, setFound] = useState<Decision | null | undefined>(created);
+
+	const preResolved: LinkedDecisionSummary | Decision | null | undefined = created
+		? created
+		: resolved
+			? resolved.status === "promoted" && resolved.linkedDecision
+				? resolved.linkedDecision
+				: null
+			: undefined;
+
+	const [fetched, setFetched] = useState<Decision | null | undefined>(undefined);
 	useEffect(() => {
-		if (created) return;
+		if (preResolved !== undefined) return;
 		let current = true;
 		apiClient.fetchDecision(id).then(
 			(record) => {
-				if (current) setFound(record);
+				if (current) setFetched(record);
 			},
 			() => {
-				if (current) setFound(null);
+				if (current) setFetched(null);
 			},
 		);
 		return () => {
 			current = false;
 		};
-	}, [apiClient, created, id]);
-	const source = { taskId, index };
-	if (!found || !sameSourceQuestion(found.sourceQuestion, source)) {
-		return canWrite && found !== undefined ? (
-			<span className="text-xs text-ink-3">Project decision unavailable</span>
+	}, [apiClient, id, preResolved]);
+
+	const source = { taskId, index, projectId: splitProjectReference(id).project ? projectId : undefined };
+	let validTarget: { id: string; title: string } | null | undefined;
+	if (created) {
+		validTarget = sameSourceQuestion(created.sourceQuestion, source) ? created : null;
+	} else if (resolved !== undefined) {
+		validTarget = resolved.status === "promoted" && resolved.linkedDecision ? resolved.linkedDecision : null;
+	} else if (fetched === undefined) {
+		validTarget = undefined;
+	} else {
+		validTarget = fetched && sameSourceQuestion(fetched.sourceQuestion, source) ? fetched : null;
+	}
+
+	if (!validTarget) {
+		return canWrite && validTarget === null ? (
+			<span className="text-xs text-ink-3">{t("taskDetails.projectDecisionUnavailable")}</span>
 		) : null;
 	}
-	const path = createRecordUrlPath("/decisions", found);
 	const query = new URLSearchParams({ fromQuestion: formatSourceQuestion(source) });
 	return (
-		<Link
+		<RecordLink
 			ref={link}
-			to={`${project ? projectPageBase(project) : ""}${path}?${query}`}
-			reloadDocument={Boolean(project)}
+			base="/decisions"
+			record={validTarget}
+			suffix={`?${query}`}
 			className="rounded font-medium text-accent-text underline-offset-2 hover:underline focus-ring"
 		>
-			{found.id} · {found.title}
-		</Link>
+			{validTarget.id} · {validTarget.title}
+		</RecordLink>
 	);
 }
 
@@ -69,15 +92,18 @@ function QuestionDecisionLink({
 export function QuestionDecision({
 	taskId,
 	question,
+	resolved,
 	canWrite,
 	onPromoted,
 }: {
 	taskId: string;
 	question: TaskQuestion;
+	resolved?: ResolvedTaskQuestion;
 	canWrite: boolean;
 	onPromoted?: () => void;
 }) {
 	const { apiClient, sections } = useBrowserAccess();
+	const { t } = useI18n();
 	const [edit, setEdit] = useState<{ title: string; decision: string } | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState("");
@@ -96,27 +122,41 @@ export function QuestionDecision({
 	const decisionId = question.decisionId ?? created?.id;
 	if (decisionId)
 		return (
-			<QuestionDecisionLink key={decisionId} id={decisionId} index={question.index} taskId={taskId} created={created} />
+			<QuestionDecisionLink
+				key={decisionId}
+				id={decisionId}
+				index={question.index}
+				taskId={taskId}
+				created={created}
+				resolved={resolved}
+			/>
 		);
-	if (!canWrite) return null;
+	if (!canWrite || (resolved && !resolved.canPromote)) return null;
 	if (!edit)
 		return (
-			<button
+			<Button
 				ref={promoteButton}
-				type="button"
-				className={`${button} text-accent-text`}
+				variant="secondary"
+				className="text-accent-text"
 				onClick={() => {
 					setEdit({ title: (question.body.split("\n", 1)[0] ?? "").trim(), decision: question.answer?.body ?? "" });
 					setError("");
 				}}
 			>
-				Promote to project decision
-			</button>
+				{t("taskDetails.promoteToDecision")}
+			</Button>
 		);
 
 	return (
 		<form
-			aria-label="Promote to project decision"
+			aria-label={t("taskDetails.promoteToDecision")}
+			className="ui-panel-swap"
+			onKeyDown={(event) => {
+				if (event.key !== "Escape") return;
+				event.preventDefault();
+				event.stopPropagation();
+				if (!saving) setEdit(null);
+			}}
 			onSubmit={async (event) => {
 				event.preventDefault();
 				if (saving || !edit.title.trim() || !edit.decision.trim()) return;
@@ -134,22 +174,22 @@ export function QuestionDecision({
 			}}
 		>
 			<fieldset disabled={saving} className="space-y-3">
-				<legend className="mb-2 text-sm font-semibold text-ink">Promote to project decision</legend>
-				<label className="block text-sm text-ink-2">
-					Title
+				<legend className="mb-2 text-sm font-semibold text-ink">{t("taskDetails.promoteToDecision")}</legend>
+				<label className="block space-y-1 text-[13px] font-medium text-ink-2">
+					<span>{t("common.title")}</span>
 					<input
 						ref={titleInput}
-						className={field}
+						className={INPUT_FIELD}
 						required
 						value={edit.title}
 						onChange={(e) => setEdit({ ...edit, title: e.target.value })}
 					/>
 				</label>
-				<div>
-					<label htmlFor={decisionInputId} className="block text-sm text-ink-2">Decision</label>
+				<div className="space-y-1">
+					<label htmlFor={decisionInputId} className="block text-[13px] font-medium text-ink-2">{t("decisions.section.decision")}</label>
 					<textarea
 						id={decisionInputId}
-						className={field}
+						className={TEXTAREA_FIELD}
 						rows={3}
 						required
 						value={edit.decision}
@@ -157,21 +197,22 @@ export function QuestionDecision({
 					/>
 				</div>
 				{error && (
-					<p role="alert" className="text-sm text-blocked">
+					<p role="alert" className="text-xs text-blocked">
 						{error}
 					</p>
 				)}
 				<div className="flex flex-wrap gap-2">
-					<button
+					<Button
 						type="submit"
+						variant="primary"
+						loading={saving}
 						disabled={!edit.title.trim() || !edit.decision.trim()}
-						className={`${button} bg-ink text-on-ink hover:bg-ink/90`}
 					>
-						Create project decision
-					</button>
-					<button type="button" className={button} onClick={() => setEdit(null)}>
-						Cancel
-					</button>
+						{t("taskDetails.createProjectDecision")}
+					</Button>
+					<Button variant="secondary" disabled={saving} onClick={() => setEdit(null)}>
+						{t("common.cancel")}
+					</Button>
 				</div>
 			</fieldset>
 		</form>

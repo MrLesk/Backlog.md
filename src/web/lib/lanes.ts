@@ -1,228 +1,13 @@
+import { createLaneKeyResolver } from "../../core/milestone-lanes.ts";
 import type { Milestone, Task } from "../../types";
-import { NO_MILESTONE_FILTER_LABEL } from "../../utils/milestone-filter.ts";
 import { createStatusResolver, isTerminalStatus } from "../../utils/terminal-status.ts";
 import { parseStoredUtcDate } from "../../utils/utc-timestamp.ts";
-import {
-	collectArchivedMilestoneKeys,
-	getMilestoneLabel,
-	milestoneKey,
-	normalizeMilestoneName,
-} from "../utils/milestones";
+import { milestoneKey } from "../utils/milestones";
 
 export type LaneMode = "none" | "milestone";
 
-export interface LaneDefinition {
-	key: string;
-	label: string;
-	milestone?: string;
-	isNoMilestone?: boolean;
-}
-
+/** The key of the only lane of a board without milestone lanes. */
 export const DEFAULT_LANE_KEY = "lane:none";
-
-export const laneKeyFromMilestone = (milestone?: string | null): string => {
-	const key = milestoneKey(milestone);
-	return key.length > 0 ? `lane:milestone:${key}` : "lane:milestone:__none";
-};
-
-function buildMilestoneAliasMap(
-	milestoneEntities: Milestone[],
-	archivedMilestones: Milestone[] = [],
-): Map<string, string> {
-	const aliasMap = new Map<string, string>();
-	const collectIdAliasKeys = (value: string): string[] => {
-		const normalized = normalizeMilestoneName(value);
-		const idKey = milestoneKey(normalized);
-		if (!idKey) return [];
-		const keys = new Set<string>([idKey]);
-		if (/^\d+$/.test(normalized)) {
-			const numericAlias = String(Number.parseInt(normalized, 10));
-			keys.add(numericAlias);
-			keys.add(`m-${numericAlias}`);
-			return Array.from(keys);
-		}
-		const idMatch = normalized.match(/^m-(\d+)$/i);
-		if (idMatch?.[1]) {
-			const numericAlias = String(Number.parseInt(idMatch[1], 10));
-			keys.add(`m-${numericAlias}`);
-			keys.add(numericAlias);
-		}
-		return Array.from(keys);
-	};
-	const reservedIdKeys = new Set<string>();
-	for (const milestone of [...milestoneEntities, ...archivedMilestones]) {
-		for (const key of collectIdAliasKeys(milestone.id)) {
-			reservedIdKeys.add(key);
-		}
-	}
-	const setAlias = (aliasKey: string, normalizedId: string, allowOverwrite: boolean): void => {
-		const existing = aliasMap.get(aliasKey);
-		if (!existing) {
-			aliasMap.set(aliasKey, normalizedId);
-			return;
-		}
-		if (!allowOverwrite) {
-			return;
-		}
-		const existingKey = existing.toLowerCase();
-		const nextKey = normalizedId.toLowerCase();
-		const preferredRawId = /^\d+$/.test(aliasKey) ? `m-${aliasKey}` : /^m-\d+$/.test(aliasKey) ? aliasKey : null;
-		if (preferredRawId) {
-			const existingIsPreferred = existingKey === preferredRawId;
-			const nextIsPreferred = nextKey === preferredRawId;
-			if (existingIsPreferred && !nextIsPreferred) {
-				return;
-			}
-			if (nextIsPreferred && !existingIsPreferred) {
-				aliasMap.set(aliasKey, normalizedId);
-			}
-			return;
-		}
-		aliasMap.set(aliasKey, normalizedId);
-	};
-	const addIdAliases = (normalizedId: string, allowOverwrite = true) => {
-		const idKey = milestoneKey(normalizedId);
-		if (idKey) {
-			setAlias(idKey, normalizedId, allowOverwrite);
-		}
-		const idMatch = normalizedId.match(/^m-(\d+)$/i);
-		if (!idMatch?.[1]) {
-			return;
-		}
-		const numericAlias = String(Number.parseInt(idMatch[1], 10));
-		const canonicalId = `m-${numericAlias}`;
-		setAlias(canonicalId, normalizedId, allowOverwrite);
-		setAlias(numericAlias, normalizedId, allowOverwrite);
-	};
-	const titleCounts = new Map<string, number>();
-	for (const milestone of milestoneEntities) {
-		const titleKey = milestoneKey(milestone.title);
-		if (!titleKey) continue;
-		titleCounts.set(titleKey, (titleCounts.get(titleKey) ?? 0) + 1);
-	}
-	const activeTitleKeys = new Set(titleCounts.keys());
-	for (const milestone of milestoneEntities) {
-		const normalizedId = normalizeMilestoneName(milestone.id);
-		const normalizedTitle = normalizeMilestoneName(milestone.title);
-		if (!normalizedId) continue;
-		addIdAliases(normalizedId);
-		const titleKey = milestoneKey(normalizedTitle);
-		if (titleKey && !reservedIdKeys.has(titleKey) && titleCounts.get(titleKey) === 1) {
-			if (!aliasMap.has(titleKey)) {
-				aliasMap.set(titleKey, normalizedId);
-			}
-		}
-	}
-
-	const archivedTitleCounts = new Map<string, number>();
-	for (const milestone of archivedMilestones) {
-		const titleKey = milestoneKey(milestone.title);
-		if (!titleKey || activeTitleKeys.has(titleKey)) continue;
-		archivedTitleCounts.set(titleKey, (archivedTitleCounts.get(titleKey) ?? 0) + 1);
-	}
-	for (const milestone of archivedMilestones) {
-		const normalizedId = normalizeMilestoneName(milestone.id);
-		const normalizedTitle = normalizeMilestoneName(milestone.title);
-		if (!normalizedId) continue;
-		addIdAliases(normalizedId, false);
-		const titleKey = milestoneKey(normalizedTitle);
-		if (!titleKey || activeTitleKeys.has(titleKey) || reservedIdKeys.has(titleKey)) continue;
-		if (archivedTitleCounts.get(titleKey) === 1) {
-			if (!aliasMap.has(titleKey)) {
-				aliasMap.set(titleKey, normalizedId);
-			}
-		}
-	}
-	return aliasMap;
-}
-
-function canonicalizeMilestone(value: string | null | undefined, aliasMap: Map<string, string>): string {
-	const normalized = normalizeMilestoneName(value ?? "");
-	if (!normalized) return "";
-	const normalizedKey = milestoneKey(normalized);
-	const direct = aliasMap.get(normalizedKey);
-	if (direct) {
-		return direct;
-	}
-	const idMatch = normalized.match(/^m-(\d+)$/i);
-	if (idMatch?.[1]) {
-		const numericAlias = String(Number.parseInt(idMatch[1], 10));
-		return aliasMap.get(`m-${numericAlias}`) ?? aliasMap.get(numericAlias) ?? normalized;
-	}
-	if (/^\d+$/.test(normalized)) {
-		const numericAlias = String(Number.parseInt(normalized, 10));
-		return aliasMap.get(`m-${numericAlias}`) ?? aliasMap.get(numericAlias) ?? normalized;
-	}
-	return normalized;
-}
-
-/** Only active milestones have lanes. Tasks assigned to an archived milestone share the No milestone lane. */
-export function createLaneMilestoneResolver(
-	milestoneEntities: Milestone[],
-	archivedMilestones: Milestone[],
-	archivedMilestoneIds = collectArchivedMilestoneKeys(archivedMilestones, milestoneEntities),
-): (value: string | null | undefined) => string {
-	const aliasMap = buildMilestoneAliasMap(milestoneEntities, archivedMilestones);
-	const archivedKeys = new Set(archivedMilestoneIds.map(milestoneKey));
-	return (value) => {
-		const id = canonicalizeMilestone(value, aliasMap);
-		return archivedKeys.has(milestoneKey(id)) ? "" : id;
-	};
-}
-
-export function buildLanes(
-	mode: LaneMode,
-	tasks: Task[],
-	configMilestones: string[],
-	milestoneEntities: Milestone[] = [],
-	options?: { archivedMilestoneIds?: string[]; archivedMilestones?: Milestone[] },
-): LaneDefinition[] {
-	if (mode !== "milestone") {
-		return [
-			{
-				key: DEFAULT_LANE_KEY,
-				label: "All tasks",
-				isNoMilestone: true,
-			},
-		];
-	}
-
-	const laneMilestone = createLaneMilestoneResolver(
-		milestoneEntities,
-		options?.archivedMilestones ?? [],
-		options?.archivedMilestoneIds,
-	);
-	const milestonesByKey = new Map<string, string>();
-	const addMilestone = (value: string) => {
-		const normalized = laneMilestone(value);
-		if (!normalized) return;
-		const key = milestoneKey(normalized);
-		if (milestonesByKey.has(key)) return;
-		milestonesByKey.set(key, normalized);
-	};
-
-	configMilestones.forEach(addMilestone);
-	tasks.forEach((task) => {
-		addMilestone(task.milestone ?? "");
-	});
-
-	const laneMilestones = Array.from(milestonesByKey.values());
-
-	return [
-		{
-			key: laneKeyFromMilestone(undefined),
-			label: NO_MILESTONE_FILTER_LABEL,
-			milestone: undefined,
-			isNoMilestone: true,
-		},
-		...laneMilestones.map((milestone) => ({
-			key: laneKeyFromMilestone(milestone),
-			label: getMilestoneLabel(milestone, milestoneEntities),
-			milestone,
-			isNoMilestone: false,
-		})),
-	];
-}
 
 export function sortTasksForStatus(tasks: Task[], status: string, statuses: readonly string[]): Task[] {
 	const completed = isTerminalStatus(status, statuses);
@@ -351,17 +136,13 @@ export function buildGlobalOrderedTaskIdsForMilestoneLaneReorder(params: {
 
 export function groupTasksByLaneAndStatus(
 	mode: LaneMode,
-	lanes: LaneDefinition[],
 	statuses: string[],
 	tasks: Task[],
-	options?: { archivedMilestoneIds?: string[]; milestoneEntities?: Milestone[]; archivedMilestones?: Milestone[] },
+	milestones: Milestone[] = [],
+	archivedMilestones: Milestone[] = [],
 ): Map<string, Map<string, Task[]>> {
 	const result = new Map<string, Map<string, Task[]>>();
-	const laneMilestone = createLaneMilestoneResolver(
-		options?.milestoneEntities ?? [],
-		options?.archivedMilestones ?? [],
-		options?.archivedMilestoneIds,
-	);
+	const laneKeyOf = createLaneKeyResolver(milestones, archivedMilestones);
 
 	const ensureStatusMap = (laneKey: string): Map<string, Task[]> => {
 		const existing = result.get(laneKey);
@@ -374,14 +155,10 @@ export function groupTasksByLaneAndStatus(
 		return statusMap;
 	};
 
-	for (const lane of lanes) {
-		ensureStatusMap(lane.key);
-	}
-
 	const resolveStatus = createStatusResolver(statuses);
 	for (const task of tasks) {
 		const statusKey = resolveStatus(task.status ?? "");
-		const laneKey = mode === "milestone" ? laneKeyFromMilestone(laneMilestone(task.milestone)) : DEFAULT_LANE_KEY;
+		const laneKey = mode === "milestone" ? laneKeyOf(task) : DEFAULT_LANE_KEY;
 		const statusMap = ensureStatusMap(laneKey);
 
 		let bucket = statusMap.get(statusKey);

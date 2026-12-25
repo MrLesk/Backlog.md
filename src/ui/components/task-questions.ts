@@ -1,43 +1,111 @@
-import type { ScreenInterface } from "neo-neo-bblessed";
-import blessed, { textarea } from "neo-neo-bblessed";
+import blessed, { scrollabletext, textarea } from "neo-neo-bblessed";
 import type { Core } from "../../core/backlog.ts";
 import type { Task } from "../../types/index.ts";
+import { getTuiTheme, tuiFg } from "../theme.ts";
+import type { ScreenInterface, TextareaInterface } from "../tui.ts";
+import { confirmDiscard } from "./confirm-popup.ts";
 import { createPopupChrome, openSingleSelectFilterPopup } from "./filter-popup.ts";
 import { openQuestionDecision } from "./question-decision.ts";
 
-/** Ask for Markdown in the terminal. Enter starts a new line; Ctrl+S submits the text. */
-export function promptForText(screen: ScreenInterface, title: string, initial = ""): Promise<string | null> {
+/** Ask for Markdown in the terminal. Enter starts a new line; Ctrl+S (or clicking Save) submits the text. */
+function promptForText(
+	screen: ScreenInterface,
+	title: string,
+	{ initial = "", question }: { initial?: string; question?: string } = {},
+): Promise<string | null> {
 	return new Promise((resolve) => {
-		const { popup, close } = createPopupChrome({
+		const theme = getTuiTheme();
+		let busy = false;
+		const questionRows = 4;
+		const inputTop = question ? questionRows + 1 : 0;
+		const height = 10 + inputTop;
+		const helpText = ` ${tuiFg("[Ctrl+S]", theme.accentText)}Save | ${tuiFg("[Esc]", theme.accentText)}Cancel`;
+		const { popup, close, reflow } = createPopupChrome({
 			screen,
 			title,
-			helpText: " {cyan-fg}[Ctrl+S]{/} Save | {cyan-fg}[Esc]{/} Cancel",
+			helpText,
 			width: "78%",
-			height: 10,
+			height,
+			onDismiss: () => void cancel(),
+			onHelpClick: (relX) => {
+				if (relX <= 14) save();
+				else if (relX <= 27) void cancel();
+			},
 		});
 		const input = textarea({
 			parent: popup,
-			top: 0,
+			top: inputTop,
 			left: 1,
 			right: 1,
 			bottom: 2,
 			mouse: true,
 			value: initial,
-		});
-		let saved: string | null = null;
-		input.key(["C-s"], () => {
-			const text = input.getValue().trim();
-			if (text) {
-				saved = text;
-				input.cancel();
+		}) as TextareaInterface;
+		if (question) {
+			const context = scrollabletext({
+				parent: popup,
+				top: 0,
+				left: 1,
+				right: 1,
+				height: questionRows,
+				content: question,
+				wrap: true,
+				mouse: true,
+				tags: false,
+				style: { fg: theme.ink },
+			});
+			if (context.getScrollHeight() > questionRows) {
+				reflow("78%", height, `${helpText} | ${tuiFg("[PgUp/Dn]", theme.accentText)}Question`);
 			}
-		});
-		input.readInput(() => {
+			const scrollQuestion = (rows: number) => {
+				context.scroll(rows);
+				screen.render();
+				return false;
+			};
+			input.key(["pageup"], () => scrollQuestion(-questionRows));
+			input.key(["pagedown"], () => scrollQuestion(questionRows));
+		}
+
+		function readText() {
+			input.focus();
+			input.readInput();
+			screen.render();
+		}
+
+		function finish(result: string | null) {
+			input.cancel();
 			close();
 			screen.render();
-			resolve(saved);
-		});
-		screen.render();
+			resolve(result);
+		}
+
+		function save() {
+			const text = input.getValue().trim();
+			if (!busy && text) finish(text);
+		}
+
+		async function cancel() {
+			if (busy) return;
+			const text = input.getValue().trim();
+			// Empty text, or the text the prompt opened with (the promote prompts open prefilled), loses nothing.
+			if (text && text !== initial.trim()) {
+				busy = true;
+				input.cancel();
+				// A fixed short title: the narrow question popup would cut a prompt title that carries a task ID.
+				const discard = await confirmDiscard({
+					screen,
+					title: "Unsaved text",
+					message: "Discard this unsaved text?",
+				});
+				busy = false;
+				if (!discard) return readText();
+			}
+			finish(null);
+		}
+
+		input.key(["C-s"], save);
+		input.key(["escape"], () => void cancel());
+		readText();
 	});
 }
 
@@ -61,17 +129,18 @@ export async function editTaskQuestions(screen: ScreenInterface, core: Core, tas
 	const question = questions.find((entry) => entry.index === Number(choice));
 	if (question?.answer) {
 		if (question.decisionId) return openQuestionDecision(screen, core, task, question);
-		const title = await promptForText(screen, "Project decision title", (question.body.split("\n", 1)[0] ?? "").trim());
+		const title = await promptForText(screen, "Project decision title", {
+			initial: (question.body.split("\n", 1)[0] ?? "").trim(),
+		});
 		if (title === null) return null;
-		const decision = await promptForText(screen, "Create project decision", question.answer.body);
+		const decision = await promptForText(screen, "Create project decision", { initial: question.answer.body });
 		return decision === null ? null : openQuestionDecision(screen, core, task, question, { title, decision });
 	}
 
-	const body = await promptForText(
-		screen,
-		choice === "ask" ? `Ask a question on ${task.id}` : `Answer ${task.id} Q${choice}`,
-	);
+	const body = question
+		? await promptForText(screen, `Answer ${task.id} Q${question.index}`, { question: question.body })
+		: await promptForText(screen, `Ask a question on ${task.id}`);
 	if (body === null) return null;
-	const update = choice === "ask" ? { askQuestion: { body } } : { answerQuestion: { index: Number(choice), body } };
-	return core.updateTaskFromInput(task.id, update, undefined, { includeCrossBranch: false });
+	const update = question ? { answerQuestion: { index: question.index, body } } : { askQuestion: { body } };
+	return core.updateTaskFromInput(task.id, update);
 }

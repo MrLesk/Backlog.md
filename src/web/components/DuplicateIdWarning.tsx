@@ -1,19 +1,51 @@
 import { useState } from "react";
 import type { DuplicateRepairPlan } from "../../core/duplicate-task-repair";
+import type { TaskListItem } from "../../core/task-detail";
+import { useI18n } from "../contexts/I18nContext";
 import { DuplicateIdRepairModal } from "./DuplicateIdRepairModal";
+import { Button, CloseIcon, IconButton } from "./ui";
 
 interface DuplicateIdWarningProps {
 	plan: DuplicateRepairPlan | null;
+	tasks?: readonly Pick<TaskListItem, "id" | "flow">[];
 	onRepaired: () => Promise<void>;
 }
 
-export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps) {
+export function DuplicateIdWarning({ plan, tasks = [], onRepaired }: DuplicateIdWarningProps) {
+	const { t, tPlural } = useI18n();
 	const [dismissed, setDismissed] = useState(false);
 	const [isRepairOpen, setIsRepairOpen] = useState(false);
 
-	if (!plan || !Array.isArray(plan.groups) || plan.groups.length === 0 || dismissed) return null;
+	const taskGroups = Array.isArray(plan?.groups) ? plan.groups : [];
+	const contentGroups = Array.isArray(plan?.contentGroups) ? plan.contentGroups : [];
+	const totalGroups = taskGroups.length + contentGroups.length;
 
-	const duplicateTaskCount = plan.groups.reduce((count, group) => count + group.tasks.length, 0);
+	if (dismissed) return null;
+	if (!plan || totalGroups === 0) {
+		// A conflict between branches has no local repair. Use the same verdict as Flow and Ready.
+		const ids = tasks.filter((task) => task.flow?.ambiguous).map((task) => task.id);
+		if (!ids.length) return null;
+		return (
+			<section className="flex items-center gap-2 border-b border-you bg-you-bg px-3 py-2 text-sm text-you sm:px-6 lg:px-5" aria-live="polite">
+				<strong>{t("flow.ambiguous")}</strong>
+				<span className="truncate">{ids.join(", ")}</span>
+				<code className="ml-auto shrink-0">backlog doctor</code>
+				<IconButton label={t("duplicates.dismissWarning")} size="sm" onClick={() => setDismissed(true)}>
+					<CloseIcon className="size-3.5" />
+				</IconButton>
+			</section>
+		);
+	}
+
+	const duplicateTaskCount = taskGroups.reduce((count, group) => count + group.tasks.length, 0);
+	const duplicateContentCount = contentGroups.reduce((count, group) => count + group.records.length, 0);
+	const totalDuplicateFiles = duplicateTaskCount + duplicateContentCount;
+	const hasContentDuplicates = contentGroups.length > 0;
+	const headingKey = hasContentDuplicates ? "duplicates.bannerRecordHeading" : "duplicates.bannerHeading";
+	const summaryOneKey = hasContentDuplicates ? "duplicates.bannerRecordSummaryOne" : "duplicates.bannerSummaryOne";
+	const summaryOtherKey = hasContentDuplicates
+		? "duplicates.bannerRecordSummaryOther"
+		: "duplicates.bannerSummaryOther";
 
 	return (
 		<>
@@ -31,25 +63,25 @@ export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps
 							/>
 						</svg>
 						<p className="truncate text-sm">
-							<span className="font-semibold">Duplicate task IDs:</span> {plan.groups.length} {plan.groups.length === 1 ? "group" : "groups"} across {duplicateTaskCount} files. Some tasks may be hidden.
+							<span className="font-semibold">{t(headingKey)}</span>{" "}
+							{tPlural(totalGroups, summaryOneKey, summaryOtherKey, {
+								groups: totalGroups,
+								files: totalDuplicateFiles,
+							})}
 						</p>
 					</div>
 					<div className="ml-auto flex shrink-0 items-center gap-2">
-						<button
-							type="button"
-							onClick={() => setIsRepairOpen(true)}
-							className="rounded-control bg-ink px-3 py-1.5 text-xs font-semibold text-on-ink hover:opacity-90 focus-ring"
-						>
-							Review repair
-						</button>
-						<button
-							type="button"
+						<Button variant="primary" size="sm" onClick={() => setIsRepairOpen(true)}>
+							{t("duplicates.reviewRepair")}
+						</Button>
+						<IconButton
+							label={t("duplicates.dismissWarning")}
+							size="sm"
+							className="text-you hover:text-you"
 							onClick={() => setDismissed(true)}
-							className="inline-flex h-8 w-8 items-center justify-center rounded-control text-you hover:bg-hover focus-ring"
-							aria-label="Dismiss duplicate task ID warning"
 						>
-							<span aria-hidden="true" className="text-xl leading-none">×</span>
-						</button>
+							<CloseIcon className="size-3.5 shrink-0" />
+						</IconButton>
 					</div>
 				</div>
 			</section>

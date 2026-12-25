@@ -1,7 +1,7 @@
 import type { AcceptanceCriterion, Decision, Document, Task } from "../types/index.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
 import { formatSourceQuestion } from "../utils/decision-source-question.ts";
-import { stringifyFrontmatter, updateDecisionFrontmatter } from "./frontmatter.ts";
+import { patchFrontmatter, stringifyFrontmatter } from "./frontmatter.ts";
 import { parseDecision } from "./parser.ts";
 import {
 	AcceptanceCriteriaManager,
@@ -63,20 +63,22 @@ export function serializeTask(task: Task, originalContent = ""): string {
 		reporter: task.reporter || undefined,
 		created_date: task.createdDate,
 		updated_date: task.updatedDate || undefined,
+		field_updated_at: task.fieldUpdatedAt,
 		due_date: task.dueDate || undefined,
 		labels: task.labels,
 		milestone: task.milestone || undefined,
 		dependencies: task.dependencies,
 		references: task.references?.length ? task.references : undefined,
 		documentation: task.documentation?.length ? task.documentation : undefined,
+		decisions: task.decisions?.length ? task.decisions : undefined,
 		modified_files: task.modifiedFiles?.length ? task.modifiedFiles : undefined,
 		parent_task_id: task.parentTaskId || undefined,
 		subtasks: task.subtasks?.length ? task.subtasks : undefined,
 		priority: task.priority || undefined,
 		type: task.type || undefined,
-		project: task.project || undefined,
 		ordinal: task.ordinal,
 		onStatusChange: task.onStatusChange || undefined,
+		workflow_history: task.workflowHistory?.length ? task.workflowHistory : undefined,
 	};
 
 	let contentBody = task.rawContent ?? "";
@@ -169,18 +171,21 @@ export function serializeDecision(decision: Decision, originalContent = ""): str
 	for (const [key, field] of Object.entries(metadataFields)) {
 		if (decision[field] !== previous[field]) metadataUpdates[key] = decision[field];
 	}
-	const updatedHeader = updateDecisionFrontmatter(header, metadataUpdates);
+	const updatedHeader = patchFrontmatter(header, metadataUpdates);
 	return updatedHeader + body;
 }
 
 export function serializeDocument(document: Document, originalContent = ""): string {
+	const managed = document.kind !== "file" ? document : undefined;
 	const frontmatter = {
 		id: document.id,
 		title: document.title,
-		type: document.type,
 		created_date: document.createdDate,
 		updated_date: document.updatedDate || undefined,
-		tags: document.tags && document.tags.length > 0 ? document.tags : undefined,
+		labels: document.labels && document.labels.length > 0 ? document.labels : undefined,
+		source_project: managed?.sourceProject || undefined,
+		source_document: managed?.sourceDocumentId || undefined,
+		promotion_pending: managed?.pendingPromotion || undefined,
 	};
 
 	return stringifyFrontmatter(document.rawContent, frontmatter, originalContent);

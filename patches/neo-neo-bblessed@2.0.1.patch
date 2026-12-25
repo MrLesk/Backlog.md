@@ -1,0 +1,32 @@
+diff --git a/dist/blessed.js b/dist/blessed.js
+index 0abd58128ad6b4a9a82f6b404dd8f38714e3a7dc..5c4906d6d6d085f149464aa515da26ab2d85c90e 100644
+--- a/dist/blessed.js
++++ b/dist/blessed.js
+@@ -8256,6 +8256,11 @@ Node.prototype.destroy = function() {
+     el.destroyed = true;
+     el.emit("destroy");
+   }, this);
++  // detach() unregisters the root. Drop its destroyed descendants from both input lists.
++  if (this.children.length) {
++    this.screen.clickable = this.screen.clickable.filter(el => !el.destroyed);
++    this.screen.keyable = this.screen.keyable.filter(el => !el.destroyed);
++  }
+ };
+ Node.prototype.forDescendants = function(iter, s) {
+   if (s) iter(this);
+diff --git a/dist/blessed.mjs b/dist/blessed.mjs
+index 3f79ca9a8bf2bdb40fbee2ce4894de2f52fd09b5..c82d01e5ff9df37407b3df4326328453f68e0b75 100644
+--- a/dist/blessed.mjs
++++ b/dist/blessed.mjs
+@@ -8227,6 +8227,11 @@ Node.prototype.destroy = function() {
+     el.destroyed = true;
+     el.emit("destroy");
+   }, this);
++  // detach() unregisters the root. Drop its destroyed descendants from both input lists.
++  if (this.children.length) {
++    this.screen.clickable = this.screen.clickable.filter(el => !el.destroyed);
++    this.screen.keyable = this.screen.keyable.filter(el => !el.destroyed);
++  }
+ };
+ Node.prototype.forDescendants = function(iter, s) {
+   if (s) iter(this);

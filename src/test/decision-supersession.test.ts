@@ -20,7 +20,7 @@ describe("decision supersession", () => {
 		await initializeTestProject(core, "Supersession");
 		await core.createDecisionFromInput({ title: "Original", status: "accepted" });
 		await core.createDecisionFromInput({ title: "Replacement" });
-		file = join(core.fs.decisionsDir, "decision-1 - Original.md");
+		file = join(core.fs.decisionsDir, "Original.md");
 		const original = await readFile(file, "utf8");
 		await Bun.write(
 			file,
@@ -91,6 +91,27 @@ describe("decision supersession", () => {
 		expect(withoutChangedMetadata(await readFile(file, "utf8"))).toBe(withoutChangedMetadata(original));
 	});
 
+	it("keeps the superseded status when the browser deletes the replacement, and removes only the link", async () => {
+		expect((await cli("edit", "1", "-s", "superseded", "--superseded-by", "2")).exitCode).toBe(0);
+		const linked = await readFile(file, "utf8");
+		expect((await cli("archive", "2")).exitCode).toBe(0);
+		server = new BacklogServer(root);
+		await server.start(0, false);
+
+		const response = await fetch(`http://127.0.0.1:${server.getPort()}/api/decisions/decision-2/delete`, {
+			method: "POST",
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true, cleanedRecordIds: ["decision-1"], notCleaned: [] });
+		expect((await core.getDecision("1"))?.status).toBe("superseded");
+		const withoutChangedMetadata = (source: string) =>
+			source.replace(/^(?:updated_date|superseded_by):[^\r\n]*\r?\n/gm, "");
+		const cleaned = await readFile(file, "utf8");
+		expect(cleaned).not.toContain("superseded_by:");
+		expect(withoutChangedMetadata(cleaned)).toBe(withoutChangedMetadata(linked));
+	});
+
 	it.each(["missing", "self", "ambiguous"])("refuses a %s replacement without changing any decision", async (kind) => {
 		if (kind === "ambiguous")
 			await Bun.write(
@@ -135,10 +156,11 @@ describe("decision supersession", () => {
 	});
 
 	it("documents setting and clearing the link in shipped help and instructions", async () => {
-		const help = (await cli("edit", "--help")).stdout.toString();
+		const help = (await cli("edit", "--help")).stdout.toString().replace(/\s+/g, " ");
 		expect(help).toContain("--superseded-by <id>");
-		expect(help).toContain("empty value to clear");
-		const instructions = await $`bun ${cliPath} instructions overview`.cwd(root).quiet();
+		expect(help).toContain("pass an empty value to clear");
+		expect(help).not.toContain("Input schema:");
+		const instructions = await $`bun ${cliPath} agent-instructions records`.cwd(root).quiet();
 		expect(instructions.stdout.toString()).toContain("--superseded-by");
 	});
 });

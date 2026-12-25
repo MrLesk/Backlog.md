@@ -1,4 +1,7 @@
-import React from 'react';
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../contexts/I18nContext";
+import { CloseIcon, IconButton, onExitAnimation, supportsCssAnimationExit } from "./ui";
 
 interface SuccessToastProps {
 	message: string;
@@ -7,20 +10,46 @@ interface SuccessToastProps {
 }
 
 export function SuccessToast({ message, onDismiss, icon }: SuccessToastProps) {
+	const { t } = useI18n();
+	const toast = useRef<HTMLDivElement>(null);
+	const [closing, setClosing] = useState(false);
+	const onDismissRef = useRef(onDismiss);
+	onDismissRef.current = onDismiss;
+
+	useEffect(() => {
+		setClosing(false);
+	}, [message]);
+
+	useEffect(() => {
+		if (!closing || !toast.current) return;
+		return onExitAnimation(toast.current, () => onDismissRef.current(), 180);
+	}, [closing]);
+
+	const handleDismiss = () => {
+		if (!supportsCssAnimationExit()) {
+			onDismiss();
+			return;
+		}
+		setClosing(true);
+	};
+
 	return (
-		<div className="fixed top-4 right-4 bg-ink text-on-ink px-6 py-4 rounded-control shadow-xl flex items-center gap-3 animate-slide-in-right z-50 border border-ink transition-colors duration-200">
-			{icon || <div className="w-2 h-2 bg-on-ink rounded-circle" />}
+		<div
+			data-state={closing ? "closed" : "open"}
+			ref={toast}
+			className="ui-toast fixed top-4 right-4 z-50 flex items-center gap-2.5 rounded-control border border-ink bg-ink px-3.5 py-2.5 text-[13px] text-on-ink shadow-lg transition-colors duration-200"
+		>
+			{icon || <span className="size-1.5 shrink-0 rounded-circle bg-on-ink" />}
 			{/* pre-line keeps a multi-line message, such as a cleanup result, on separate lines. */}
 			<span className="font-medium whitespace-pre-line">{message}</span>
-				<button
-					onClick={onDismiss}
-					className="ml-2 text-on-ink hover:opacity-90 transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-on-ink rounded-control p-1"
-					aria-label="Dismiss"
-				>
-					<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-				</svg>
-			</button>
+			<IconButton
+				label={t("common.dismiss")}
+				size="sm"
+				onClick={handleDismiss}
+				className="ml-1 text-on-ink/80 hover:bg-on-ink/15 hover:text-on-ink focus-visible:outline-on-ink"
+			>
+				<CloseIcon className="size-3.5 shrink-0" />
+			</IconButton>
 		</div>
 	);
 }

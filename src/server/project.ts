@@ -1,47 +1,49 @@
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import type { ServerWebSocket } from "bun";
-import { DEFAULT_STATUSES } from "../constants/index.ts";
-import { ChangeNotCommittedError, Core, formatCleanupResult, RecordRefusedError } from "../core/backlog.ts";
-import type { ContentStore } from "../core/content-store.ts";
-import { initializeProject } from "../core/init.ts";
-import type { SearchService } from "../core/search-service.ts";
-import { getTaskStatistics } from "../core/statistics.ts";
-import { loadTaskDetail } from "../core/task-detail.ts";
-import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/workspace.ts";
-import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
-import { watchProjectRecords } from "../file-system/watch-project-records.ts";
-import { BacklogToolError } from "../mcp/errors/mcp-errors.ts";
-import { MilestoneHandlers } from "../mcp/tools/milestones/handlers.ts";
-import type { SearchPriorityFilter, SearchResultType, Task, TaskUpdateInput } from "../types/index.ts";
-import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
-import { normalizeDueDate } from "../utils/due-date.ts";
-import { isAmbiguousIdError } from "../utils/entity-id.ts";
-import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
-import { DRAFT_PREFIX, extractAnyPrefix, getTaskPrefixError } from "../utils/prefix-config.ts";
-import { formatValidPriorityValues, resolvePriorityValue } from "../utils/priority-config.ts";
 import {
-	formatValidProjectValues,
-	getProjectValues,
-	noProjectsConfiguredMessage,
-	resolveProjectValues,
-} from "../utils/project-config.ts";
-import { formatValidStatuses, getCanonicalStatuses, getValidStatuses } from "../utils/status.ts";
+	ChangeNotCommittedError,
+	Core,
+	formatCleanupResult,
+	RecordRefusedError,
+	type TaskEditResult,
+} from "../core/backlog.ts";
+import { applyBrowserConfigUpdates } from "../core/config-schema.ts";
+import type { ContentStore } from "../core/content-store.ts";
+import { readTaskReferences } from "../core/groma-references.ts";
+import { defaultProjectName, initializeProject } from "../core/init.ts";
+import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.ts";
+import { readMutationDemotionCause } from "../core/mutation-state.ts";
+import {
+	findParentTask,
+	parentNotFoundMessage,
+	parseSearchQuery,
+	parseSearchTypes,
+	parseTaskListQuery,
+	readTaskList,
+	runSearchQuery,
+} from "../core/project-list-queries.ts";
+import { parseStatisticsWindowParam } from "../core/statistics.ts";
+import { loadSingleProjectStatistics } from "../core/statistics-loader.ts";
+import { TaskCompletionConflict } from "../core/task-completion.ts";
+import { loadTaskDetail } from "../core/task-detail.ts";
+import { TaskAssignmentConflict } from "../core/task-fields.ts";
+import { normalizeTaskCreatePayload, normalizeTaskUpdatePayload, parseDueDatePayload } from "../core/task-lifecycle.ts";
+import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/workspace.ts";
+import { WorkspaceWatch } from "../core/workspace-watch.ts";
+import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
+import { backgroundRefresh } from "../git/refresh.ts";
+import type { Task } from "../types/index.ts";
+import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
+import { isAmbiguousIdError } from "../utils/entity-id.ts";
+import { getTaskPrefixError, isDraftId } from "../utils/prefix-config.ts";
+import { getValidStatuses } from "../utils/status.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { TaskChangedError } from "../utils/task-revision.ts";
+import { projectPageBase } from "../web/lib/workspace.ts";
 import { openInEditor, projectFileErrorResponse, readMovedState } from "./record-responses.ts";
 import { BrowserRecords } from "./record-routes.ts";
-
-// Regex pattern to match any prefix (letters followed by dash)
-const PREFIX_PATTERN = /^[a-zA-Z]+-/i;
-const DEFAULT_PREFIX = "task-";
-/**
- * The task routes serve drafts too, so only an explicit DRAFT- id addresses a draft.
- * A prefix-less id such as "2" keeps naming a task, which is what the task store resolves it to.
- */
-function isDraftId(taskId: string): boolean {
-	return extractAnyPrefix(taskId) === DRAFT_PREFIX;
-}
+import { duplicateGroupRows, statisticsWithTaskRows, taskRow } from "./task-rows.ts";
 
 /**
  * Lookups stay local on every surface, but the CLI's hint ends by telling the reader to open
@@ -55,46 +57,19 @@ function formatErrorForWeb(message: string): string {
 	return message.replace(LOCAL_TASK_LOOKUP_HINT, WEB_TASK_LOOKUP_HINT);
 }
 
-type DueDatePayloadResult = { ok: true; value: string | null | undefined } | { ok: false; error: string };
-
-function readDemotionFailureCause(error: unknown): "cleanup" | "commit" | undefined {
-	const cause =
-		typeof error === "object" && error !== null ? (error as Record<string, unknown>).demotionFailureCause : undefined;
-	return cause === "cleanup" || cause === "commit" ? cause : undefined;
+/** HTTP spellings only. Core parses the values and checks the project configuration. */
+function completionConflict(error: TaskCompletionConflict): Response {
+	return Response.json({ error: error.prompt, code: "UNCHECKED_CRITERIA" }, { status: 409 });
 }
 
-function parseDueDatePayload(value: unknown, clearable: boolean): DueDatePayloadResult {
-	if (value === undefined) return { ok: true, value: undefined };
-	if (value === null) {
-		return clearable ? { ok: true, value: null } : { ok: false, error: "Due date must be a string." };
-	}
-	if (typeof value !== "string") {
-		return { ok: false, error: `Due date must be a string${clearable ? " or null" : ""}.` };
-	}
-	try {
-		return { ok: true, value: normalizeDueDate(value, "Due date") };
-	} catch (error) {
-		return { ok: false, error: error instanceof Error ? error.message : String(error) };
-	}
-}
-
-function collectDelimitedSearchParams(url: URL, names: string[]): string[] {
-	const values = names.flatMap((name) => url.searchParams.getAll(name));
-	return values
-		.flatMap((value) => value.split(","))
-		.map((value) => value.trim())
-		.filter((value) => value.length > 0);
-}
-
-/**
- * Ensure an ID has a prefix. If it already has one, return as-is.
- * Otherwise, add the default "task-" prefix.
- */
-function ensurePrefix(id: string): string {
-	if (PREFIX_PATTERN.test(id)) {
-		return id;
-	}
-	return `${DEFAULT_PREFIX}${id}`;
+function listOptions(params: URLSearchParams) {
+	const entries = (...names: string[]) => names.flatMap((name) => params.getAll(name)).filter(Boolean);
+	return {
+		status: entries("status"),
+		excludeStatus: entries("excludeStatus", "exclude-status", "excludeStatuses", "exclude-statuses"),
+		priority: entries("priority"),
+		labels: entries("label", "labels"),
+	};
 }
 
 function parseOptionalBoolean(value: unknown): boolean | undefined {
@@ -109,6 +84,13 @@ function parseOptionalBoolean(value: unknown): boolean | undefined {
 	return undefined;
 }
 
+/** The projects a milestone is linked to, or undefined when the request does not change them. */
+function parseLinkedProjects(value: unknown): string[] | undefined {
+	if (value === undefined) return undefined;
+	if (Array.isArray(value) && value.every((project) => typeof project === "string" && project.trim())) return value;
+	throw new MilestoneOperationError("linkedProjects must be a list of projects.", "VALIDATION_ERROR");
+}
+
 export interface ProjectSocketData {
 	project: BrowserProject;
 	overview: boolean;
@@ -118,12 +100,10 @@ export interface ProjectSocketData {
 export class BrowserProject {
 	readonly core: Core;
 	readonly basePath: string;
-	private migration?: Promise<void>;
 	private readonly projectSockets = new Set<ServerWebSocket<ProjectSocketData>>();
 	private readonly overviewSockets = new Set<ServerWebSocket<ProjectSocketData>>();
 	private stopOverviewWatcher?: () => void;
 	private contentStore: ContentStore | null = null;
-	private searchService: SearchService | null = null;
 	private servicesReadyPromise: Promise<void> | null = null;
 	private servicesInitialized = false;
 	private browserLoadingState: BrowserLoadingState = { type: "loading", message: null };
@@ -135,18 +115,13 @@ export class BrowserProject {
 	constructor(
 		projectPath: string,
 		readonly id?: string,
+		private readonly overviewWatch = new WorkspaceWatch(),
+		workspaceRoot?: string,
+		mountedProject?: (id: string) => Core | undefined,
 	) {
-		this.core = new Core(projectPath, { enableWatchers: true });
+		this.core = new Core(projectPath, { enableWatchers: !id, workspaceRoot, mountedProject });
 		if (id) this.core.filesystem.pinBacklogDirectory();
-		this.basePath = id ? `/projects/${id}` : "";
-	}
-
-	private async resolveMilestoneInput(milestone: string): Promise<string> {
-		const [activeMilestones, archivedMilestones] = await Promise.all([
-			this.core.filesystem.listMilestones(),
-			this.core.filesystem.listArchivedMilestones(),
-		]);
-		return resolveMilestoneInputForStorage(milestone, activeMilestones, archivedMilestones);
+		this.basePath = id ? projectPageBase(id) : "";
 	}
 
 	private async ensureServicesReady(): Promise<void> {
@@ -168,7 +143,7 @@ export class BrowserProject {
 	}
 
 	private async initializeServices(): Promise<void> {
-		const store = await this.core.getContentStore((message) => {
+		const store = await this.core.openLiveSession((message) => {
 			this.publishBrowserLoadingState({ type: "loading", message });
 		});
 		this.contentStore = store;
@@ -196,8 +171,6 @@ export class BrowserProject {
 			});
 		}
 
-		const search = await this.core.getSearchService();
-		this.searchService = search;
 		this.servicesInitialized = true;
 	}
 
@@ -207,14 +180,6 @@ export class BrowserProject {
 			throw new Error("Content store not initialized");
 		}
 		return this.contentStore;
-	}
-
-	private async getSearchServiceInstance(): Promise<SearchService> {
-		await this.ensureServicesReady();
-		if (!this.searchService) {
-			throw new Error("Search service not initialized");
-		}
-		return this.searchService;
 	}
 
 	private broadcastDataUpdated(scope: "tasks" | "milestones" = "tasks") {
@@ -257,8 +222,8 @@ export class BrowserProject {
 		if (ws.data.overview) {
 			this.overviewSockets.add(ws);
 			try {
-				this.stopOverviewWatcher ??= watchProjectRecords(
-					this.core.filesystem,
+				this.stopOverviewWatcher ??= this.overviewWatch.watch(
+					this.core,
 					(change) => this.broadcast(change === "config" ? "config-updated" : "tasks-updated", this.overviewSockets),
 					(error) => this.overviewWatchFailed(error),
 				);
@@ -293,40 +258,34 @@ export class BrowserProject {
 		}
 	}
 
-	// Opening a project page runs the same migration as opening its standalone browser. Workspace discovery, Overview
-	// reads and subscriptions leave the project on disk as they found it, but its search, which the search dialog sends
-	// to every project, starts its content store as its pages do: that may fetch, loads other branches and creates the
-	// missing backlog folders.
 	async open(): Promise<Response> {
-		this.migration ??= this.core.ensureConfigMigrated();
-		try {
-			await this.migration;
-			return new Response(null, { status: 204 });
-		} catch (error) {
-			this.migration = undefined;
-			throw error;
-		}
+		await this.core.ensureConfigLoaded();
+		return new Response(null, { status: 204 });
 	}
 
 	async overview(req: Request): Promise<Response> {
 		try {
 			const query = new URL(req.url).searchParams;
-			const withRecords = query.get("records") === "true";
-			return Response.json(
-				withRecords
-					? await readWorkspaceProjectData(this.core)
-					: await readWorkspaceProjectCounts(this.core, query.get("draftCount") === "true"),
-			);
+			const overview = await backgroundRefresh.run(true, async () => {
+				if (query.get("records") !== "true") {
+					return readWorkspaceProjectCounts(this.core, query.get("draftCount") === "true");
+				}
+				const data = await readWorkspaceProjectData(this.core);
+				return { ...data, tasks: data.tasks.map(taskRow), drafts: data.drafts.map(taskRow) };
+			});
+			return Response.json(overview);
 		} catch (error) {
 			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
 		}
 	}
 
+	/** A route that answers with several tasks or drafts sends each through `taskRow` (src/server/task-rows.ts). */
 	routes() {
 		return {
 			...new BrowserRecords(
 				() => this.core,
 				() => this.broadcastDataUpdated(),
+				this.basePath,
 			).routes(),
 			"/api/tasks": {
 				GET: async (req: Request) => await this.handleListTasks(req),
@@ -345,6 +304,12 @@ export class BrowserProject {
 			"/api/tasks/:id/archive": {
 				POST: async (req: Request & { params: { id: string } }) => await this.handleArchiveTask(req.params.id),
 			},
+			"/api/tasks/:id/restore": {
+				POST: async (req: Request & { params: { id: string } }) => await this.handleRestoreTask(req.params.id),
+			},
+			"/api/tasks/:id/delete": {
+				POST: async (req: Request & { params: { id: string } }) => await this.handleDeleteTask(req.params.id, req),
+			},
 			"/api/tasks/:id/demote": {
 				POST: async (req: Request & { params: { id: string } }) => await this.handleDemoteTask(req.params.id),
 			},
@@ -356,10 +321,16 @@ export class BrowserProject {
 				PUT: async (req: Request) => await this.handleUpdateConfig(req),
 			},
 			"/api/drafts": {
-				GET: async () => await this.handleListDrafts(),
+				GET: async (req: Request) => await this.handleListDrafts(req),
 			},
 			"/api/drafts/:id/promote": {
-				POST: async (req: Request & { params: { id: string } }) => await this.handlePromoteDraft(req.params.id),
+				POST: async (req: Request & { params: { id: string } }) => await this.handlePromoteDraft(req.params.id, req),
+			},
+			"/api/drafts/:id/restore": {
+				POST: async (req: Request & { params: { id: string } }) => await this.handleRestoreTask(req.params.id),
+			},
+			"/api/drafts/:id/delete": {
+				POST: async (req: Request & { params: { id: string } }) => await this.handleDeleteTask(req.params.id),
 			},
 			"/api/milestones": {
 				GET: async () => await this.handleListMilestones(),
@@ -376,6 +347,12 @@ export class BrowserProject {
 			},
 			"/api/milestones/:id/archive": {
 				POST: async (req: Request & { params: { id: string } }) => await this.handleArchiveMilestone(req.params.id),
+			},
+			"/api/milestones/:id/restore": {
+				POST: async (req: Request & { params: { id: string } }) => await this.handleRestoreMilestone(req.params.id),
+			},
+			"/api/milestones/:id/delete": {
+				POST: async (req: Request & { params: { id: string } }) => await this.handleDeleteMilestone(req.params.id),
 			},
 			"/api/tasks/reorder": {
 				POST: async (req: Request) => await this.handleReorderTask(req),
@@ -394,7 +371,7 @@ export class BrowserProject {
 				POST: async (req: Request) => await this.handleCleanupExecute(req),
 			},
 			"/api/statistics": {
-				GET: async () => await this.handleGetStatistics(),
+				GET: async (req: Request) => await this.handleGetStatistics(req),
 			},
 			"/api/status": {
 				GET: async () => await this.handleGetStatus(),
@@ -411,10 +388,6 @@ export class BrowserProject {
 			},
 			"/api/project-file/open-in-editor": {
 				POST: async (req: Request) => await this.handleOpenProjectFileInEditor(req),
-			},
-			// Serve files placed under backlog/assets at /assets/<relative-path>
-			"/assets/*": {
-				GET: async (req: Request) => await this.handleAssetRequest(req),
 			},
 		};
 	}
@@ -442,7 +415,6 @@ export class BrowserProject {
 
 		this.core.disposeSearchService();
 		this.core.disposeContentStore();
-		this.searchService = null;
 		this.contentStore = null;
 		this.servicesReadyPromise = null;
 		this.servicesInitialized = false;
@@ -451,58 +423,10 @@ export class BrowserProject {
 		this.pendingDataBroadcastScope = "tasks";
 	}
 
-	private async handleAssetRequest(req: Request): Promise<Response> {
-		try {
-			const url = new URL(req.url);
-			const pathname = decodeURIComponent(url.pathname || "");
-			const prefix = `${this.basePath}/assets/`;
-			if (!pathname.startsWith(prefix)) return new Response("Not Found", { status: 404 });
-
-			// Path relative to backlog/assets
-			const relPath = pathname.slice(prefix.length);
-
-			// disallow traversal
-			if (relPath.includes("..")) return new Response("Not Found", { status: 404 });
-
-			// derive backlog root from docsDir (parent of backlog/docs)
-			const docsDir = this.core.filesystem.docsDir;
-			const backlogRoot = dirname(docsDir);
-			const assetsRoot = join(backlogRoot, "assets");
-			const filePath = join(assetsRoot, relPath);
-
-			if (!filePath.startsWith(assetsRoot)) return new Response("Not Found", { status: 404 });
-
-			const file = Bun.file(filePath);
-			if (!(await file.exists())) return new Response("Not Found", { status: 404 });
-
-			const ext = (filePath.match(/\.([^./]+)$/) || [])[1]?.toLowerCase() || "";
-			const mimeMap: Record<string, string> = {
-				png: "image/png",
-				jpg: "image/jpeg",
-				jpeg: "image/jpeg",
-				gif: "image/gif",
-				svg: "image/svg+xml",
-				webp: "image/webp",
-				avif: "image/avif",
-				pdf: "application/pdf",
-				txt: "text/plain",
-				css: "text/css",
-				js: "application/javascript",
-			};
-
-			const mime = mimeMap[ext] ?? "application/octet-stream";
-			return new Response(file, { headers: { "Content-Type": mime } });
-		} catch (error) {
-			console.error("Error serving asset:", error);
-			return new Response("Internal Server Error", { status: 500 });
-		}
-	}
-
 	private async handleReadProjectFile(req: Request): Promise<Response> {
 		const path = new URL(req.url).searchParams.get("path") ?? "";
 		try {
-			const content = await this.core.readProjectFileText(path);
-			return Response.json({ path, content });
+			return Response.json(await this.core.readProjectFile(path));
 		} catch (error) {
 			if (error instanceof ProjectFileError) return projectFileErrorResponse(error);
 			console.error("Error reading project file:", error);
@@ -519,250 +443,70 @@ export class BrowserProject {
 	private async handleListTasks(req: Request): Promise<Response> {
 		let refreshCrossBranch = this.servicesInitialized;
 		await this.ensureServicesReady();
-		const url = new URL(req.url);
-		const status = url.searchParams.get("status") || undefined;
-		const assignee = url.searchParams.get("assignee") || undefined;
-		const parent = url.searchParams.get("parent") || undefined;
-		const priorityParam = url.searchParams.get("priority") || undefined;
-		// The browser reads the cross-branch corpus the server already keeps in the content store, so
-		// the default must not fall back to re-reading the working copy on every list request.
-		const crossBranch = url.searchParams.get("crossBranch") !== "false";
-		const excludeStatusParams = collectDelimitedSearchParams(url, [
-			"excludeStatus",
-			"exclude-status",
-			"excludeStatuses",
-			"exclude-statuses",
-		]);
-		const labelParams = [...url.searchParams.getAll("label"), ...url.searchParams.getAll("labels")];
-		const labelsCsv = url.searchParams.get("labels");
-		if (labelsCsv) {
-			labelParams.push(...labelsCsv.split(","));
+		const params = new URL(req.url).searchParams;
+		const state = params.get("state");
+		if (state && !["active", "completed", "archived"].includes(state)) {
+			return Response.json(
+				{ error: "Invalid state filter. Valid values are: active, completed, archived" },
+				{ status: 400 },
+			);
 		}
-		const labels = labelParams.map((label) => label.trim()).filter((label) => label.length > 0);
-
-		const config = await this.core.filesystem.loadConfig();
-		let priority: string | undefined;
-		if (priorityParam) {
-			const normalizedPriority = resolvePriorityValue(priorityParam, config);
-			if (!normalizedPriority) {
-				return Response.json(
-					{ error: `Invalid priority filter. Valid values are: ${formatValidPriorityValues(config)}` },
-					{ status: 400 },
-				);
-			}
-			priority = normalizedPriority;
-		}
-
-		let excludeStatus: string[] | undefined;
-		if (excludeStatusParams.length > 0) {
-			const { values, invalid, validStatuses } = await getCanonicalStatuses(excludeStatusParams, this.core);
-			if (invalid.length > 0) {
-				return Response.json(
-					{
-						error: `Invalid excludeStatus filter: ${invalid.join(", ")}. Valid statuses are: ${formatValidStatuses(validStatuses)}`,
-					},
-					{ status: 400 },
-				);
-			}
-			excludeStatus = values.length > 0 ? values : undefined;
-		}
-
-		// Resolve parent task ID if provided
-		let parentTaskId: string | undefined;
-		if (parent) {
-			let parentTask: Task | null;
-			try {
-				parentTask = await this.core.getTask(parent, { refreshCrossBranch });
+		try {
+			const query = await parseTaskListQuery(this.core, {
+				...listOptions(params),
+				assignee: params.get("assignee") ?? undefined,
+				parent: params.get("parent") ?? undefined,
+				milestone: params.get("milestone") ?? undefined,
+				type: params.getAll("type"),
+				search: params.get("search") ?? undefined,
+				completed: state === "completed",
+				archived: state === "archived",
+			});
+			let parentId: string | undefined;
+			if (query.parent) {
+				try {
+					parentId = await findParentTask(this.core, query.parent, refreshCrossBranch);
+				} catch (error) {
+					if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 409 });
+					throw error;
+				}
+				if (!parentId) return Response.json({ error: parentNotFoundMessage(query.parent) }, { status: 404 });
 				refreshCrossBranch = false;
-				if (!parentTask) {
-					parentTask = await this.core.getTask(ensurePrefix(parent), { refreshCrossBranch: false });
-				}
-			} catch (error) {
-				if (isAmbiguousTaskIdError(error)) {
-					return Response.json({ error: error.message }, { status: 409 });
-				}
-				throw error;
 			}
-			if (!parentTask) {
-				const normalizedParent = ensurePrefix(parent);
-				return Response.json({ error: `Parent task ${normalizedParent} not found` }, { status: 404 });
-			}
-			parentTaskId = parentTask.id;
+			const tasks = await readTaskList(this.core, query, parentId, {
+				includeCrossBranch: params.get("crossBranch") !== "false",
+				refreshCrossBranch,
+			});
+			return Response.json(tasks.map(taskRow));
+		} catch (error) {
+			if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 400 });
+			throw error;
 		}
-
-		// Use Core.queryTasks which handles all filtering and cross-branch logic
-		const tasks = await this.core.queryTasks({
-			filters: {
-				status,
-				excludeStatus,
-				assignee,
-				priority,
-				parentTaskId,
-				labels: labels.length > 0 ? labels : undefined,
-			},
-			includeCrossBranch: crossBranch,
-			refreshCrossBranch,
-		});
-
-		return Response.json(tasks);
 	}
 
 	private async handleSearch(req: Request): Promise<Response> {
 		try {
-			const url = new URL(req.url);
-			const query = url.searchParams.get("query") ?? undefined;
-			const limitParam = url.searchParams.get("limit");
-			const typeParams = [...url.searchParams.getAll("type"), ...url.searchParams.getAll("types")];
-			const statusParams = url.searchParams.getAll("status");
-			const excludeStatusParams = collectDelimitedSearchParams(url, [
-				"excludeStatus",
-				"exclude-status",
-				"excludeStatuses",
-				"exclude-statuses",
-			]);
-			const priorityParamsRaw = url.searchParams.getAll("priority");
-			const projectParamsRaw = url.searchParams.getAll("project");
-			const assigneeParamsRaw = [...url.searchParams.getAll("assignee"), ...url.searchParams.getAll("assignees")];
-			const labelParamsRaw = [...url.searchParams.getAll("label"), ...url.searchParams.getAll("labels")];
-			const modifiedFileParamsRaw = [
-				...url.searchParams.getAll("modifiedFile"),
-				...url.searchParams.getAll("modifiedFiles"),
-			];
-			const assigneesCsv = url.searchParams.get("assignees");
-			if (assigneesCsv) {
-				assigneeParamsRaw.push(...assigneesCsv.split(","));
-			}
-			const labelsCsv = url.searchParams.get("labels");
-			if (labelsCsv) {
-				labelParamsRaw.push(...labelsCsv.split(","));
-			}
-			const modifiedFilesCsv = url.searchParams.get("modifiedFiles");
-			if (modifiedFilesCsv) {
-				modifiedFileParamsRaw.push(...modifiedFilesCsv.split(","));
-			}
-
-			let limit: number | undefined;
-			if (limitParam) {
-				const parsed = Number.parseInt(limitParam, 10);
-				if (Number.isNaN(parsed) || parsed <= 0) {
-					return Response.json({ error: "limit must be a positive integer" }, { status: 400 });
-				}
-				limit = parsed;
-			}
-
-			let types: SearchResultType[] | undefined;
-			if (typeParams.length > 0) {
-				const allowed: SearchResultType[] = ["task", "document", "decision"];
-				const normalizedTypes = typeParams
-					.map((value) => value.toLowerCase())
-					.filter((value): value is SearchResultType => {
-						return allowed.includes(value as SearchResultType);
-					});
-				if (normalizedTypes.length === 0) {
-					return Response.json({ error: "type must be task, document, or decision" }, { status: 400 });
-				}
-				types = normalizedTypes;
-			}
-
-			const filters: {
-				status?: string | string[];
-				excludeStatus?: string | string[];
-				priority?: SearchPriorityFilter | SearchPriorityFilter[];
-				project?: string | string[];
-				assignee?: string | string[];
-				labels?: string | string[];
-				modifiedFiles?: string | string[];
-			} = {};
-
-			if (statusParams.length === 1) {
-				filters.status = statusParams[0];
-			} else if (statusParams.length > 1) {
-				filters.status = statusParams;
-			}
-
-			if (excludeStatusParams.length > 0) {
-				const { values, invalid, validStatuses } = await getCanonicalStatuses(excludeStatusParams, this.core);
-				if (invalid.length > 0) {
-					return Response.json(
-						{
-							error: `Invalid excludeStatus filter: ${invalid.join(", ")}. Valid statuses are: ${formatValidStatuses(validStatuses)}`,
-						},
-						{ status: 400 },
-					);
-				}
-				filters.excludeStatus = values.length === 1 ? values[0] : values;
-			}
-
-			if (priorityParamsRaw.length > 0) {
-				const config = await this.core.filesystem.loadConfig();
-				const normalizedPriorities = priorityParamsRaw.map((value) => resolvePriorityValue(value, config));
-				const invalidPriority = priorityParamsRaw[normalizedPriorities.findIndex((value) => !value)];
-				if (invalidPriority) {
-					return Response.json(
-						{
-							error: `Unsupported priority '${invalidPriority}'. Use ${formatValidPriorityValues(config)}.`,
-						},
-						{ status: 400 },
-					);
-				}
-				const casted = normalizedPriorities.filter((value): value is SearchPriorityFilter => Boolean(value));
-				filters.priority = casted.length === 1 ? casted[0] : casted;
-			}
-
-			if (projectParamsRaw.length > 0) {
-				const config = await this.core.filesystem.loadConfig();
-				if (getProjectValues(config).length === 0) {
-					return Response.json(
-						{ error: noProjectsConfiguredMessage(this.core.filesystem.configFilePath) },
-						{ status: 400 },
-					);
-				}
-				const { values: canonicalProjects, invalid } = resolveProjectValues(projectParamsRaw, config);
-				if (invalid.length > 0) {
-					return Response.json(
-						{
-							error: `Unsupported project '${invalid[0]}'. Use ${formatValidProjectValues(config)}.`,
-						},
-						{ status: 400 },
-					);
-				}
-				filters.project = canonicalProjects.length === 1 ? canonicalProjects[0] : canonicalProjects;
-			}
-
-			if (assigneeParamsRaw.length > 0) {
-				const normalizedAssignees = assigneeParamsRaw.map((value) => value.trim()).filter((value) => value.length > 0);
-				if (normalizedAssignees.length > 0) {
-					filters.assignee = normalizedAssignees.length === 1 ? normalizedAssignees[0] : normalizedAssignees;
-				}
-			}
-
-			if (labelParamsRaw.length > 0) {
-				const normalizedLabels = labelParamsRaw.map((value) => value.trim()).filter((value) => value.length > 0);
-				if (normalizedLabels.length > 0) {
-					filters.labels = normalizedLabels.length === 1 ? normalizedLabels[0] : normalizedLabels;
-				}
-			}
-
-			if (modifiedFileParamsRaw.length > 0) {
-				const normalizedModifiedFiles = modifiedFileParamsRaw
-					.map((value) => value.trim())
-					.filter((value) => value.length > 0);
-				if (normalizedModifiedFiles.length > 0) {
-					filters.modifiedFiles =
-						normalizedModifiedFiles.length === 1 ? normalizedModifiedFiles[0] : normalizedModifiedFiles;
-				}
-			}
-
-			const servicesWereReady = this.servicesInitialized;
-			const searchService = await this.getSearchServiceInstance();
-			if (servicesWereReady && (!types || types.includes("task"))) {
-				await this.core.refreshTasksForTaskRead();
-			}
-
-			const includeReadiness = url.searchParams.get("includeReadiness") === "true";
-			const results = searchService.search({ query, limit, types, filters, includeReadiness });
-			return Response.json(results);
+			const params = new URL(req.url).searchParams;
+			const options = {
+				...listOptions(params),
+				type: [...params.getAll("type"), ...params.getAll("types")],
+				taskType: params.getAll("taskType"),
+				assignee: [...params.getAll("assignee"), ...params.getAll("assignees")],
+				modifiedFile: [...params.getAll("modifiedFile"), ...params.getAll("modifiedFiles")],
+				limit: params.get("limit") || undefined,
+			};
+			const types = parseSearchTypes(options);
+			if (!types.length) return Response.json({ error: "type must be task, document, or decision" }, { status: 400 });
+			const query = await parseSearchQuery(this.core, options, types);
+			const results = await runSearchQuery(this.core, params.get("query") ?? undefined, query, {
+				includeReadiness: params.get("includeReadiness") === "true",
+				refreshCrossBranch: true,
+			});
+			return Response.json(
+				results.map((result) => (result.type === "task" ? { ...result, task: taskRow(result.task) } : result)),
+			);
 		} catch (error) {
+			if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 400 });
 			console.error("Error performing search:", error);
 			return Response.json({ error: "Search failed" }, { status: 500 });
 		}
@@ -770,56 +514,16 @@ export class BrowserProject {
 
 	private async handleCreateTask(req: Request): Promise<Response> {
 		const payload = await req.json();
-
-		if (!payload || typeof payload.title !== "string" || payload.title.trim().length === 0) {
-			return Response.json({ error: "Title is required" }, { status: 400 });
+		const normalized = normalizeTaskCreatePayload(payload);
+		if (!normalized.ok) {
+			return Response.json({ error: normalized.error }, { status: 400 });
 		}
-		const dueDate = parseDueDatePayload(payload.dueDate, false);
-		if (!dueDate.ok) return Response.json({ error: dueDate.error }, { status: 400 });
-
-		const acceptanceCriteria = Array.isArray(payload.acceptanceCriteriaItems)
-			? payload.acceptanceCriteriaItems
-					.map((item: { text?: string; checked?: boolean }) => ({
-						text: String(item?.text ?? ""),
-						checked: Boolean(item?.checked),
-					}))
-					.filter((item: { text: string }) => item.text.length > 0)
-			: [];
-		const definitionOfDoneAdd = Array.isArray(payload.definitionOfDoneAdd)
-			? payload.definitionOfDoneAdd
-					.map((item: unknown) => String(item ?? "").trim())
-					.filter((item: string) => item.length > 0)
-			: [];
-		const disableDefinitionOfDoneDefaults = Boolean(payload.disableDefinitionOfDoneDefaults);
 
 		try {
-			const milestone =
-				typeof payload.milestone === "string" ? await this.resolveMilestoneInput(payload.milestone) : undefined;
-
-			const { task: createdTask } = await this.core.createTaskFromInput({
-				title: payload.title,
-				dueDate: dueDate.value ?? undefined,
-				description: payload.description,
-				status: payload.status,
-				priority: payload.priority,
-				type: typeof payload.type === "string" ? payload.type : undefined,
-				project: typeof payload.project === "string" ? payload.project : undefined,
-				milestone,
-				labels: payload.labels,
-				assignee: payload.assignee,
-				dependencies: payload.dependencies,
-				references: payload.references,
-				modifiedFiles: payload.modifiedFiles,
-				parentTaskId: payload.parentTaskId,
-				implementationPlan: payload.implementationPlan,
-				implementationNotes: payload.implementationNotes,
-				finalSummary: payload.finalSummary,
-				acceptanceCriteria,
-				definitionOfDoneAdd,
-				disableDefinitionOfDoneDefaults,
-			});
+			const { task: createdTask } = await this.core.createTaskFromInput(normalized.input);
 			return Response.json(createdTask, { status: 201 });
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			if (isCreateLockError(error)) {
 				const message = error instanceof Error ? error.message : "Failed to create task";
 				return Response.json({ error: message }, { status: 409 });
@@ -833,12 +537,17 @@ export class BrowserProject {
 	 * Resolve the one task a detail read is about, or the response that explains why it could not be
 	 * resolved. Shared so every detail endpoint fails closed on an ambiguous ID the same way.
 	 */
-	private async resolveDetailTask(taskId: string): Promise<Task | Response> {
+	private async resolveDetailTask(taskId: string): Promise<{ task: Task; isDraft: boolean } | Response> {
 		if (!isValidTaskId(taskId)) return Response.json({ error: `Invalid task ID: ${taskId}` }, { status: 400 });
 		if (isDraftId(taskId)) {
 			try {
-				const draft = await this.core.filesystem.loadDraft(taskId);
-				return draft ?? Response.json({ error: `Task ${taskId} not found` }, { status: 404 });
+				const draft =
+					(await this.core.filesystem.loadDraft(taskId)) ?? (await this.core.filesystem.loadArchivedDraft(taskId));
+				if (draft) return { task: draft, isDraft: true };
+				const config = await this.core.filesystem.loadConfig();
+				if ((config?.prefixes?.task ?? "").trim().toLowerCase() !== "draft") {
+					return Response.json({ error: `Task ${taskId} not found` }, { status: 404 });
+				}
 			} catch (error) {
 				if (isAmbiguousIdError(error)) {
 					return Response.json({ error: error.message }, { status: 409 });
@@ -856,154 +565,46 @@ export class BrowserProject {
 				: error.message;
 			return Response.json({ error: message }, { status: 409 });
 		}
-		return resolvedTask ?? Response.json({ error: `Task ${taskId} not found` }, { status: 404 });
+		return resolvedTask
+			? { task: resolvedTask, isDraft: false }
+			: Response.json({ error: `Task ${taskId} not found` }, { status: 404 });
 	}
 
 	/**
-	 * One task, as a detail read returns it: the record plus the relationships derived at read time,
-	 * so the browser gets the dependency graph in the same response that opens the task.
+	 * One task as the browser shows it: the record plus what is derived from it, such as the dependency graph, the
+	 * record state and the kind of each reference. A read and a save both answer with it, so a saved task keeps
+	 * those fields. Without `isDraft`, the Draft status says whether the task is a draft.
 	 */
+	private async taskDetail(task: Task, isDraft?: boolean) {
+		await this.ensureServicesReady();
+		const [detail, resolvedReferences] = await Promise.all([
+			loadTaskDetail(this.core, task, { includeCrossBranch: true, isDraft }),
+			readTaskReferences(this.core.filesystem, task.references ?? []),
+		]);
+		return { ...detail, recordState: this.core.taskRecordState(task), resolvedReferences };
+	}
+
 	private async handleGetTask(taskId: string): Promise<Response> {
 		const resolved = await this.resolveDetailTask(taskId);
 		if (resolved instanceof Response) return resolved;
-		await this.ensureServicesReady();
-		return Response.json(await loadTaskDetail(this.core, resolved, { includeCrossBranch: true }));
+		return Response.json(await this.taskDetail(resolved.task, resolved.isDraft));
 	}
 
 	private async handleUpdateTask(req: Request, taskId: string): Promise<Response> {
 		const updates = await req.json();
-		const dueDate = parseDueDatePayload(updates?.dueDate, true);
-		if (!dueDate.ok) return Response.json({ error: dueDate.error }, { status: 400 });
-
-		const updateInput: TaskUpdateInput = {};
-		if ("expectedRevision" in updates) {
-			if (typeof updates.expectedRevision !== "string" || !updates.expectedRevision) {
-				return Response.json({ error: "expectedRevision must be a non-empty string." }, { status: 400 });
-			}
-			updateInput.expectedRevision = updates.expectedRevision;
-		}
-		for (const [field, inputField] of [
-			["definitionOfDoneRemove", "removeDefinitionOfDone"],
-			["definitionOfDoneCheck", "checkDefinitionOfDone"],
-			["definitionOfDoneUncheck", "uncheckDefinitionOfDone"],
-		] as const) {
-			if (!(field in updates)) continue;
-			const indices = updates[field];
-			if (
-				!Array.isArray(indices) ||
-				indices.some((value: unknown) => typeof value !== "number" || !Number.isFinite(value))
-			) {
-				return Response.json({ error: `${field} must be an array of finite numbers.` }, { status: 400 });
-			}
-			updateInput[inputField] = indices;
+		const normalized = normalizeTaskUpdatePayload(updates);
+		if (!normalized.ok) {
+			return Response.json({ error: normalized.error }, { status: 400 });
 		}
 
-		if ("title" in updates && typeof updates.title === "string") {
-			updateInput.title = updates.title;
-		}
-
-		if ("dueDate" in updates) {
-			updateInput.dueDate = dueDate.value ?? null;
-		}
-
-		if ("description" in updates && typeof updates.description === "string") {
-			updateInput.description = updates.description;
-		}
-
-		if ("status" in updates && typeof updates.status === "string") {
-			updateInput.status = updates.status;
-		}
-
-		if ("priority" in updates && typeof updates.priority === "string") {
-			updateInput.priority = updates.priority;
-		}
-
-		if ("type" in updates && typeof updates.type === "string") {
-			updateInput.type = updates.type;
-		}
-
-		if ("project" in updates && (typeof updates.project === "string" || updates.project === null)) {
-			updateInput.project = updates.project;
-		}
-
-		if ("milestone" in updates && (typeof updates.milestone === "string" || updates.milestone === null)) {
-			if (typeof updates.milestone === "string") {
-				updateInput.milestone = await this.resolveMilestoneInput(updates.milestone);
-			} else {
-				updateInput.milestone = updates.milestone;
-			}
-		}
-
-		if ("labels" in updates && Array.isArray(updates.labels)) {
-			updateInput.labels = updates.labels;
-		}
-
-		if ("assignee" in updates && Array.isArray(updates.assignee)) {
-			updateInput.assignee = updates.assignee;
-		}
-
-		if ("dependencies" in updates && Array.isArray(updates.dependencies)) {
-			updateInput.dependencies = updates.dependencies;
-		}
-
-		if ("references" in updates && Array.isArray(updates.references)) {
-			updateInput.references = updates.references;
-		}
-
-		if ("modifiedFiles" in updates && Array.isArray(updates.modifiedFiles)) {
-			updateInput.modifiedFiles = updates.modifiedFiles;
-		}
-
-		if ("implementationPlan" in updates && typeof updates.implementationPlan === "string") {
-			updateInput.implementationPlan = updates.implementationPlan;
-		}
-
-		if ("implementationNotes" in updates && typeof updates.implementationNotes === "string") {
-			updateInput.implementationNotes = updates.implementationNotes;
-		}
-
-		if ("askQuestion" in updates) updateInput.askQuestion = updates.askQuestion;
-		if ("answerQuestion" in updates) updateInput.answerQuestion = updates.answerQuestion;
-
-		if ("commentsAppend" in updates && Array.isArray(updates.commentsAppend)) {
-			const author =
-				typeof updates.commentAuthor === "string" && updates.commentAuthor.trim().length > 0
-					? updates.commentAuthor.trim()
-					: undefined;
-			updateInput.appendComments = updates.commentsAppend
-				.map((body: unknown) => ({
-					body: String(body ?? "").trim(),
-					...(author && { author }),
-				}))
-				.filter((comment: { body: string }) => comment.body.length > 0);
-		}
-
-		if ("finalSummary" in updates && typeof updates.finalSummary === "string") {
-			updateInput.finalSummary = updates.finalSummary;
-		}
-
-		if ("acceptanceCriteriaItems" in updates && Array.isArray(updates.acceptanceCriteriaItems)) {
-			updateInput.acceptanceCriteria = updates.acceptanceCriteriaItems
-				.map((item: { text?: string; checked?: boolean }) => ({
-					text: String(item?.text ?? ""),
-					checked: Boolean(item?.checked),
-				}))
-				.filter((item: { text: string }) => item.text.length > 0);
-		}
-
-		if ("definitionOfDoneAdd" in updates && Array.isArray(updates.definitionOfDoneAdd)) {
-			updateInput.addDefinitionOfDone = updates.definitionOfDoneAdd
-				.map((item: unknown) => ({ text: String(item ?? "").trim(), checked: false }))
-				.filter((item: { text: string }) => item.text.length > 0);
-		}
-
+		let result: TaskEditResult;
 		try {
-			// editTaskOrDraft keeps a draft a draft, or promotes it when a real status is requested.
-			const updatedTask = isDraftId(taskId)
-				? (await this.core.editTaskOrDraft(taskId, updateInput)).task
-				: await this.core.updateTaskFromInput(taskId, updateInput);
-			return Response.json(updatedTask);
+			result = await this.core.editTaskOrDraft(taskId, normalized.input);
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
+			if (error instanceof TaskAssignmentConflict) {
+				return Response.json({ error: error.prompt, code: "TASK_ASSIGNED", revision: error.revision }, { status: 409 });
+			}
 			if (error instanceof TaskChangedError) {
 				return Response.json({ error: error.message, code: "TASK_CHANGED" }, { status: 409 });
 			}
@@ -1013,7 +614,7 @@ export class BrowserProject {
 			const demotionState = readMovedState(error, "demotionState");
 			if (demotionState) {
 				this.broadcastDataUpdated();
-				const demotionFailureCause = readDemotionFailureCause(error);
+				const demotionFailureCause = readMutationDemotionCause(error);
 				return Response.json(
 					{ error: message, demotionState, ...(demotionFailureCause ? { demotionFailureCause } : {}) },
 					{ status: 500 },
@@ -1022,6 +623,11 @@ export class BrowserProject {
 			const conflict = isAmbiguousIdError(error) || isAmbiguousTaskIdError(error) || isTaskLockError(error);
 			return Response.json({ error: message }, { status: conflict ? 409 : 400 });
 		}
+		// Built after the save, so a failed read is never reported as a rejected change. Every saved draft has the
+		// Draft status: a draft edit keeps it, promotion replaces it and demotion sets it.
+		const { task, ...report } = result;
+		if (report.newId) this.broadcastDataUpdated();
+		return Response.json({ ...(await this.taskDetail(task)), ...(report.newId ? { linkChanges: report } : {}) });
 	}
 
 	private async handleArchiveTask(taskId: string): Promise<Response> {
@@ -1052,20 +658,97 @@ export class BrowserProject {
 		}
 	}
 
+	private async handleRestoreTask(taskId: string): Promise<Response> {
+		try {
+			const restored = isDraftId(taskId) ? await this.core.restoreDraft(taskId) : await this.core.restoreTask(taskId);
+			if (!restored) {
+				return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
+			}
+			this.broadcastDataUpdated();
+			return Response.json({ success: true });
+		} catch (error) {
+			if (error instanceof RecordRefusedError) {
+				return Response.json({ error: error.message }, { status: 400 });
+			}
+			const restoreState = readMovedState(error, "restoreState");
+			if (restoreState) {
+				this.broadcastDataUpdated();
+				const message = error instanceof Error ? error.message : "Failed to restore task";
+				console.error("Error restoring task after it moved:", error);
+				return Response.json({ error: message, restoreState }, { status: 500 });
+			}
+			if (
+				isAmbiguousIdError(error) ||
+				isAmbiguousTaskIdError(error) ||
+				isCreateLockError(error) ||
+				isTaskLockError(error)
+			) {
+				return Response.json({ error: error.message }, { status: 409 });
+			}
+			const message = error instanceof Error ? error.message : "Failed to restore task";
+			console.error("Error restoring task:", error);
+			return Response.json({ error: message }, { status: 500 });
+		}
+	}
+
+	private async handleDeleteTask(taskId: string, req?: Request): Promise<Response> {
+		try {
+			if (isDraftId(taskId)) {
+				const { success, cleanedRecordIds, notCleaned } = await this.core.deleteDraft(taskId);
+				if (!success) {
+					return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
+				}
+				this.broadcastDataUpdated();
+				return Response.json({ success: true, cleanedRecordIds, notCleaned });
+			}
+
+			const force = req ? new URL(req.url).searchParams.get("force") === "true" : false;
+			const { success, cleanedRecordIds, notCleaned } = await this.core.deleteTask(taskId, undefined, { force });
+			if (!success) {
+				return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
+			}
+			this.broadcastDataUpdated();
+			return Response.json({ success: true, cleanedRecordIds, notCleaned });
+		} catch (error) {
+			if (error instanceof RecordRefusedError) {
+				return Response.json({ error: error.message }, { status: 400 });
+			}
+			const deleteState = readMovedState(error, "deleteState");
+			if (deleteState) {
+				this.broadcastDataUpdated();
+				const message = error instanceof Error ? error.message : "Failed to delete task";
+				console.error("Error deleting task after it moved:", error);
+				return Response.json({ error: message, deleteState }, { status: 500 });
+			}
+			if (
+				isAmbiguousIdError(error) ||
+				isAmbiguousTaskIdError(error) ||
+				isCreateLockError(error) ||
+				isTaskLockError(error)
+			) {
+				return Response.json({ error: error.message }, { status: 409 });
+			}
+			const message = error instanceof Error ? error.message : "Failed to delete task";
+			console.error("Error deleting task:", error);
+			return Response.json({ error: message }, { status: 500 });
+		}
+	}
+
 	private async handleDemoteTask(taskId: string): Promise<Response> {
 		try {
-			const { success, cleanedTaskIds } = await this.core.demoteTask(taskId);
-			if (!success) {
+			const demotion = await this.core.demoteTask(taskId);
+			if (!demotion) {
 				return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
 			}
 
 			this.broadcastDataUpdated();
-			return Response.json({ success: true, cleanedTaskIds });
+			const { task: _draft, ...report } = demotion;
+			return Response.json({ success: true, ...report });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to demote task";
 			const conflict = isAmbiguousTaskIdError(error) || isCreateLockError(error) || isTaskLockError(error);
 			const knownDemotionState = readMovedState(error, "demotionState");
-			const demotionFailureCause = readDemotionFailureCause(error);
+			const demotionFailureCause = readMutationDemotionCause(error);
 			if (knownDemotionState) {
 				this.broadcastDataUpdated();
 			}
@@ -1138,64 +821,14 @@ export class BrowserProject {
 			this.core.filesystem.invalidateConfigCache();
 			const currentConfig = await this.core.filesystem.loadConfig();
 			if (!currentConfig) return Response.json({ error: "Configuration not found" }, { status: 404 });
-			const updatedConfig = { ...currentConfig };
-			// The only settings a browser may change. Every other field in the request is ignored and
-			// keeps its saved value, so this endpoint can never set a setting that runs a command, such
-			// as onStatusChange or defaultEditor. A new Settings field is saved once it is added here
-			// with its check below.
-			const editableFields = [
-				"projectName",
-				"dateFormat",
-				"autoCommit",
-				"remoteOperations",
-				"defaultStatus",
-				"definitionOfDone",
-				"defaultPort",
-				"autoOpenBrowser",
-				"hideEmptyColumns",
-				"maxColumnWidth",
-				"zeroPaddedIds",
-			] as const;
-			for (const field of editableFields) {
-				if (Object.hasOwn(input, field)) {
-					const value = input[field];
-					let valid = false;
-					switch (field) {
-						case "projectName":
-							valid = typeof value === "string" && !!value.trim() && !/[\r\n\u2028\u2029]/.test(value);
-							break;
-						case "dateFormat":
-						case "defaultStatus":
-							valid = typeof value === "string" && !/[\r\n\u2028\u2029]/.test(value);
-							break;
-						case "definitionOfDone":
-							valid = Array.isArray(value) && value.every((item) => typeof item === "string");
-							break;
-						case "defaultPort":
-							valid = Number.isInteger(value) && value >= 1 && value <= 65535;
-							break;
-						case "maxColumnWidth":
-							valid = Number.isInteger(value) && value > 0;
-							break;
-						case "zeroPaddedIds":
-							valid = Number.isInteger(value) && value >= 0;
-							break;
-						case "autoCommit":
-						case "remoteOperations":
-						case "autoOpenBrowser":
-						case "hideEmptyColumns":
-							valid = typeof value === "boolean";
-							break;
-					}
-					if (!valid) return Response.json({ error: `Invalid ${field}` }, { status: 400 });
-					(updatedConfig as unknown as Record<string, unknown>)[field] = value;
-				}
+
+			const applied = applyBrowserConfigUpdates(currentConfig, input);
+			if (!applied.ok) {
+				return Response.json({ error: applied.error }, { status: 400 });
 			}
 
-			// Save configuration
-			await this.core.filesystem.saveConfig(updatedConfig);
-
-			return Response.json(updatedConfig);
+			await this.core.filesystem.saveConfig(applied.next);
+			return Response.json(applied.next);
 		} catch (error) {
 			console.error("Error updating config:", error);
 			return Response.json({ error: "Failed to update configuration" }, { status: 500 });
@@ -1203,24 +836,31 @@ export class BrowserProject {
 	}
 
 	// Draft handlers
-	private async handleListDrafts(): Promise<Response> {
+	private async handleListDrafts(req?: Request): Promise<Response> {
 		try {
-			const drafts = await this.core.filesystem.listDrafts();
-			return Response.json(drafts);
+			const archived = req ? new URL(req.url).searchParams.get("archived") === "true" : false;
+			const drafts = archived
+				? await this.core.filesystem.listArchivedDrafts()
+				: await this.core.filesystem.listDrafts();
+			return Response.json(drafts.map(taskRow));
 		} catch (error) {
 			console.error("Error listing drafts:", error);
 			return Response.json([]);
 		}
 	}
 
-	private async handlePromoteDraft(draftId: string): Promise<Response> {
+	private async handlePromoteDraft(draftId: string, req: Request): Promise<Response> {
 		try {
-			const success = await this.core.promoteDraft(draftId);
-			if (!success) {
+			const force = new URL(req.url).searchParams.get("force") === "true";
+			const promoted = await this.core.promoteDraft(draftId, undefined, { force });
+			if (!promoted) {
 				return Response.json({ error: "Draft not found" }, { status: 404 });
 			}
-			return Response.json({ success: true });
+			this.broadcastDataUpdated();
+			const { task: _task, ...report } = promoted;
+			return Response.json({ success: true, ...report });
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			console.error("Error promoting draft:", error);
 			if (isCreateLockError(error) || isAmbiguousIdError(error) || isTaskLockError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
@@ -1240,26 +880,19 @@ export class BrowserProject {
 		try {
 			body = JSON.parse(text);
 		} catch {
-			throw new BacklogToolError("Request body must be valid JSON.", "VALIDATION_ERROR");
+			throw new MilestoneOperationError("Request body must be valid JSON.", "VALIDATION_ERROR");
 		}
 
 		if (!body || typeof body !== "object" || Array.isArray(body)) {
-			throw new BacklogToolError("Request body must be a JSON object.", "VALIDATION_ERROR");
+			throw new MilestoneOperationError("Request body must be a JSON object.", "VALIDATION_ERROR");
 		}
 
 		return body as Record<string, unknown>;
 	}
 
-	private getMilestoneMutationMessage(result: { content: Array<{ type: string; text?: string }> }): string {
-		return result.content
-			.filter((item) => item.type === "text" && typeof item.text === "string")
-			.map((item) => item.text)
-			.join("\n");
-	}
-
 	private milestoneMutationErrorResponse(error: unknown, context: string): Response {
 		const status =
-			error instanceof BacklogToolError
+			error instanceof MilestoneOperationError
 				? error.code === "NOT_FOUND"
 					? 404
 					: error.code === "VALIDATION_ERROR"
@@ -1271,7 +904,7 @@ export class BrowserProject {
 			console.error(context, error);
 		}
 		return Response.json(
-			{ error: message, code: error instanceof BacklogToolError ? error.code : "INTERNAL_ERROR" },
+			{ error: message, code: error instanceof MilestoneOperationError ? error.code : "INTERNAL_ERROR" },
 			{ status },
 		);
 	}
@@ -1311,7 +944,12 @@ export class BrowserProject {
 
 	private async handleCreateMilestone(req: Request): Promise<Response> {
 		try {
-			const body = (await req.json()) as { title?: string; description?: string; dueDate?: unknown };
+			const body = (await req.json()) as {
+				title?: string;
+				description?: string;
+				dueDate?: unknown;
+				linkedProjects?: unknown;
+			};
 			const title = body.title?.trim();
 
 			if (!title) {
@@ -1320,49 +958,19 @@ export class BrowserProject {
 			const dueDate = parseDueDatePayload(body.dueDate, false);
 			if (!dueDate.ok) return Response.json({ error: dueDate.error }, { status: 400 });
 
-			// Check for duplicates
-			const existingMilestones = await this.core.filesystem.listMilestones();
-			const buildAliasKeys = (value: string): Set<string> => {
-				const normalized = value.trim().toLowerCase();
-				const keys = new Set<string>();
-				if (!normalized) {
-					return keys;
-				}
-				keys.add(normalized);
-				if (/^\d+$/.test(normalized)) {
-					const numeric = String(Number.parseInt(normalized, 10));
-					keys.add(numeric);
-					keys.add(`m-${numeric}`);
-					return keys;
-				}
-				const match = normalized.match(/^m-(\d+)$/);
-				if (match?.[1]) {
-					const numeric = String(Number.parseInt(match[1], 10));
-					keys.add(numeric);
-					keys.add(`m-${numeric}`);
-				}
-				return keys;
-			};
-			const requestedKeys = buildAliasKeys(title);
-			const duplicate = existingMilestones.find((milestone) => {
-				const milestoneKeys = new Set<string>([...buildAliasKeys(milestone.id), ...buildAliasKeys(milestone.title)]);
-				for (const key of requestedKeys) {
-					if (milestoneKeys.has(key)) {
-						return true;
-					}
-				}
-				return false;
+			const result = await new MilestoneHandlers(this.core).addMilestone({
+				name: title,
+				description: body.description,
+				dueDate: dueDate.value ?? undefined,
+				linkProjects: parseLinkedProjects(body.linkedProjects),
 			});
-			if (duplicate) {
+			this.broadcastDataUpdated("milestones");
+			return Response.json(result.milestone, { status: 201 });
+		} catch (error) {
+			if (error instanceof MilestoneOperationError && error.reason === "alias-conflict") {
 				return Response.json({ error: "A milestone with this title or ID already exists" }, { status: 400 });
 			}
-
-			const milestone = await this.core.filesystem.createMilestone(title, body.description, dueDate.value ?? undefined);
-			this.broadcastDataUpdated("milestones");
-			return Response.json(milestone, { status: 201 });
-		} catch (error) {
-			console.error("Error creating milestone:", error);
-			return Response.json({ error: "Failed to create milestone" }, { status: 500 });
+			return this.milestoneMutationErrorResponse(error, "Error creating milestone");
 		}
 	}
 
@@ -1378,21 +986,19 @@ export class BrowserProject {
 				return Response.json({ error: "Milestone title is required" }, { status: 400 });
 			}
 
-			const sourceMilestone = await this.core.filesystem.loadMilestone(milestoneId);
-			const result = await new MilestoneHandlers(this.core).renameMilestone({
+			const result = await new MilestoneHandlers(this.core).editMilestone({
 				from: milestoneId,
 				to: title,
 				updateTasks,
 				dueDate: "dueDate" in body ? (dueDate.value ?? null) : undefined,
+				linkedProjects: parseLinkedProjects(body.linkedProjects),
 			});
-			const milestone =
-				(await this.core.filesystem.loadMilestone(sourceMilestone?.id ?? milestoneId)) ??
-				(await this.core.filesystem.loadMilestone(title));
 			this.broadcastDataUpdated("milestones");
 			return Response.json({
 				success: true,
-				milestone: milestone ?? null,
-				message: this.getMilestoneMutationMessage(result),
+				milestone: result.milestone,
+				updatedTaskIds: result.updatedTaskIds,
+				message: result.message,
 			});
 		} catch (error) {
 			return this.milestoneMutationErrorResponse(error, "Error updating milestone");
@@ -1423,7 +1029,9 @@ export class BrowserProject {
 			this.broadcastDataUpdated("milestones");
 			return Response.json({
 				success: true,
-				message: this.getMilestoneMutationMessage(result),
+				milestone: result.milestone,
+				updatedTaskIds: result.updatedTaskIds,
+				message: result.message,
 			});
 		} catch (error) {
 			return this.milestoneMutationErrorResponse(error, "Error removing milestone");
@@ -1432,16 +1040,37 @@ export class BrowserProject {
 
 	private async handleArchiveMilestone(milestoneId: string): Promise<Response> {
 		try {
-			const result = await this.core.archiveMilestone(milestoneId);
-			if (!result.success) {
-				return Response.json({ error: "Milestone not found" }, { status: 404 });
-			}
+			const result = await new MilestoneHandlers(this.core).archiveMilestone({ name: milestoneId });
 			this.broadcastDataUpdated("milestones");
-			return Response.json({ success: true, milestone: result.milestone ?? null });
+			return Response.json({ success: true, milestone: result.milestone, message: result.message });
 		} catch (error) {
-			const message = error instanceof Error ? error.message : "Failed to archive milestone";
-			console.error("Error archiving milestone:", error);
-			return Response.json({ error: message }, { status: 500 });
+			return this.milestoneMutationErrorResponse(error, "Error archiving milestone");
+		}
+	}
+
+	private async handleRestoreMilestone(milestoneId: string): Promise<Response> {
+		try {
+			const result = await new MilestoneHandlers(this.core).restoreMilestone({ name: milestoneId });
+			this.broadcastDataUpdated("milestones");
+			return Response.json({ success: true, milestone: result.milestone, message: result.message });
+		} catch (error) {
+			return this.milestoneMutationErrorResponse(error, "Error restoring milestone");
+		}
+	}
+
+	private async handleDeleteMilestone(milestoneId: string): Promise<Response> {
+		try {
+			const { milestone, message, cleanedRecordIds, notCleaned } = await new MilestoneHandlers(
+				this.core,
+			).deleteMilestone({
+				name: milestoneId,
+			});
+			this.broadcastDataUpdated("milestones");
+			return Response.json({ success: true, milestone, message, cleanedRecordIds, notCleaned });
+		} catch (error) {
+			// The milestone is gone even though a later step failed, so clients must reload.
+			if (readMovedState(error, "deleteState")) this.broadcastDataUpdated("milestones");
+			return this.milestoneMutationErrorResponse(error, "Error deleting milestone");
 		}
 	}
 
@@ -1468,13 +1097,15 @@ export class BrowserProject {
 			const { updatedTask, changedTasks } = await this.core.reorderTask({
 				taskId,
 				targetStatus,
+				force: body.force === true,
 				orderedTaskIds,
 				targetMilestone,
 				commitMessage: `Reorder tasks in ${targetStatus}`,
 			});
 
-			return Response.json({ success: true, task: updatedTask, changedTasks });
+			return Response.json({ success: true, task: taskRow(updatedTask), changedTasks: changedTasks.map(taskRow) });
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			const message = error instanceof Error ? error.message : "Failed to reorder task";
 			if (isAmbiguousTaskIdError(error)) {
 				return Response.json({ error: message }, { status: 409 });
@@ -1511,12 +1142,19 @@ export class BrowserProject {
 			const { movedTasks, changedTasks, failures } = await this.core.moveTasksToStatus({
 				taskIds,
 				targetStatus,
+				force: body.force === true,
 				targetMilestone,
 				commitMessage: `Move ${taskIds.length} tasks to ${targetStatus}`,
 			});
 
-			return Response.json({ success: failures.length === 0, tasks: movedTasks, changedTasks, failures });
+			return Response.json({
+				success: failures.length === 0,
+				tasks: movedTasks.map(taskRow),
+				changedTasks: changedTasks.map(taskRow),
+				failures,
+			});
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			const message = error instanceof Error ? error.message : "Failed to move tasks";
 			const isValidationError = message.includes("required");
 			if (!isValidationError) {
@@ -1529,7 +1167,8 @@ export class BrowserProject {
 	private async handleGetDuplicateTasks(): Promise<Response> {
 		try {
 			await this.ensureServicesReady();
-			return Response.json(await this.core.previewDuplicateTaskIdRepair());
+			const plan = await this.core.previewProjectDuplicateIdRepair();
+			return Response.json({ ...plan, groups: duplicateGroupRows(plan.groups) });
 		} catch (error) {
 			return Response.json({ error: String(error) }, { status: 500 });
 		}
@@ -1542,8 +1181,11 @@ export class BrowserProject {
 			if (!fingerprint) {
 				return Response.json({ error: "A repair preview fingerprint is required." }, { status: 400 });
 			}
-			const result = await this.core.repairDuplicateTaskIds(fingerprint);
-			return Response.json(result);
+			const result = await this.core.repairProjectDuplicateIds(fingerprint);
+			if ((result.remainingContentGroups?.length ?? 0) === 0 && result.changes.some((change) => Boolean(change.kind))) {
+				this.broadcastDataUpdated();
+			}
+			return Response.json({ ...result, remainingGroups: duplicateGroupRows(result.remainingGroups) });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			const status = message.includes("changed after the preview") ? 409 : 400;
@@ -1620,31 +1262,30 @@ export class BrowserProject {
 		}
 	}
 
-	private async handleGetStatistics(): Promise<Response> {
+	private async handleGetStatistics(req?: Request): Promise<Response> {
 		try {
+			const rawDays = req ? new URL(req.url).searchParams.get("days") : null;
+			const windowDays = parseStatisticsWindowParam(rawDays);
+			if (windowDays === "invalid") {
+				return Response.json(
+					{ error: 'Invalid days parameter. Provide a positive integer (1-3650) or "all".' },
+					{ status: 400 },
+				);
+			}
+
 			const servicesWereReady = this.servicesInitialized;
 			const store = await this.getContentStoreInstance();
 			const currentConfig = await this.core.filesystem.loadConfig();
 			await store.ensureConfigWatcher();
 			if (servicesWereReady) await this.core.refreshTasksForTaskRead();
-			const corpus = store.getTaskCorpusSnapshot();
-			const corpusConfig = corpus.config ?? currentConfig;
-			const drafts = await this.core.filesystem.listDrafts();
-			const statuses = (corpusConfig?.statuses || DEFAULT_STATUSES) as string[];
-			const tasks = corpus.identityIndex?.getTasks(true) ?? corpus.activeTasks;
-			const priorities = currentConfig?.priorities ?? corpusConfig?.priorities ?? [];
+			const statistics = await loadSingleProjectStatistics(this.core, {
+				projectId: this.id,
+				windowDays,
+				corpus: store.getTaskCorpusSnapshot(),
+				currentConfig,
+			});
 
-			// Calculate statistics using the exact same function as CLI
-			const statistics = getTaskStatistics(tasks, drafts, statuses, priorities);
-
-			// Convert Maps to objects for JSON serialization
-			const response = {
-				...statistics,
-				statusCounts: Object.fromEntries(statistics.statusCounts),
-				priorityCounts: Object.fromEntries(statistics.priorityCounts),
-			};
-
-			return Response.json(response);
+			return Response.json(statisticsWithTaskRows(statistics));
 		} catch (error) {
 			console.error("Error getting statistics:", error);
 			return Response.json({ error: "Failed to get statistics" }, { status: 500 });
@@ -1657,6 +1298,7 @@ export class BrowserProject {
 			const backlogResolution = this.core.filesystem.resolveBacklogDirectoryInfo();
 			return Response.json({
 				initialized: !!config,
+				defaultProjectName: defaultProjectName(this.core.filesystem.rootDir, config),
 				projectPath: this.core.filesystem.rootDir,
 				backlogDirectory: backlogResolution.backlogDir,
 				backlogDirectorySource: backlogResolution.source,
@@ -1667,6 +1309,7 @@ export class BrowserProject {
 			console.error("Error getting status:", error);
 			return Response.json({
 				initialized: false,
+				defaultProjectName: defaultProjectName(this.core.filesystem.rootDir),
 				projectPath: this.core.filesystem.rootDir,
 				backlogDirectory: null,
 				backlogDirectorySource: null,
@@ -1689,10 +1332,6 @@ export class BrowserProject {
 					: undefined;
 			const configLocation =
 				body.configLocation === "folder" || body.configLocation === "root" ? body.configLocation : undefined;
-			const integrationMode = body.integrationMode as "mcp" | "cli" | "none" | undefined;
-			const mcpClients = Array.isArray(body.mcpClients) ? body.mcpClients : [];
-			const agentInstructions = Array.isArray(body.agentInstructions) ? body.agentInstructions : [];
-			const installClaudeAgentFlag = parseOptionalBoolean(body.installClaudeAgent) ?? false;
 			const filesystemOnly = parseOptionalBoolean(body.filesystemOnly) ?? false;
 			const advancedConfig = { ...(body.advancedConfig || {}) };
 			// The browser cannot choose a command for this server to run, as in Settings: Open in editor runs
@@ -1722,10 +1361,6 @@ export class BrowserProject {
 				backlogDirectory,
 				backlogDirectorySource,
 				configLocation,
-				integrationMode: integrationMode || "none",
-				mcpClients,
-				agentInstructions,
-				installClaudeAgent: installClaudeAgentFlag,
 				filesystemOnly,
 				advancedConfig,
 				existingConfig: null,
@@ -1739,7 +1374,6 @@ export class BrowserProject {
 			return Response.json({
 				success: result.success,
 				projectName: result.projectName,
-				mcpResults: result.mcpResults,
 			});
 		} catch (error) {
 			console.error("Error initializing project:", error);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
@@ -38,7 +38,7 @@ async function addWorktree(mainRepo: string, testDir: string, branch: string): P
 	return worktree;
 }
 
-describe("task ID allocation across git worktrees", () => {
+describe("ID allocation across git worktrees", () => {
 	let testDir: string;
 
 	afterEach(async () => {
@@ -61,6 +61,18 @@ describe("task ID allocation across git worktrees", () => {
 
 		expect(mainTask.task.id).toBe("TASK-2");
 		expect(await mainCore.fs.loadTask("task-2")).not.toBeNull();
+	});
+
+	it("allocates after an uncommitted milestone in a sibling worktree", async () => {
+		testDir = createUniqueTestDir("worktree-milestone-id");
+		const mainRepo = await createRepository(testDir, "Worktree Milestone ID Test");
+		const sibling = await addWorktree(mainRepo, testDir, "feature-milestone");
+
+		const siblingMilestone = await new Core(sibling).createMilestone("Sibling milestone");
+		expect(siblingMilestone.id).toBe("m-0");
+
+		const mainMilestone = await new Core(mainRepo).createMilestone("Main milestone");
+		expect(mainMilestone.id).toBe("m-1");
 	});
 
 	it("allocates after a task archived in a sibling worktree", async () => {
@@ -116,7 +128,7 @@ describe("task ID allocation across git worktrees", () => {
 		await mainCore.createTaskFromInput({ title: "Draft to promote", status: "Draft" }, false);
 		const promoted = await mainCore.promoteDraft("draft-1", false);
 
-		expect(promoted).toBe(true);
+		expect(promoted).not.toBeNull();
 		const promotedTask = await mainCore.fs.loadTask("task-2");
 		expect(promotedTask?.title).toBe("Draft to promote");
 	});
@@ -180,5 +192,20 @@ describe("task ID allocation across git worktrees", () => {
 
 		const mainTask = await mainCore.createTaskFromInput({ title: "Main task" }, false);
 		expect(mainTask.task.id).toBe("OPS-2");
+	});
+
+	it("names a sibling worktree it cannot read instead of allocating an ID", async () => {
+		testDir = createUniqueTestDir("worktree-unreadable-id");
+		const mainRepo = await createRepository(testDir, "Worktree Unreadable Test");
+		const sibling = await addWorktree(mainRepo, testDir, "feature-unreadable");
+		// Stands in for a worktree that another Git command is adding or removing:
+		// Git cannot open a worktree whose .git file points at a missing directory.
+		await writeFile(join(sibling, ".git"), "gitdir: /nonexistent/gitdir\n");
+
+		const mainCore = new Core(mainRepo);
+		await expect(mainCore.createTaskFromInput({ title: "Main task" }, false)).rejects.toThrow(
+			`Cannot read the Git worktree at ${sibling}.`,
+		);
+		expect(await mainCore.fs.loadTask("task-1")).toBeNull();
 	});
 });

@@ -9,16 +9,16 @@ groma:
     - scanner: typescript
       file: src/agent-instructions.ts
     - scanner: typescript
-      file: src/mcp/workflow-guides.ts
-    - scanner: typescript
       file: src/commands/instructions.ts
     - scanner: typescript
       file: src/guidelines/cli-instructions/index.ts
     - scanner: typescript
-      file: src/guidelines/mcp/index.ts
-    - scanner: typescript
       file: src/guidelines/index.ts
-description: Workflow guides that teach agents how to use Backlog.md
+    - scanner: typescript
+      file: src/guidelines/human-instructions/index.ts
+    - scanner: typescript
+      file: src/ui/startup.ts
+description: Workflow guides for agents and people, built into the executable
 ---
 
-Holds the overview, task creation, task execution and task finalization guides that ship inside the executable. Agents read them with `backlog instructions <guide>`, or as backlog://workflow resources over MCP. During init it also writes a short nudge into AGENTS.md, CLAUDE.md, GEMINI.md, the Copilot instructions or the README that points agents to `backlog instructions overview`.
+`backlog agent-instructions` lists the features and guides that ship in the executable, and agents use `backlog agent-instructions <guide>` for the current step. `backlog instructions` opens the guides written for people. Project setup can add a short pointer to these guides in the selected instruction files. Opening the terminal app or the browser refreshes older managed blocks when the embedded instructions change. An agent client set up for the 1.x MCP server still starts `backlog mcp`, which runs the same refresh so the old MCP block becomes the current block.

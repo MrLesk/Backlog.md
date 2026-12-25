@@ -13,7 +13,7 @@ permissions:
 env:
   NODE_OPTIONS: --use-openssl-ca
   NODE_USE_SYSTEM_CA: '0'
-  BUN_VERSION: 1.4.4
+  BUN_VERSION: 1.5.0
 
 jobs:
   test:
@@ -30,7 +30,8 @@ jobs:
             test_workers: 4
           - os: windows-latest
             test_profile: platform
-            test_workers: 4
+            # Several files start concurrent Git processes. Four workers can exhaust the test timeout.
+            test_workers: 2
     runs-on: ${{ matrix.os }}
     steps:
       - &secure-tls
@@ -163,22 +164,16 @@ jobs:
         include:
           - os: ubuntu-latest
             target: bun-linux-x64
-            smoke: true
-          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
             target: bun-linux-arm64
-            smoke: false
-          - os: macos-latest
+          - os: macos-26-intel
             target: bun-darwin-x64
-            smoke: true
           - os: macos-latest
             target: bun-darwin-arm64
-            smoke: false
           - os: windows-latest
             target: bun-windows-x64
-            smoke: true
-          - os: ubuntu-latest
+          - os: windows-11-arm
             target: bun-windows-arm64
-            smoke: false
     runs-on: ${{ matrix.os }}
     steps:
       - *secure-tls
@@ -187,7 +182,7 @@ jobs:
         with:
           node-version: 26.13.1
       - name: Install checksum-verified Bun
-        run: node scripts/prepare-bun-runtime.cjs
+        run: node scripts/prepare-bun-runtime.cjs "${{ matrix.target }}"
       - uses: actions/cache@v6.1.0
         id: cache
         with:
@@ -197,9 +192,6 @@ jobs:
             ${{ runner.os }}-${{ matrix.os }}-bun-${{ env.BUN_VERSION }}-
       - shell: bash
         run: bun install --cafile "$SSL_CERT_FILE" --frozen-lockfile --linker=isolated
-      - name: Prepare checksum-verified target runtime
-        shell: bash
-        run: node scripts/prepare-bun-runtime.cjs "${{ matrix.target }}"
       - name: Build standalone binary
         shell: bash
         run: |
@@ -210,13 +202,16 @@ jobs:
             BACKLOG_BUILD_OUTFILE="$OUT" \
             bun scripts/build.ts
       - name: Smoke-test binary
-        if: matrix.smoke
         shell: bash
         run: |
           FILE="backlog-test${{ contains(matrix.target,'windows') && '.exe' || '' }}"
           VER="$(jq -r .version package.json)"
           chmod +x "$FILE"
           bun scripts/smoke-compiled-build.ts "$FILE" "$VER"
+      - name: Test release signing with a temporary macOS identity
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/smoke-macos-signing.sh "backlog-test"
       - name: Run interactive TUI tests against compiled binary
         if: matrix.target == 'bun-linux-x64'
         shell: bash

@@ -14,13 +14,19 @@ export function unansweredQuestions(task: Pick<Task, "questions">): TaskQuestion
  * the open task lists first, and how many more are open. Nothing once every question has its answer.
  */
 export function newestOpenQuestion(
-	task: Pick<Task, "questions">,
+	task: Pick<Task, "questions" | "rowSummary">,
 ): { question: TaskQuestion; more: number } | undefined {
+	if (task.rowSummary) return task.rowSummary.openQuestion;
 	const [question, ...older] = unansweredQuestions(task);
 	return question && { question, more: older.length };
 }
 
 /** A task needs feedback until its last open question receives an answer. */
-export function needsFeedback(task: Pick<Task, "questions">): boolean {
-	return unansweredQuestions(task).length > 0;
+export function needsFeedback(task: Pick<Task, "questions" | "rowSummary">): boolean {
+	return Boolean(newestOpenQuestion(task));
+}
+
+export function openQuestionCount(task: Pick<Task, "questions" | "rowSummary">): number {
+	const open = newestOpenQuestion(task);
+	return open ? open.more + 1 : 0;
 }

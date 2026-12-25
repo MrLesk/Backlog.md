@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import type { Task } from "../../types";
 import type { SubtaskProgress } from "../../utils/task-subtasks.ts";
+import { type TranslateFn, type TranslatePluralFn, useI18n } from "../contexts/I18nContext";
 import TaskLink from "./TaskLink";
 
 /**
@@ -14,13 +15,24 @@ import TaskLink from "./TaskLink";
 /** What an opened level says when the filters keep none of its subtasks. */
 export const NO_MATCHING_SUBTASKS = "No subtasks match these filters";
 
-function countSubtasks(total: number): string {
+function countSubtasks(total: number, tPlural?: TranslatePluralFn): string {
+	if (tPlural) return tPlural(total, "tasks.subtaskOne", "tasks.subtaskOther");
 	return `${total} ${total === 1 ? "subtask" : "subtasks"}`;
 }
 
 /** What a marker says to screen readers and in its tooltip, for example "3 subtasks, 1 done". */
-export function describeSubtasks({ total, completed }: SubtaskProgress): string {
-	return `${countSubtasks(total)}, ${completed === 0 ? "none" : completed} done`;
+export function describeSubtasks(
+	{ total, completed }: SubtaskProgress,
+	t?: TranslateFn,
+	tPlural?: TranslatePluralFn,
+): string {
+	const subtasks = countSubtasks(total, tPlural);
+	if (t) {
+		return completed === 0
+			? t("tasks.subtasksSummaryNone", { subtasks })
+			: t("tasks.subtasksSummaryDone", { subtasks, completed });
+	}
+	return `${subtasks}, ${completed === 0 ? "none" : completed} done`;
 }
 
 interface SubtaskToggleProps {
@@ -72,7 +84,8 @@ function Chevron({ isOpen }: { isOpen: boolean }) {
 
 /** The marker after a title in the List and in a tree of subtasks: "1/3" with a chevron. */
 export function SubtaskMarker({ progress, isOpen, onToggle, controls }: SubtaskToggleProps) {
-	const description = describeSubtasks(progress);
+	const { t, tPlural } = useI18n();
+	const description = describeSubtasks(progress, t, tPlural);
 	return (
 		<button
 			type="button"
@@ -94,7 +107,8 @@ export function SubtaskMarker({ progress, isOpen, onToggle, controls }: SubtaskT
 
 /** The last line of a Board card whose task has subtasks: "3 subtasks" and "1/3". */
 export function SubtaskBar({ progress, isOpen, onToggle, controls }: SubtaskToggleProps) {
-	const description = describeSubtasks(progress);
+	const { t, tPlural } = useI18n();
+	const description = describeSubtasks(progress, t, tPlural);
 	return (
 		<button
 			type="button"
@@ -108,7 +122,7 @@ export function SubtaskBar({ progress, isOpen, onToggle, controls }: SubtaskTogg
 			className={`flex h-8 w-full items-center gap-1.5 border-t border-line-soft px-3 text-left text-xs font-medium transition-colors duration-200 focus-ring ${isOpen ? "bg-surface-2 text-ink" : "rounded-b-[9px] text-ink-2 hover:bg-hover hover:text-ink"}`}
 		>
 			<SubtasksIcon />
-			<span className="whitespace-nowrap">{countSubtasks(progress.total)}</span>
+			<span className="whitespace-nowrap">{countSubtasks(progress.total, tPlural)}</span>
 			<span className="ml-auto font-mono text-[11.5px]">
 				{progress.completed}/{progress.total}
 			</span>
@@ -126,23 +140,25 @@ interface ParentTaskLinkProps {
 
 /** The parent's ID with a chevron, before the ID or title of a subtask shown apart from its parent: a link to it. */
 export function ParentTaskLink({ task, parent }: ParentTaskLinkProps) {
+	const { t } = useI18n();
 	const className = "inline-flex shrink-0 items-center gap-0.5 font-mono text-xs leading-4 font-medium text-ink-3";
 	if (!parent) {
 		return (
 			<span className={className}>
-				<span className="sr-only">Parent task </span>
+				<span className="sr-only">{t("common.parent")} </span>
 				{task.parentTaskId}
 				<Chevron isOpen={false} />
 			</span>
 		);
 	}
+	const label = t("tasks.parentTaskLabel", { id: parent.id, title: parent.title });
 	// draggable={false}: on a Board card, a drag that starts on the link still moves the card.
 	return (
 		<TaskLink
 			task={parent}
 			draggable={false}
-			aria-label={`Parent task ${parent.id}: ${parent.title}`}
-			title={`Parent task ${parent.id}: ${parent.title}`}
+			aria-label={label}
+			title={label}
 			className={`${className} rounded-[4px] transition-colors duration-200 hover:text-ink focus-ring`}
 		>
 			{parent.id}

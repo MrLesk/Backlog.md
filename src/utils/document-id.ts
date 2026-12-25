@@ -1,16 +1,28 @@
 import type { Document, DocumentSelectorKind } from "../types/index.ts";
-import { entityIdKey, entityIdsEqual, findUniqueEntityById, normalizeEntityId } from "./entity-id.ts";
+import { AmbiguousIdError, entityIdKey, entityIdsEqual, findUniqueEntityById, normalizeEntityId } from "./entity-id.ts";
 
 const DOCUMENT_PREFIX = "doc";
 
 type DocumentIdentity = { id: string };
 
-/** Plain Markdown files use the exact path printed by the document list. */
+/**
+ * Whether a file or folder inside a record folder, such as docs or decisions, is hidden. Hidden names
+ * are skipped, because they belong to another tool or are a backup, such as `.trash/` or `._Guide.md`.
+ */
+export function isHiddenName(name: string): boolean {
+	return name.startsWith(".");
+}
+
+/**
+ * Whether a path inside the docs or decisions folder can be a record. Plain Markdown files use the
+ * exact path printed by the document list. Pass the path relative to the docs or decisions folder:
+ * the project folder itself may be called `.backlog`, and that must not hide its records.
+ */
 export function isDocumentFileSelector(selector: string): boolean {
 	return (
 		/\.md$/i.test(selector) &&
 		!selector.includes("\0") &&
-		selector.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+		selector.split("/").every((part) => part !== "" && !isHiddenName(part))
 	);
 }
 
@@ -47,7 +59,19 @@ export function findDocumentBySelector(
 	}
 	const path = qualifiedFile ? selector.slice(2) : selector;
 	if (!isDocumentFileSelector(path)) return null;
-	return docs.find((doc) => doc.kind === "file" && !doc.archived && doc.path === path) ?? null;
+	const matches = docs.filter((doc) => !doc.archived && doc.path === path);
+	if (matches.length > 1)
+		throw new AmbiguousIdError(
+			"Document",
+			selector,
+			matches.map(describe),
+			"Use the document ID or select the owning checkout.",
+		);
+	const found = matches[0];
+	if (!found) return null;
+	// A path remains a valid link after adoption, with the same ambiguity
+	// checks as a lookup by ID.
+	return found.kind === "file" ? found : findDocumentById(docs, found.id, describe);
 }
 
 export function normalizeDocumentId(id: string): string {

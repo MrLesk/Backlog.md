@@ -1,11 +1,14 @@
-import type { BoxInterface, ScreenInterface, TextboxInterface } from "neo-neo-bblessed";
 import { box, textarea, textbox } from "neo-neo-bblessed";
 import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import type { Task, TaskCreateInput } from "../../types/index.ts";
 import { normalizeDueDate } from "../../utils/due-date.ts";
 import { getPriorityOptions } from "../../utils/priority-config.ts";
-import { getProjectValues } from "../../utils/project-config.ts";
 import { getTaskTypeValues } from "../../utils/task-type-config.ts";
+import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
+import type { BoxInterface, ScreenInterface, TextboxInterface } from "../tui.ts";
+import { saveWithCompletionPrompt } from "./completion-prompt.ts";
+import { bindComposerInput, type ComposerInput } from "./composer-input.ts";
+import { confirmDiscard } from "./confirm-popup.ts";
 import {
 	createPopupChrome,
 	createScrollableViewport,
@@ -17,123 +20,6 @@ const DRAFT_STATUS = "Draft";
 
 /** Tab order, matching the top-to-bottom reading order of the composer. */
 const FIELD_ORDER = ["title", "description", "dueDate", "status", "type", "priority", "create", "cancel"] as const;
-const FIELD_ORDER_WITH_PROJECT = [
-	"title",
-	"description",
-	"dueDate",
-	"status",
-	"type",
-	"priority",
-	"project",
-	"create",
-	"cancel",
-] as const;
-
-/** The widget's wrapped lines (`real`), the logical lines they belong to, and how many there are. */
-export type CaretLines = {
-	real: readonly string[];
-	rtof: readonly number[];
-	fakeCount: number;
-	displayWidth?: (value: string) => number;
-};
-
-// Blessed inserts this zero-width marker after double-width characters while wrapping.
-// It is not part of the input value, so caret calculations must ignore it.
-const WIDE_CHARACTER_PLACEHOLDER = "\x03";
-
-// An astral character such as an emoji is two UTF-16 units, and splitting them leaves an
-// unpaired surrogate that renders as a replacement character and corrupts the saved task file.
-const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
-const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
-
-const visibleLineText = (value: string): string => value.replaceAll(WIDE_CHARACTER_PLACEHOLDER, "");
-const codePointWidth = (value: string): number => Array.from(value).length;
-
-function safeCodePointBoundary(value: string, index: number): number {
-	const clamped = Math.min(value.length, Math.max(0, index));
-	if (isLowSurrogate(value.charCodeAt(clamped)) && isHighSurrogate(value.charCodeAt(clamped - 1))) {
-		return clamped - 1;
-	}
-	return clamped;
-}
-
-function indexAtDisplayColumn(value: string, column: number, displayWidth: (value: string) => number): number {
-	const target = Math.max(0, column);
-	let index = 0;
-	let width = 0;
-	for (const character of value) {
-		const nextWidth = width + Math.max(0, displayWidth(character));
-		if (target < nextWidth) return index;
-		width = nextWidth;
-		index += character.length;
-	}
-	return value.length;
-}
-
-/**
- * The input widgets report the caret as a negative offset from the end of its wrapped line
- * rather than as an index, so count everything that follows the caret to place it in the value.
- */
-export function caretIndexFromCursor(value: string, cursor: { x: number; y: number }, lines: CaretLines): number {
-	if (lines.real.length === 0) return value.length;
-	const lastLine = lines.real.length - 1;
-	const currentLine = Math.min(lastLine, Math.max(0, lastLine + cursor.y));
-	const displayWidth = lines.displayWidth ?? codePointWidth;
-	const currentText = visibleLineText(lines.real[currentLine] ?? "");
-	const caretColumn = displayWidth(currentText) + Math.min(0, cursor.x);
-	const lineIndex = indexAtDisplayColumn(currentText, caretColumn, displayWidth);
-	let after = currentText.length - lineIndex;
-	for (let line = currentLine + 1; line <= lastLine; line += 1) {
-		after += visibleLineText(lines.real[line] ?? "").length;
-	}
-	// Wrapped lines share a logical line; only logical breaks add a newline character.
-	after += Math.max(0, lines.fakeCount - 1 - (lines.rtof[currentLine] ?? 0));
-	return safeCodePointBoundary(value, value.length - after);
-}
-
-/** Cursor offsets placing the caret at `caretIndex`; the inverse of {@link caretIndexFromCursor}. */
-export function cursorFromCaretIndex(value: string, caretIndex: number, lines: CaretLines): { x: number; y: number } {
-	const lastLine = lines.real.length - 1;
-	if (lastLine < 0) return { x: 0, y: 0 };
-	const displayWidth = lines.displayWidth ?? codePointWidth;
-	const after = value.length - safeCodePointBoundary(value, caretIndex);
-	let trailing = 0;
-	for (let line = lastLine; line >= 0; line -= 1) {
-		const lineText = visibleLineText(lines.real[line] ?? "");
-		const newlines = Math.max(0, lines.fakeCount - 1 - (lines.rtof[line] ?? 0));
-		const trailingCodeUnits = after - trailing - newlines;
-		if (trailingCodeUnits >= 0 && trailingCodeUnits <= lineText.length) {
-			return {
-				x: -displayWidth(lineText.slice(lineText.length - trailingCodeUnits)),
-				y: line === lastLine ? 0 : -(lastLine - line),
-			};
-		}
-		trailing += lineText.length;
-	}
-	return { x: 0, y: -lastLine };
-}
-
-/** First index Backspace (one character) or Ctrl+W (one word) should remove, counting back from the caret. */
-export function deletionStart(value: string, caretIndex: number, unit: "char" | "word"): number {
-	if (caretIndex <= 0) return caretIndex;
-	if (unit === "char") {
-		const pairedBack =
-			isLowSurrogate(value.charCodeAt(caretIndex - 1)) && isHighSurrogate(value.charCodeAt(caretIndex - 2));
-		return caretIndex - (pairedBack ? 2 : 1);
-	}
-	let start = caretIndex;
-	while (start > 0 && /\s/.test(value[start - 1] ?? "")) start -= 1;
-	while (start > 0 && !/\s/.test(value[start - 1] ?? "")) start -= 1;
-	return start;
-}
-
-/** Last index Delete should remove, counting forward from the caret. */
-export function deletionEnd(value: string, caretIndex: number): number {
-	if (caretIndex >= value.length) return caretIndex;
-	const pairedForward =
-		isHighSurrogate(value.charCodeAt(caretIndex)) && isLowSurrogate(value.charCodeAt(caretIndex + 1));
-	return caretIndex + (pairedForward ? 2 : 1);
-}
 
 export type TaskComposerValues = {
 	title: string;
@@ -141,7 +27,6 @@ export type TaskComposerValues = {
 	status: string;
 	type: string;
 	priority: string;
-	project: string;
 	dueDate: string;
 };
 
@@ -161,7 +46,6 @@ export type TaskComposerLayoutOptions = {
 	statuses?: readonly string[];
 	types?: readonly string[];
 	priorities?: readonly string[];
-	projects?: readonly string[];
 };
 
 const TEXT_INPUT_HEIGHT = 3;
@@ -187,9 +71,6 @@ function getSelectorContentWidths(options: TaskComposerLayoutOptions): {
 		["Status", getTaskComposerStatusChoices(options.statuses ?? DEFAULT_STATUSES)],
 		["Type", getTaskComposerTypeChoices(options.types)],
 		["Priority", getTaskComposerPriorityChoices(options.priorities)],
-		...(getProjectValues(options.projects).length > 0
-			? ([["Project", getTaskComposerProjectChoices(options.projects)]] as Array<[string, FilterPopupChoice[]]>)
-			: []),
 	];
 	let longest = 0;
 	let longestCompactColumn = 0;
@@ -234,11 +115,7 @@ export function getTaskComposerLayout(
 	const stackSelectors = compact && longestCompactColumn > compactSelectorWidth;
 	const descriptionHeight = compact ? 3 : expandedDescriptionHeight;
 	const detailsTop = TEXT_INPUT_HEIGHT + descriptionHeight + TEXT_INPUT_HEIGHT;
-	const hasProjects = getProjectValues(options.projects).length > 0;
-	// Project always renders as its own full-width row below type/priority, so it adds one row
-	// to whatever the base details height would be, regardless of compact/stacked layout.
-	const baseDetailsHeight = compact ? (stackSelectors ? 5 : 4) : expandedDetailsHeight;
-	const detailsHeight = hasProjects ? baseDetailsHeight + 1 : baseDetailsHeight;
+	const detailsHeight = compact ? (stackSelectors ? 5 : 4) : expandedDetailsHeight;
 	const actionsTop = detailsTop + detailsHeight;
 	return {
 		compact,
@@ -260,24 +137,15 @@ export function getTaskComposerLayout(
 function getTaskComposerHelpText(screenWidth: number, compact: boolean): string {
 	// Each variant has to fit the popup width it is shown at, so drop hints as the screen narrows.
 	if (screenWidth < 60) {
-		return " {cyan-fg}[↑↓←→/Tab]{/} Nav | {cyan-fg}[Enter]{/} Choose";
+		return " {cyan-fg}[↑↓←→/Tab]{/}Nav | {cyan-fg}[Enter]{/}Choose";
 	}
 	if (compact) {
-		return " {cyan-fg}[↑↓←→/Tab]{/} Nav | {cyan-fg}[Enter]{/} Choose | {cyan-fg}[Esc]{/} Cancel";
+		return " {cyan-fg}[↑↓←→/Tab]{/}Nav | {cyan-fg}[Enter]{/}Choose | {cyan-fg}[Esc]{/}Cancel";
 	}
-	return " {cyan-fg}[↑↓/←→/Tab]{/} Navigate | {cyan-fg}[Enter/Space]{/} Choose | {cyan-fg}[Esc]{/} Cancel";
+	return " {cyan-fg}[↑↓/←→/Tab]{/}Navigate | {cyan-fg}[Enter/Space]{/}Choose | {cyan-fg}[Esc]{/}Cancel";
 }
 
-type TaskComposerField =
-	| "title"
-	| "description"
-	| "dueDate"
-	| "status"
-	| "type"
-	| "priority"
-	| "project"
-	| "create"
-	| "cancel";
+type TaskComposerField = "title" | "description" | "dueDate" | "status" | "type" | "priority" | "create" | "cancel";
 
 function uniqueChoices(values: readonly string[], excludedValue?: string): string[] {
 	const choices: string[] = [];
@@ -315,21 +183,13 @@ export function getTaskComposerPriorityChoices(priorities?: readonly string[]): 
 	];
 }
 
-export function getTaskComposerProjectChoices(projects?: readonly string[]): FilterPopupChoice[] {
-	return [
-		{ label: "None", value: "" },
-		...getProjectValues(projects).map((project) => ({ label: project, value: project })),
-	];
-}
-
-export function createTaskComposerValues(statuses: readonly string[]): TaskComposerValues {
+export function createTaskComposerValues(statuses: readonly string[], initialStatus?: string): TaskComposerValues {
 	return {
 		title: "",
 		description: "",
-		status: getTaskComposerWorkflowStatuses(statuses)[0] ?? "To Do",
+		status: initialStatus || (getTaskComposerWorkflowStatuses(statuses)[0] ?? "To Do"),
 		type: "",
 		priority: "",
-		project: "",
 		dueDate: "",
 	};
 }
@@ -346,20 +206,29 @@ export function toTaskCreateInput(values: TaskComposerValues): TaskCreateInput {
 		...(dueDate && { dueDate }),
 		...(values.type && { type: values.type }),
 		...(values.priority && { priority: values.priority }),
-		...(values.project && { project: values.project }),
 	};
 }
 
 export class TaskComposerController {
 	readonly values: TaskComposerValues;
+	private readonly openedWith: TaskComposerValues;
 	error = "";
 	submitting = false;
 
-	constructor(statuses: readonly string[]) {
-		this.values = createTaskComposerValues(statuses);
+	constructor(statuses: readonly string[], initialStatus?: string) {
+		this.values = createTaskComposerValues(statuses, initialStatus);
+		this.openedWith = { ...this.values };
 	}
 
-	async create(persist: (input: TaskCreateInput) => Promise<Task>): Promise<Task | null> {
+	/** Nothing is saved before Create, so any field that differs from how the composer opened would be lost. */
+	hasUnsavedInput(): boolean {
+		return (Object.keys(this.values) as Array<keyof TaskComposerValues>).some(
+			(field) => this.values[field].trim() !== this.openedWith[field].trim(),
+		);
+	}
+
+	/** Resolves null when nothing was created. `error` then says why, or is empty when `persist` was declined. */
+	async create(persist: (input: TaskCreateInput) => Promise<Task | undefined>): Promise<Task | null> {
 		if (this.submitting) return null;
 		this.error = "";
 		let input: TaskCreateInput;
@@ -372,7 +241,7 @@ export class TaskComposerController {
 
 		this.submitting = true;
 		try {
-			return await persist(input);
+			return (await persist(input)) ?? null;
 		} catch (error) {
 			this.error = error instanceof Error ? error.message : "Task creation failed.";
 			return null;
@@ -389,36 +258,32 @@ function displayChoice(value: string): string {
 export type TaskComposerOptions = {
 	screen: ScreenInterface;
 	statuses: readonly string[];
+	initialStatus?: string;
+	title?: string;
 	types?: readonly string[];
 	priorities?: readonly string[];
-	projects?: readonly string[];
 	persist: (input: TaskCreateInput) => Promise<Task>;
 };
 
 export async function openTaskComposer(options: TaskComposerOptions): Promise<Task | null> {
 	return new Promise<Task | null>((resolve) => {
-		const hasProjects = getProjectValues(options.projects).length > 0;
-		const fieldOrder: readonly TaskComposerField[] = hasProjects ? FIELD_ORDER_WITH_PROJECT : FIELD_ORDER;
-		const selectorFields = hasProjects
-			? (["status", "type", "priority", "project"] as const)
-			: (["status", "type", "priority"] as const);
-		const clickFields = hasProjects
-			? (["title", "description", "dueDate", "status", "type", "priority", "project"] as const)
-			: (["title", "description", "dueDate", "status", "type", "priority"] as const);
-		const navFields = hasProjects
-			? (["status", "type", "priority", "project", "create", "cancel"] as const)
-			: (["status", "type", "priority", "create", "cancel"] as const);
-		const controller = new TaskComposerController(options.statuses);
+		const theme = getTuiTheme();
+		const controller = new TaskComposerController(options.statuses, options.initialStatus);
 		let settled = false;
-		let pickerOpen = false;
+		// A picker or a question is open over the composer and owns the keys. This includes a running save, which can ask
+		// about unchecked items.
+		let childPopupOpen = false;
 		let activeField: TaskComposerField = "title";
+		let cancel: () => Promise<void> = async () => {};
 		let layout = getTaskComposerLayout(options.screen.width, options.screen.height, options);
+		const title = options.title ?? "Create Task";
 		const { popup, close, reflow } = createPopupChrome({
 			screen: options.screen,
-			title: "Create Task",
+			title,
 			helpText: getTaskComposerHelpText(options.screen.width, layout.compact),
 			width: layout.popupWidth,
 			height: layout.popupHeight,
+			onDismiss: () => void cancel(),
 		});
 
 		// Short terminals cannot show every field at once, so the fields live in a viewport
@@ -439,7 +304,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			left: 1,
 			right: 1,
 			height: 3,
-			border: { type: "line" },
+			border: ROUNDED_BORDER,
 			label: " Title ",
 			keys: true,
 			mouse: true,
@@ -447,7 +312,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			// Suppresses the scroll key bindings this widget inherits from its scrollable base.
 			ignoreKeys: true,
 			style: { border: { fg: "gray" } },
-		});
+		}) as TextboxInterface;
 
 		const descriptionInput = textarea({
 			parent: form,
@@ -455,14 +320,14 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			left: 1,
 			right: 1,
 			height: layout.descriptionHeight,
-			border: { type: "line" },
+			border: ROUNDED_BORDER,
 			label: " Description ",
 			keys: true,
 			mouse: true,
 			inputOnFocus: false,
 			scrollable: true,
 			style: { border: { fg: "gray" } },
-		});
+		}) as TextboxInterface;
 
 		const dueDateInput = textbox({
 			parent: form,
@@ -470,14 +335,14 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			left: 1,
 			right: 1,
 			height: 3,
-			border: { type: "line" },
+			border: ROUNDED_BORDER,
 			label: " Due ",
 			keys: true,
 			mouse: true,
 			inputOnFocus: false,
 			ignoreKeys: true,
 			style: { border: { fg: "gray" } },
-		});
+		}) as TextboxInterface;
 
 		const detailsGroup = box({
 			parent: form,
@@ -485,10 +350,10 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			left: 1,
 			right: 1,
 			height: layout.detailsHeight,
-			border: { type: "line" },
+			border: ROUNDED_BORDER,
 			label: " Details ",
-			style: { border: { fg: "cyan" } },
-		});
+			style: { border: { fg: theme.borderMuted } },
+		}) as BoxInterface;
 		// The selectors and buttons sit inside the details frame visually, but stay direct
 		// children of the viewport: blessed drops grandchildren of a scrolled viewport, which
 		// would make them invisible on short terminals.
@@ -505,7 +370,6 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		const statusField = createSelector("Status", controller.values.status);
 		const typeField = createSelector("Type", controller.values.type);
 		const priorityField = createSelector("Priority", controller.values.priority);
-		const projectField = createSelector("Project", controller.values.project);
 
 		const actionsLabel = box({
 			parent: form,
@@ -557,16 +421,12 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			status: statusField,
 			type: typeField,
 			priority: priorityField,
-			project: projectField,
 			create: createAction,
 			cancel: cancelAction,
 		};
 		/** Row of each field inside the scrollable viewport; selectors sit inside the details frame. */
 		const getFieldTops = (): Record<TaskComposerField, number> => {
 			const secondSelectorRow = layout.detailsTop + (layout.compact ? 2 : 1);
-			const priorityRow = layout.stackSelectors ? secondSelectorRow + 1 : secondSelectorRow;
-			// Project always renders on its own row, one row below wherever priority landed.
-			const projectRow = priorityRow + 1;
 			const actionsRow = layout.actionsTop + (layout.compact ? 0 : 1);
 			return {
 				title: 0,
@@ -574,8 +434,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 				dueDate: 3 + layout.descriptionHeight,
 				status: layout.detailsTop + 1,
 				type: secondSelectorRow,
-				priority: priorityRow,
-				project: projectRow,
+				priority: layout.stackSelectors ? secondSelectorRow + 1 : secondSelectorRow,
 				create: actionsRow,
 				cancel: actionsRow,
 			};
@@ -610,6 +469,11 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		};
 		const cancelInputIfReading = (input: TextboxInterface) => {
 			if ((input as TextboxInterface & { _reading?: boolean })._reading) input.cancel();
+		};
+		const stopReadingText = () => {
+			cancelInputIfReading(titleInput);
+			cancelInputIfReading(descriptionInput);
+			cancelInputIfReading(dueDateInput);
 		};
 
 		const scrollFieldIntoView = (field: TaskComposerField) => {
@@ -647,14 +511,6 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 				setFieldGeometry(priorityField, { top: tops.priority, left: "67%", width: "30%" });
 				setFieldGeometry(createAction, { top: tops.create, left: 2, width: 18 });
 				setFieldGeometry(cancelAction, { top: tops.cancel, left: 22, width: 14 });
-			}
-			const mutableProjectField = projectField as BoxInterface & { hide(): void; show(): void };
-			if (hasProjects) {
-				mutableProjectField.show();
-				setFieldGeometry(projectField, { top: tops.project, left: 3, width: "100%-6" });
-				projectField.setContent(selectorContent("Project", controller.values.project));
-			} else {
-				mutableProjectField.hide();
 			}
 			statusField.setContent(selectorContent("Status", controller.values.status));
 			typeField.setContent(selectorContent("Type", controller.values.type));
@@ -712,53 +568,38 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			if (activeField === "priority" && direction === "left" && !layout.compact) next = "type";
 			if (activeField === "create" && direction === "right") next = "cancel";
 			if (activeField === "cancel" && direction === "left") next = "create";
-			// Project always sits on its own row below type/priority, so it takes over as the
-			// boundary between the selectors and the action buttons whenever it is present.
-			if (hasProjects) {
-				// In the stacked compact layout Type sits on its own row above Priority, so Down
-				// from Type must still reach Priority. Every other layout puts Status, Type, and
-				// Priority on one row, so Down from any of them drops to the Project row.
-				if (activeField === "status" && direction === "down" && !layout.compact) next = "project";
-				if (activeField === "type" && direction === "down" && !(layout.compact && layout.stackSelectors))
-					next = "project";
-				if (activeField === "priority" && direction === "down") next = "project";
-				if (activeField === "project" && direction === "up") next = "priority";
-				if (activeField === "project" && direction === "down") next = "create";
-				if (activeField === "project" && (direction === "left" || direction === "right")) next = "project";
-				if (activeField === "create" && direction === "up") next = "project";
-				if (activeField === "cancel" && direction === "up") next = "project";
-			}
 			if (next !== activeField) focusField(next);
 		};
 
 		/** Tab traversal: reading order, wrapping at both ends. */
 		const moveFocus = (step: number) => {
-			const index = fieldOrder.indexOf(activeField);
-			const next = fieldOrder[(index + step + fieldOrder.length) % fieldOrder.length];
+			const index = FIELD_ORDER.indexOf(activeField);
+			const next = FIELD_ORDER[(index + step + FIELD_ORDER.length) % FIELD_ORDER.length];
 			if (next) focusField(next);
 		};
 		const onResize = () => {
 			syncInputs();
-			if (!pickerOpen) applyLayout();
+			// Applying the layout brings the composer to the front, so it waits until a child popup closes.
+			if (!childPopupOpen) applyLayout();
 			options.screen.render();
+		};
+		/** Gives the keys back to the composer when a picker or a question closes, or when a save created nothing. */
+		const returnFromChildPopup = (field: TaskComposerField) => {
+			childPopupOpen = false;
+			applyLayout();
+			focusField(field);
 		};
 		let escapeHandler: () => false;
 
 		const finish = (task: Task | null) => {
 			if (settled) return;
 			settled = true;
-			(
-				options.screen as ScreenInterface & {
-					removeListener(event: string, listener: (...args: unknown[]) => void): void;
-				}
-			).removeListener("resize", onResize);
+			options.screen.removeListener?.("resize", onResize);
 			popup.unkey(["escape"], escapeHandler);
 			for (const widget of Object.values(widgets)) {
 				widget.unkey(["escape"], escapeHandler);
 			}
-			cancelInputIfReading(titleInput);
-			cancelInputIfReading(descriptionInput);
-			cancelInputIfReading(dueDateInput);
+			stopReadingText();
 			close();
 			resolve(task);
 		};
@@ -769,60 +610,74 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		};
 
 		const submit = async () => {
-			if (pickerOpen || controller.submitting) return;
+			if (childPopupOpen) return;
 			syncInputs();
 			errorBox.setContent(" Creating task...");
 			options.screen.render();
-			const task = await controller.create(options.persist);
+			childPopupOpen = true;
+			stopReadingText();
+			const task = await controller.create((input) =>
+				saveWithCompletionPrompt(options.screen, (force) => options.persist({ ...input, ...(force && { force }) })),
+			);
 			if (task) {
 				finish(task);
 				return;
 			}
 			showError();
-			if (controller.error.startsWith("Due date")) focusField("dueDate");
-			else if (!controller.values.title.trim()) focusField("title");
-			else focusField("create");
+			if (controller.error.startsWith("Due date")) returnFromChildPopup("dueDate");
+			else if (!controller.values.title.trim()) returnFromChildPopup("title");
+			else returnFromChildPopup("create");
 		};
 
-		const openPicker = async (field: "status" | "type" | "priority" | "project") => {
-			if (pickerOpen || controller.submitting) return;
+		const openPicker = async (field: "status" | "type" | "priority") => {
+			if (childPopupOpen) return;
 			syncInputs();
-			pickerOpen = true;
+			childPopupOpen = true;
 			const currentValue = controller.values[field];
 			const choices =
 				field === "status"
 					? getTaskComposerStatusChoices(options.statuses)
 					: field === "type"
 						? getTaskComposerTypeChoices(options.types)
-						: field === "priority"
-							? getTaskComposerPriorityChoices(options.priorities)
-							: getTaskComposerProjectChoices(options.projects);
-			const fieldLabel =
-				field === "status" ? "Status" : field === "type" ? "Type" : field === "priority" ? "Priority" : "Project";
+						: getTaskComposerPriorityChoices(options.priorities);
 			try {
 				const selected = await openSingleSelectFilterPopup({
 					screen: options.screen,
-					title: `Task ${fieldLabel}`,
+					title: field === "status" ? "Task Status" : field === "type" ? "Task Type" : "Task Priority",
 					choices,
 					selectedValue: currentValue,
 				});
 				if (selected !== null) {
 					controller.values[field] = selected;
+					const fieldLabel = field === "status" ? "Status" : field === "type" ? "Type" : "Priority";
 					widgets[field].setContent(selectorContent(fieldLabel, selected));
 				}
 			} finally {
-				pickerOpen = false;
-				applyLayout();
-				focusField(field);
+				returnFromChildPopup(field);
 			}
 		};
 
-		const cancel = () => {
-			if (!pickerOpen && !controller.submitting) finish(null);
+		cancel = async () => {
+			if (childPopupOpen) return;
+			syncInputs();
+			if (controller.hasUnsavedInput()) {
+				childPopupOpen = true;
+				stopReadingText();
+				const discard = await confirmDiscard({
+					screen: options.screen,
+					title,
+					message: "Discard this unsaved task?",
+				});
+				if (!discard) {
+					returnFromChildPopup(activeField);
+					return;
+				}
+			}
+			finish(null);
 		};
 
 		escapeHandler = () => {
-			cancel();
+			void cancel();
 			return false;
 		};
 		popup.key(["escape"], escapeHandler);
@@ -838,85 +693,9 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			});
 		}
 
-		type ComposerInput = TextboxInterface & {
-			_listener?: (ch: string, key: { name?: string }) => void;
-			_clines?: { length: number; real?: string[]; rtof?: number[]; fake?: string[] };
-			getCursor?: () => { x: number; y: number };
-			setCursor?: (x: number, y: number) => void;
-			setScroll?: (offset: number) => void;
-			strWidth?: (value: string) => number;
-			_updateCursor?: () => void;
-		};
-		const readCaretLines = (input: ComposerInput, value: string): CaretLines => ({
-			real: input._clines?.real ?? [value],
-			rtof: input._clines?.rtof ?? [0],
-			fakeCount: input._clines?.fake?.length ?? 1,
-			displayWidth: input.strWidth?.bind(input),
-		});
-
-		const setTextAtCaret = (input: ComposerInput, value: string, caret: number) => {
-			// Changing a line can invalidate the widget's current negative row offset. Park the
-			// caret on the last line first, which is valid for any replacement value.
-			input.setCursor?.(0, 0);
-			input.setValue(value);
-			syncInputs();
-			const lines = readCaretLines(input, value);
-			const cursor = cursorFromCaretIndex(value, caret, lines);
-			input.setCursor?.(cursor.x, cursor.y);
-			// setValue() scrolls to the last line while the caret is parked at (0, 0). Restore
-			// the caret's line so an edit near the top of a long description stays visible.
-			input.setScroll?.(Math.max(0, lines.real.length - 1 + cursor.y));
-			input._updateCursor?.();
-			options.screen.render();
-		};
-
-		const insertText = (input: ComposerInput, inserted: string) => {
-			const value = input.getValue();
-			const cursor = input.getCursor?.() ?? { x: 0, y: 0 };
-			const caret = caretIndexFromCursor(value, cursor, readCaretLines(input, value));
-			setTextAtCaret(input, value.slice(0, caret) + inserted + value.slice(caret), caret + inserted.length);
-		};
-
-		const deleteText = (input: ComposerInput, unit: "char" | "word" | "forward") => {
-			const value = input.getValue();
-			const cursor = input.getCursor?.() ?? { x: 0, y: 0 };
-			const caret = caretIndexFromCursor(value, cursor, readCaretLines(input, value));
-			const start = unit === "forward" ? caret : deletionStart(value, caret, unit);
-			const end = unit === "forward" ? deletionEnd(value, caret) : caret;
-			if (start >= end) return;
-			setTextAtCaret(input, value.slice(0, start) + value.slice(end), start);
-		};
-
-		/**
-		 * Text changes the composer implements itself. The widgets mix display-cell cursor offsets
-		 * with UTF-16 slicing, and their deletion behavior also differs between textbox and textarea.
-		 * Owning both paths keeps every mutation on a code-point boundary.
-		 */
-		const ownedInputKeys = new Set(["tab", "backspace", "delete"]);
-		const isTextInsertion = (ch: string): boolean => {
-			if (!ch) return false;
-			if (ch.length > 1) return true;
-			const code = ch.charCodeAt(0);
-			return code > 0x1f && code !== 0x7f;
-		};
-		const ownInputKeys = (input: ComposerInput) => {
-			const listener = input._listener?.bind(input);
-			if (!listener) return;
-			input._listener = (ch, key) => {
-				if ((key.name && ownedInputKeys.has(key.name)) || ch === "\t") return;
-				if (isTextInsertion(ch)) {
-					insertText(input, ch);
-					return;
-				}
-				listener(ch, key);
-			};
-		};
-		ownInputKeys(titleInput as ComposerInput);
-		ownInputKeys(descriptionInput as ComposerInput);
-		ownInputKeys(dueDateInput as ComposerInput);
-
 		let cursorBeforeKey: { y: number; lines: number } | null = null;
 		for (const input of [titleInput, descriptionInput, dueDateInput] as ComposerInput[]) {
+			bindComposerInput(input, options.screen, syncInputs);
 			input.on("keypress", () => {
 				cursorBeforeKey = {
 					y: input.getCursor?.().y ?? 0,
@@ -924,18 +703,6 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 				};
 				controller.error = "";
 				errorBox.setContent("");
-			});
-			input.key(["backspace"], () => {
-				deleteText(input, "char");
-				return false;
-			});
-			input.key(["delete"], () => {
-				deleteText(input, "forward");
-				return false;
-			});
-			input.key(["C-w"], () => {
-				deleteText(input, "word");
-				return false;
 			});
 		}
 		titleInput.key(["down"], () => {
@@ -962,7 +729,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		});
 		dueDateInput.on("submit", () => focusField("status"));
 
-		for (const field of selectorFields) {
+		for (const field of ["status", "type", "priority"] as const) {
 			const widget = widgets[field];
 			widget.key(["enter", "space"], () => {
 				void openPicker(field);
@@ -972,19 +739,14 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 
 		// Pointer activation uses the same transition as keyboard navigation so text inputs
 		// enter read mode and every field has one source of truth for focus styling and scrolling.
-		for (const field of clickFields) {
+		for (const field of ["title", "description", "dueDate", "status", "type", "priority"] as const) {
 			widgets[field].on("click", () => {
 				focusField(field);
-				if ((selectorFields as readonly TaskComposerField[]).includes(field)) {
-					void openPicker(field as "status" | "type" | "priority" | "project");
-				}
-				// The screen otherwise auto-focuses clickable widgets after this event bubbles,
-				// which blurs a text field immediately after readInput starts.
-				return false;
+				if (field === "status" || field === "type" || field === "priority") void openPicker(field);
 			});
 		}
 
-		for (const field of navFields) {
+		for (const field of ["status", "type", "priority", "create", "cancel"] as const) {
 			const widget = widgets[field];
 			for (const direction of ["up", "down", "left", "right"] as const) {
 				widget.key([direction], () => {
@@ -998,12 +760,15 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			void submit();
 			return false;
 		});
-		createAction.on("click", () => void submit());
+		createAction.on("click", () => {
+			focusField("create");
+			void submit();
+		});
 		cancelAction.key(["enter", "space"], () => {
-			cancel();
+			void cancel();
 			return false;
 		});
-		cancelAction.on("click", cancel);
+		cancelAction.on("click", () => void cancel());
 
 		options.screen.on("resize", onResize);
 		applyLayout();

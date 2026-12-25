@@ -3,7 +3,9 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { needsCompletionOverride } from "../core/task-completion.ts";
 import { serializeTask } from "../markdown/serializer.ts";
+import { taskRow } from "../server/task-rows.ts";
 import type { Task } from "../types/index.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -43,6 +45,46 @@ afterEach(async () => {
 });
 
 describe("Core.moveTasksToStatus", () => {
+	it("refuses an unfinished card on reorder and moves only eligible cards in a batch", async () => {
+		const { task: open } = await core.createTaskFromInput({ title: "Open", acceptanceCriteria: [{ text: "Review" }] });
+		const { task: ready } = await core.createTaskFromInput({ title: "Ready" });
+		const move = { taskId: open.id, targetStatus: "Done", orderedTaskIds: [open.id], autoCommit: false };
+		await expect(core.reorderTask(move)).rejects.toThrow("--force");
+
+		const result = await core.moveTasksToStatus({
+			taskIds: [open.id, ready.id],
+			targetStatus: "Done",
+			orderedTaskIds: [open.id, ready.id],
+			autoCommit: false,
+		});
+		expect(result.failures.map((failure) => failure.taskId)).toEqual([open.id]);
+		expect(result.movedTasks.map((task) => task.id)).toEqual([ready.id]);
+		expect((await core.fs.loadTask(open.id))?.status).toBe("To Do");
+		await core.reorderTask({ ...move, orderedTaskIds: [open.id, ready.id], force: true });
+		expect((await core.fs.loadTask(open.id))?.status).toBe("Done");
+	});
+
+	it("refuses a card whose only open item is in the Definition of Done, as its browser row shows", async () => {
+		const { task: open } = await core.createTaskFromInput({
+			title: "Open",
+			acceptanceCriteria: [{ text: "Review", checked: true }],
+			definitionOfDoneAdd: ["Tests pass"],
+		});
+		const needsOverride = async () => {
+			const [card] = await core.queryTasks({ refreshCrossBranch: false });
+			return needsCompletionOverride(taskRow(card as Task), "Done", ["To Do", "Done"], "To Do");
+		};
+		const move = { taskIds: [open.id], targetStatus: "Done", autoCommit: false };
+		expect(await needsOverride()).toBe(true);
+		const refused = await core.moveTasksToStatus(move);
+		expect(refused.movedTasks).toEqual([]);
+		expect(refused.failures[0]?.reason).toContain("Unchecked Definition of Done items: 1.");
+
+		await core.editTaskOrDraft(open.id, { checkDefinitionOfDone: [1] }, false);
+		expect(await needsOverride()).toBe(false);
+		expect((await core.moveTasksToStatus(move)).movedTasks.map((task) => task.id)).toEqual([open.id]);
+	});
+
 	it("moves every task to the target status", async () => {
 		await createTasks([
 			["task-1", "To Do", 1000],
@@ -279,6 +321,33 @@ describe("Core.moveTasksToStatus", () => {
 			expect((await core.filesystem.loadTask("task-1"))?.milestone).toBeUndefined();
 		});
 
+		it("keeps an archived milestone in the lane without a milestone, where its tasks stand", async () => {
+			const fair = await core.createMilestone("Fair");
+			await core.archiveMilestone(fair.id, false);
+			await core.createTask(buildTask("task-1", "To Do", 1000, { milestone: fair.id }), false);
+			await core.createTask(buildTask("task-2", "To Do", 2000, { milestone: fair.id }), false);
+			await core.createTask(buildTask("task-3", "To Do", 3000, { milestone: "Release 1" }), false);
+
+			await core.reorderTask({
+				taskId: "task-1",
+				targetStatus: "In Progress",
+				orderedTaskIds: ["task-1"],
+				targetMilestone: null,
+				autoCommit: false,
+			});
+			expect((await core.filesystem.loadTask("task-1"))?.milestone).toBe(fair.id);
+
+			// Only task-3 comes from another lane.
+			await core.moveTasksToStatus({
+				taskIds: ["task-2", "task-3"],
+				targetStatus: "In Progress",
+				targetMilestone: null,
+				autoCommit: false,
+			});
+			expect((await core.filesystem.loadTask("task-2"))?.milestone).toBe(fair.id);
+			expect((await core.filesystem.loadTask("task-3"))?.milestone).toBeUndefined();
+		});
+
 		it("scopes append ordering to the target lane instead of the whole status", async () => {
 			await createTasks([["task-1", "To Do", 1000]]);
 			await core.createTask(buildTask("task-3", "In Progress", 1000, { milestone: "Release 1" }), false);
@@ -299,6 +368,25 @@ describe("Core.moveTasksToStatus", () => {
 			expect(moved?.ordinal ?? 0).toBeGreaterThan(1000);
 			// The other lane keeps its ordinal-less card exactly as it was.
 			expect((await core.filesystem.loadTask("task-4"))?.ordinal).toBeUndefined();
+		});
+
+		it("appends after every task that stands in the target lane, however it stores its milestone", async () => {
+			const release = await core.createMilestone("Release 1");
+			const fair = await core.createMilestone("Fair");
+			await core.archiveMilestone(fair.id, false);
+			await createTasks([
+				["task-1", "To Do", 1000],
+				["task-2", "To Do", 2000],
+			]);
+			await core.createTask(buildTask("task-3", "In Progress", 5000, { milestone: "Release 1" }), false);
+			await core.createTask(buildTask("task-4", "In Progress", 6000, { milestone: fair.id }), false);
+
+			const drop = { targetStatus: "In Progress", autoCommit: false };
+			await core.moveTasksToStatus({ ...drop, taskIds: ["task-1"], targetMilestone: release.id });
+			await core.moveTasksToStatus({ ...drop, taskIds: ["task-2"], targetMilestone: null });
+
+			expect((await core.filesystem.loadTask("task-1"))?.ordinal).toBeGreaterThan(5000);
+			expect((await core.filesystem.loadTask("task-2"))?.ordinal).toBeGreaterThan(6000);
 		});
 
 		it("leaves the milestone alone when the caller names no lane", async () => {

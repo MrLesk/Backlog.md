@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, rmdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitOperations, isGitRepository } from "../git/operations.ts";
+import { GitOperations, isGitRepository, withoutUrlCredentials } from "../git/operations.ts";
 import type { BacklogConfig } from "../types/index.ts";
 
 const TEST_CONFIG = {
@@ -147,6 +147,42 @@ describe("Git Operations", () => {
 		});
 	});
 
+	describe("getRepositoryRelativePath", () => {
+		it.skipIf(process.platform === "win32")("finds a file in a repository opened through a symlink", async () => {
+			const directory = await mkdtemp(join(tmpdir(), "backlog-git-linked-repository-"));
+			try {
+				const repository = join(directory, "repository");
+				const link = join(directory, "link");
+				await mkdir(repository);
+				await symlink(repository, link, "dir");
+				await writeFile(join(repository, "task.md"), "content\n");
+				expect(Bun.spawnSync(["git", "init"], { cwd: repository }).exitCode).toBe(0);
+
+				const git = new GitOperations(link, TEST_CONFIG);
+
+				expect(await git.getRepositoryRelativePath(join(link, "task.md"))).toBe("task.md");
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		});
+	});
+
+	describe("getGitHubFileUrl", () => {
+		it("combines the origin remote, current branch, and repository-relative file path", async () => {
+			const git = new GitOperations("/repo");
+			const internals = git as unknown as {
+				getCurrentBranch: () => Promise<string>;
+				getRemoteUrl: (remoteName: string) => Promise<string | null>;
+			};
+			internals.getCurrentBranch = async () => "tasks/back-707";
+			internals.getRemoteUrl = async (remoteName) => (remoteName === "origin" ? "git@github.com:org/repo.git" : null);
+
+			await expect(git.getGitHubFileUrl("backlog/tasks/back-7 - Task.md")).resolves.toBe(
+				"https://github.com/org/repo/blob/tasks/back-707/backlog/tasks/back-7%20-%20Task.md",
+			);
+		});
+	});
+
 	describe("isRepository", () => {
 		it("coalesces concurrent checks and reuses positive results per directory", async () => {
 			const git = new GitOperations(process.cwd());
@@ -217,6 +253,26 @@ describe("Git Operations", () => {
 		});
 	});
 
+	describe("withoutUrlCredentials", () => {
+		it("drops a token or a user and password from a URL in Git's output", () => {
+			expect(
+				withoutUrlCredentials(
+					"fatal: could not read Password for 'https://TOKEN@example.com': terminal prompts disabled",
+				),
+			).toBe("fatal: could not read Password for 'https://example.com': terminal prompts disabled");
+			expect(
+				withoutUrlCredentials("fatal: Authentication failed for 'https://user:secret@example.com/org/repo.git/'"),
+			).toBe("fatal: Authentication failed for 'https://example.com/org/repo.git/'");
+			// A password may hold a raw "@", so nothing before the last one may remain.
+			expect(withoutUrlCredentials("https://user:p@ss@example.com/repo.git")).toBe("https://example.com/repo.git");
+		});
+
+		it("leaves a URL without credentials unchanged", () => {
+			const message = "fatal: repository 'https://example.com/org/repo.git/' not found";
+			expect(withoutUrlCredentials(message)).toBe(message);
+		});
+	});
+
 	describe("fetch", () => {
 		it("allows bounded Git commands to complete normally", async () => {
 			const git = new GitOperations(process.cwd());
@@ -280,18 +336,17 @@ describe("Git Operations", () => {
 			try {
 				await writeFile(
 					scriptPath,
-					`#!/bin/sh
-trap '' TERM
+					`trap '' TERM
 (trap '' TERM; sleep 30) &
 child_pid=$!
 printf '%s\\n' "$child_pid" > "$BACKLOG_TIMEOUT_PID_FILE"
 wait "$child_pid"
 `,
-					{ mode: 0o755 },
 				);
 
+				// Run with sh: macOS scans a new executable file before its first start, and that can exceed the limit.
 				await expect(
-					internals.execGit(["-c", `alias.hang=!${scriptPath}`, "hang"], {
+					internals.execGit(["-c", `alias.hang=!sh ${scriptPath}`, "hang"], {
 						timeoutMs: 500,
 						env: { BACKLOG_TIMEOUT_PID_FILE: pidPath },
 					}),
@@ -465,7 +520,7 @@ wait "$child_pid"
 			expect(fetchCalls).toBe(1);
 		});
 
-		it("treats a bounded fetch timeout as a transient network failure", async () => {
+		it("reports a bounded fetch timeout to the caller for offline handling", async () => {
 			const git = new GitOperations(process.cwd(), {
 				...TEST_CONFIG,
 				remoteOperations: true,
@@ -480,31 +535,7 @@ wait "$child_pid"
 				throw new Error("Git command timeout after 10000ms");
 			};
 
-			await expect(git.fetch()).resolves.toBeUndefined();
-		});
-	});
-
-	describe("resolveCommit", () => {
-		it("should terminate rev-parse options before the ref", async () => {
-			const git = new GitOperations(process.cwd());
-			let capturedArgs: string[] = [];
-			const internals = git as unknown as {
-				isRepository: () => Promise<boolean>;
-				execGit: (args: string[], options?: unknown) => Promise<{ stdout: string; stderr: string }>;
-			};
-			internals.isRepository = async () => true;
-			internals.execGit = async (args: string[]) => {
-				capturedArgs = args;
-				return {
-					stdout: "abc123\n",
-					stderr: "",
-				};
-			};
-
-			const sha = await git.resolveCommit("-raw-ref");
-
-			expect(sha).toBe("abc123");
-			expect(capturedArgs).toEqual(["rev-parse", "--verify", "--quiet", "--end-of-options", "-raw-ref^{commit}"]);
+			await expect(git.fetch()).rejects.toThrow("Git command timeout");
 		});
 	});
 
@@ -524,7 +555,7 @@ wait "$child_pid"
 				callCount += 1;
 				capturedArgs = args;
 				return {
-					stdout: `*\0main\0aaa111\0${now}\n \0origin/feature\0bbb222\0${now}\n`,
+					stdout: `*\0refs/heads/main\0aaa111\0${now}\0\0tree1\n \0refs/remotes/origin/feature\0bbb222\0${now}\0\0tree2\n \0refs/remotes/origin/HEAD\0aaa111\0${now}\0refs/remotes/origin/main\0tree1\n`,
 					stderr: "",
 				};
 			};
@@ -534,13 +565,20 @@ wait "$child_pid"
 			expect(callCount).toBe(1);
 			expect(capturedArgs).toEqual([
 				"for-each-ref",
-				"--format=%(HEAD)%00%(refname:short)%00%(objectname)%00%(committerdate:unix)",
+				"--format=%(HEAD)%00%(refname)%00%(objectname)%00%(committerdate:unix)%00%(symref)%00%(tree)",
 				"refs/heads",
 				"refs/remotes/origin",
 			]);
 			expect(tips).toEqual([
-				{ name: "main", commit: "aaa111", current: true },
-				{ name: "origin/feature", commit: "bbb222", current: false },
+				{ name: "main", ref: "refs/heads/main", tree: "tree1", timestamp: now * 1000, commit: "aaa111", current: true },
+				{
+					name: "origin/feature",
+					ref: "refs/remotes/origin/feature",
+					tree: "tree2",
+					timestamp: now * 1000,
+					commit: "bbb222",
+					current: false,
+				},
 			]);
 		});
 
@@ -554,47 +592,22 @@ wait "$child_pid"
 				execGit: (args: string[]) => Promise<{ stdout: string; stderr: string }>;
 			};
 			internals.execGit = async () => ({
-				stdout: `*\0main\0aaa111\0${oldTimestamp}\n \0old-feature\0bbb222\0${oldTimestamp}\n`,
+				stdout: `*\0refs/heads/main\0aaa111\0${oldTimestamp}\0\0tree1\n \0refs/heads/old-feature\0bbb222\0${oldTimestamp}\0\0tree2\n`,
 				stderr: "",
 			});
 
 			const tips = await git.listRecentBranchTips(30);
 
-			expect(tips).toEqual([{ name: "main", commit: "aaa111", current: true }]);
-		});
-	});
-
-	describe("getBranchLastModifiedMap", () => {
-		it("passes an absolute cache cutoff to Git", async () => {
-			const git = new GitOperations(process.cwd());
-			let capturedArgs: string[] = [];
-			const internals = git as unknown as {
-				isRepository: () => Promise<boolean>;
-				execGit: (args: string[]) => Promise<{ stdout: string; stderr: string }>;
-			};
-			internals.isRepository = async () => true;
-			internals.execGit = async (args) => {
-				capturedArgs = args;
-				return { stdout: "", stderr: "" };
-			};
-			const cutoff = new Date("2026-07-11T00:00:00Z");
-
-			expect(await git.getBranchLastModifiedMap("abc123", "backlog", cutoff)).toEqual(new Map());
-			expect(capturedArgs).toContain(`--since=@${Math.floor(cutoff.getTime() / 1000)}`);
-		});
-
-		it("propagates Git history failures", async () => {
-			const git = new GitOperations(process.cwd());
-			const internals = git as unknown as {
-				isRepository: () => Promise<boolean>;
-				execGit: () => Promise<{ stdout: string; stderr: string }>;
-			};
-			internals.isRepository = async () => true;
-			internals.execGit = async () => {
-				throw new Error("history unavailable");
-			};
-
-			await expect(git.getBranchLastModifiedMap("abc123", "backlog")).rejects.toThrow("history unavailable");
+			expect(tips).toEqual([
+				{
+					name: "main",
+					ref: "refs/heads/main",
+					tree: "tree1",
+					timestamp: oldTimestamp * 1000,
+					commit: "aaa111",
+					current: true,
+				},
+			]);
 		});
 	});
 

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { $ } from "bun";
-import { AGENT_GUIDELINES } from "../guidelines/index.ts";
 import { Core } from "../index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import {
@@ -80,7 +79,7 @@ describe("backlog doc archive", () => {
 
 	it("moves the file, byte for byte, to the same relative path under archive/docs", async () => {
 		const name = await createDocument("API Guidelines", "guides");
-		expect(name).toBe("doc-1 - API-Guidelines.md");
+		expect(name).toBe("API-Guidelines.md");
 		const before = await readFile(docsPath("guides", name));
 		// The archive folder for documents does not exist until the first document is archived.
 		expect(await exists(archivePath())).toBe(false);
@@ -106,7 +105,7 @@ describe("backlog doc archive", () => {
 		expect(archived.exitCode).toBe(0);
 		expect(archived.stdout).toBe("Archived document doc-3\n");
 		expect(await exists(archivePath(name))).toBe(true);
-		expect((await readdir(docsPath())).sort()).toEqual(["doc-1 - First.md", "doc-2 - Second.md"]);
+		expect((await readdir(docsPath())).sort()).toEqual(["First.md", "Second.md"]);
 	});
 
 	it("never replaces a file that is already at the destination path", async () => {
@@ -177,7 +176,7 @@ describe("backlog doc archive", () => {
 
 		const archive = await backlog("doc", "archive", "1");
 		const view = await backlog("doc", "view", "1", "--plain");
-		const update = await backlog("doc", "update", "1", "--title", "Changed");
+		const update = await backlog("doc", "edit", "1", "--title", "Changed");
 
 		for (const refused of [archive, view, update]) {
 			expect(refused.exitCode).toBe(1);
@@ -206,7 +205,7 @@ describe("backlog doc archive", () => {
 		expect(doctor.exitCode).toBe(1);
 		expect(doctor.stdout).toContain(
 			[
-				"Duplicate document IDs (diagnostic only):",
+				"Duplicate document IDs:",
 				"  doc-1:",
 				`    - backlog/archive/docs/guides/${name}`,
 				`    - backlog/docs/guides/${name}`,
@@ -223,7 +222,7 @@ describe("backlog doc archive", () => {
 
 		expect(created.exitCode).toBe(0);
 		expect(created.stdout).toContain("Created document doc-3\n");
-		expect(await exists(docsPath("doc-3 - Created-afterwards.md"))).toBe(true);
+		expect(await exists(docsPath("Created-afterwards.md"))).toBe(true);
 	});
 
 	it("counts the ID in an archived file's frontmatter when its name carries no number", async () => {
@@ -238,21 +237,22 @@ describe("backlog doc archive", () => {
 		expect(created.stdout).toContain("Created document doc-8\n");
 	});
 
-	it("counts the number in an archived file's name when the file cannot be read as a document", async () => {
+	it("refuses to infer a document ID from an unreadable archive filename", async () => {
 		await mkdir(archivePath(), { recursive: true });
 		await writeFile(archivePath("doc-9 - Broken.md"), "---\nid: [unclosed\n---\n");
 
 		const created = await backlog("doc", "create", "Next");
 
-		expect(created.stdout).toContain("Created document doc-10\n");
+		expect(created.exitCode).toBe(1);
+		expect(created.stderr).toContain("doc-9 - Broken.md");
 	});
 
-	it("keeps an archived document read-only for doc update", async () => {
+	it("keeps an archived document read-only for doc edit", async () => {
 		await createDocument("Read-only while archived", "guides");
 		expect((await backlog("doc", "archive", "1")).exitCode).toBe(0);
 		const before = await backlogSnapshot();
 
-		const update = await backlog("doc", "update", "doc-1", "--title", "Must not change", "--content", "New body");
+		const update = await backlog("doc", "edit", "doc-1", "--title", "Must not change", "--content", "New body");
 
 		expect(update.exitCode).toBe(1);
 		expect(update.stderr).toBe(`${READ_ONLY_MESSAGE("doc-1")}\n`);
@@ -336,7 +336,7 @@ describe("backlog doc archive", () => {
 		expect(activeView.stdout).not.toContain(ARCHIVED_LINE);
 		for (const args of [
 			["doc", "archive", "doc-1"],
-			["doc", "update", "1", "--content", "Changed"],
+			["doc", "edit", "1", "--content", "Changed"],
 		]) {
 			const refused = await backlog(...args);
 			expect(refused.exitCode).toBe(1);
@@ -414,17 +414,19 @@ describe("backlog doc archive", () => {
 
 		expect(help.exitCode).toBe(0);
 		expect(help.stdout).toContain("Usage: backlog doc archive [options] <docId>");
-		expect(help.stdout).toContain("- docId: Document ID - Document to archive");
-		expect(help.stdout).toContain("to the same relative path under backlog/archive/docs");
+		expect(help.stdout).toContain("Arguments:");
+		expect(help.stdout).toContain("Document ID to archive");
+		expect(help.stdout).toContain("backlog/archive/docs");
 		expect(help.stdout).toContain("Its ID stays reserved");
 		expect(help.stdout).toContain("Examples:\n  backlog doc archive doc-1");
+		expect(help.stdout).not.toContain("Input schema:");
 	});
 
 	it("is described in the shipped guides and in CLI-INSTRUCTIONS.md", async () => {
-		const executionGuide = (await backlog("instructions", "task-execution")).stdout;
+		const recordsGuide = (await backlog("agent-instructions", "records")).stdout;
 		const cliInstructions = await readFile(join(import.meta.dir, "..", "..", "CLI-INSTRUCTIONS.md"), "utf8");
 
-		for (const guide of [executionGuide, AGENT_GUIDELINES, cliInstructions]) {
+		for (const guide of [recordsGuide, cliInstructions]) {
 			expect(guide).toContain("backlog doc archive doc-1");
 			// Where the file goes, what happens to the ID, and what an archived document still allows.
 			expect(guide).toContain("backlog/archive/docs/");
@@ -587,13 +589,13 @@ describe.skipIf(isWindows())("backlog doc archive with symbolic links", () => {
 		expect(again.stderr).toBe(`${READ_ONLY_MESSAGE("doc-2")}\n`);
 		expect(other.exitCode).toBe(0);
 		expect(await exists(archivePath("guides", goes))).toBe(true);
-		expect(await exists(archivePath("doc-1 - Stays.md"))).toBe(true);
+		expect(await exists(archivePath("Stays.md"))).toBe(true);
 	});
 });
 
 describe("backlog doc archive in a Git repository", () => {
 	const git = async (...args: string[]) => (await $`git ${args}`.cwd(TEST_DIR).quiet().text()).trim();
-	const NAME = "doc-1 - API-Guidelines.md";
+	const NAME = "API-Guidelines.md";
 
 	async function setUpRepository(autoCommit: boolean): Promise<void> {
 		await $`git init -b main`.cwd(TEST_DIR).quiet();
@@ -643,14 +645,14 @@ describe("backlog doc archive in a Git repository", () => {
 	it("says that the document was archived when only the commit fails", async () => {
 		await setUpRepository(true);
 		const head = await git("rev-parse", "HEAD");
-		// Another Git process holds the index, so the move cannot be staged.
-		await writeFile(join(TEST_DIR, ".git", "index.lock"), "");
+		// Keep the checkout readable, but make Git refuse to stage the source removal.
+		await git("update-index", "--skip-worktree", "--", `backlog/docs/guides/${NAME}`);
 
 		const archived = await backlog("doc", "archive", "1");
 
 		expect(archived.exitCode).toBe(1);
 		expect(archived.stderr).toContain("Document doc-1 was archived, but committing the change failed:");
-		expect(archived.stderr).toContain("index.lock");
+		expect(archived.stderr).toContain(NAME);
 		expect(archived.stdout).toBe("");
 		expect(await exists(archivePath("guides", NAME))).toBe(true);
 		expect(await exists(docsPath("guides", NAME))).toBe(false);

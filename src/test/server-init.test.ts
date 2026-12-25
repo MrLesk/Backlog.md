@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Core } from "../core/backlog.ts";
 import { BrowserProject } from "../server/project.ts";
 import { createUniqueTestDir, safeCleanup } from "./test-utils.ts";
@@ -7,6 +7,7 @@ import { createUniqueTestDir, safeCleanup } from "./test-utils.ts";
 let TEST_DIR: string;
 
 type InitHandler = {
+	handleGetStatus(): Promise<Response>;
 	handleInit(req: Request): Promise<Response>;
 };
 
@@ -16,7 +17,6 @@ function initRequest(body: Record<string, unknown>): Request {
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({
 			projectName: "Server Init",
-			integrationMode: "none",
 			...body,
 		}),
 	});
@@ -29,6 +29,23 @@ describe("BacklogServer init endpoint", () => {
 
 	afterEach(async () => {
 		await safeCleanup(TEST_DIR);
+	});
+
+	it("suggests the folder name until the project has its own name", async () => {
+		const server = new BrowserProject(TEST_DIR) as unknown as InitHandler;
+		const suggested = async () => (await (await server.handleGetStatus()).json()).defaultProjectName;
+		expect(await suggested()).toBe(basename(TEST_DIR));
+		expect((await server.handleInit(initRequest({ filesystemOnly: true }))).ok).toBe(true);
+		expect(await suggested()).toBe("Server Init");
+	});
+
+	it("creates the project from the browser without installing agent instructions", async () => {
+		const server = new BrowserProject(TEST_DIR) as unknown as InitHandler;
+		const claude = join(TEST_DIR, "CLAUDE.md");
+		await Bun.write(claude, "# Team rules\n");
+		expect((await server.handleInit(initRequest({ filesystemOnly: true }))).ok).toBe(true);
+		expect(await Bun.file(join(TEST_DIR, "AGENTS.md")).exists()).toBe(false);
+		expect(await Bun.file(claude).text()).toBe("# Team rules\n");
 	});
 
 	it("parses string false filesystemOnly without enabling filesystem-only mode", async () => {

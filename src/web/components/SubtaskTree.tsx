@@ -1,10 +1,12 @@
 import { type MouseEvent, useId } from "react";
 import type { Task } from "../../types";
+import { isTerminalStatus } from "../../utils/terminal-status.ts";
+import { useI18n } from "../contexts/I18nContext";
 import { readSubtaskLevel, type SubtaskLevels, subtaskPath, type TaskNesting } from "../lib/task-nesting.ts";
 import { taskLinkLabel } from "../lib/task-links.ts";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
 import StatusMark from "./StatusMark";
-import { NO_MATCHING_SUBTASKS, SubtaskMarker, SubtaskRails } from "./SubtaskControls";
+import { SubtaskMarker, SubtaskRails } from "./SubtaskControls";
 import TaskLink, { isTaskOpeningClick } from "./TaskLink";
 
 /**
@@ -64,12 +66,13 @@ const LIST_STYLES: Record<SubtaskTreeVariant, { first: string; opened: string }>
  * title and marker. A row is not a card: it opens its task, and cannot be dragged or selected.
  */
 export default function SubtaskTree({ parent, path, id, rails = 0, ...level }: SubtaskTreeProps) {
+	const { t } = useI18n();
 	const subtasks = level.nesting.visible.subtasksOf(parent);
 	const listStyle = LIST_STYLES[level.variant][rails === 0 ? "first" : "opened"];
 	if (subtasks.length === 0) {
 		return (
 			<p id={id} className={`py-1.5 text-xs text-ink-3 ${level.variant === "page" ? "px-3" : ""}`}>
-				{NO_MATCHING_SUBTASKS}
+				{t("tasks.noMatchingSubtasks")}
 			</p>
 		);
 	}
@@ -91,6 +94,7 @@ interface SubtaskTreeRowProps extends SubtaskTreeLevelProps {
 }
 
 function SubtaskTreeRow({ task, path, rails, ...level }: SubtaskTreeRowProps) {
+	const { t } = useI18n();
 	const { nesting, statuses, levels, onOpenTask, variant } = level;
 	const subtasksId = useId();
 	const { progress, isOpen } = readSubtaskLevel(task, path, nesting, levels, statuses);
@@ -102,6 +106,7 @@ function SubtaskTreeRow({ task, path, rails, ...level }: SubtaskTreeRowProps) {
 		onOpenTask(task);
 	};
 
+	const isCompleted = isTerminalStatus(task.status, statuses);
 	return (
 		<li>
 			{/* The title link is the keyboard and screen reader path to the subtask; a click anywhere else on the row
@@ -127,8 +132,8 @@ function SubtaskTreeRow({ task, path, rails, ...level }: SubtaskTreeRowProps) {
 							task={task}
 							draggable={false}
 							title={task.title}
-							aria-label={taskLinkLabel(task)}
-							className={`min-w-0 max-w-fit grow basis-28 truncate rounded-[4px] text-left leading-5 text-ink focus-ring ${styles.title}`}
+							aria-label={taskLinkLabel(task, t)}
+							className={`min-w-0 max-w-fit grow basis-28 truncate rounded-[4px] text-left leading-5 focus-ring ${styles.title} ${isCompleted ? "text-ink-3 line-through" : "text-ink"}`}
 						>
 							{task.title}
 						</TaskLink>

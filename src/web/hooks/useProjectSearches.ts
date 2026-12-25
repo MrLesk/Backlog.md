@@ -8,8 +8,7 @@ import type { WorkspaceProjectView } from "../lib/workspace-overview";
  * searched.
  */
 export type ProjectAnswer =
-	| { projectId: string; results: SearchResult[]; statuses: string[] }
-	| { projectId: string; error: string };
+	{ projectId: string; results: SearchResult[]; statuses: string[] } | { projectId: string; error: string };
 
 /**
  * The search dialog's search of a workspace: each project with its own search, the request its pages send to

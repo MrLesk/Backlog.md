@@ -8,7 +8,7 @@ import { ContentStore, type ContentStoreEvent, type TaskCorpusSnapshot } from ".
 import { SearchService } from "../core/search-service.ts";
 import { TaskIdentityIndex, type TaskIdentityRecord } from "../core/task-identity-index.ts";
 import { FileSystem } from "../file-system/operations.ts";
-import { parseTask } from "../markdown/parser.ts";
+import { parseDecision, parseTask } from "../markdown/parser.ts";
 import { serializeDocument, serializeTask } from "../markdown/serializer.ts";
 import type { BacklogConfig, Decision, Document, Task } from "../types/index.ts";
 import { normalizeTaskIdentity } from "../utils/task-path.ts";
@@ -52,7 +52,7 @@ describe("ContentStore", () => {
 	const sampleDocument: Document = {
 		id: "doc-1",
 		title: "Architecture Guide",
-		type: "guide",
+		labels: ["guide"],
 		createdDate: "2025-09-19",
 		rawContent: "# Architecture Guide",
 	};
@@ -98,12 +98,11 @@ describe("ContentStore", () => {
 					workingCopy: true,
 				})),
 			];
-			const identityIndex = new TaskIdentityIndex(
-				records,
-				{ repositoryRoot: null, projectRoot: TEST_DIR, backlogDirectory: "backlog" },
-				["To Do", "In Progress", "Done"],
-				"most_progressed",
-			);
+			const identityIndex = new TaskIdentityIndex(records, {
+				repositoryRoot: null,
+				projectRoot: TEST_DIR,
+				backlogDirectory: "backlog",
+			});
 			return {
 				tasks: identityIndex.getTasks(false),
 				activeTasks,
@@ -114,6 +113,10 @@ describe("ContentStore", () => {
 	};
 
 	beforeEach(async () => {
+		// Saves attach a revision or path to their input. A new fixture has neither.
+		delete sampleTask.revision;
+		delete sampleDocument.path;
+		delete sampleDecision.path;
 		TEST_DIR = createUniqueTestDir("test-content-store");
 		filesystem = new FileSystem(TEST_DIR);
 		await filesystem.ensureBacklogStructure();
@@ -136,6 +139,35 @@ describe("ContentStore", () => {
 		expect(snapshot.documents).toHaveLength(1);
 		expect(snapshot.decisions).toHaveLength(1);
 		expect(snapshot.tasks.map((task) => task.id)).toContain("TASK-1");
+	});
+
+	it("includes a new untracked task saved by another process during the initial scan", async () => {
+		store.dispose();
+		const gate = createDeferredGate();
+		const callbacks = new Map<string, CapturedWatchCallback>();
+		const watchSpy = captureWatchCallbacks(callbacks);
+		try {
+			store = new ContentStore(
+				filesystem,
+				async () => {
+					const tasks = await filesystem.listTasks();
+					gate.markStarted();
+					await gate.waitForRelease;
+					return tasks;
+				},
+				true,
+			);
+			const first = store.ensureInitialized();
+			await withTimeout(gate.started, "initial scan");
+
+			const taskPath = await new FileSystem(TEST_DIR).saveTask(sampleTask);
+			getCapturedWatcher(callbacks, filesystem.tasksDir)("rename", basename(taskPath));
+			gate.release();
+
+			expect((await first).tasks.map((task) => task.id)).toEqual(["TASK-1"]);
+		} finally {
+			watchSpy.mockRestore();
+		}
 	});
 
 	it("propagates content load failures during initialization", async () => {
@@ -442,7 +474,9 @@ describe("ContentStore", () => {
 
 		const storePromise = core.getContentStore();
 		await withTimeout(heldInitialLoad.started, "held Core initialization");
-		await core.updateTask({ ...sampleTask, filePath, type: "feature", rawContent: "## Description\nNew content" });
+		const original = await core.fs.loadTask(sampleTask.id);
+		if (!original) throw new Error("Missing original task");
+		await core.updateTask({ ...original, filePath, type: "feature", rawContent: "## Description\nNew content" });
 		heldInitialLoad.release();
 		store = await storePromise;
 
@@ -568,6 +602,33 @@ describe("ContentStore", () => {
 		expect(store.resolveTaskForRead("TASK-1").status).toBe("ambiguous");
 	});
 
+	it("publishes only real changes while a local and branch task share an ID", async () => {
+		store.dispose();
+		const path = join(filesystem.tasksDir, "task-1 - Local.md");
+		const local = { ...sampleTask, id: "TASK-1", createdDate: "2025-09-19T10:00:15Z" };
+		await Bun.write(path, serializeTask(local));
+		store = new ContentStore(filesystem, branchSnapshotLoader("backlog/tasks/task-1 - Remote.md"));
+		await store.ensureInitialized();
+
+		const changes: string[] = [];
+		store.subscribe((event) => {
+			if (event.type === "tasks") changes.push(store.resolveTaskForRead(local.id).status);
+		});
+		await store.refreshLocalTaskCorpus();
+		expect(store.resolveTaskForMutation(local.id).status).toBe("ambiguous");
+		expect(changes).toEqual([]);
+
+		await Bun.write(path, serializeTask({ ...local, title: "Edited locally" }));
+		await store.refreshLocalTaskCorpus();
+		expect(changes).toEqual(["ambiguous"]);
+		await store.refreshTasks();
+
+		await unlink(path);
+		await store.refreshLocalTaskCorpus();
+		await store.refreshLocalTaskCorpus();
+		expect(changes).toEqual(["ambiguous", "found"]);
+	});
+
 	it("refreshes completed identity state when the completed corpus changes", async () => {
 		store.dispose();
 		const core = new Core(TEST_DIR, { enableWatchers: true });
@@ -613,20 +674,26 @@ describe("ContentStore", () => {
 		expect(await Bun.file(firstPath).exists()).toBe(true);
 	});
 
-	it("removes a watched task by exact path after its frontmatter identity changes", async () => {
+	// Depending on the system, an edit is reported as "change" or "rename". The store handles each one separately.
+	it.each(["change", "rename"])("replaces a task ID that was edited inside its file (%s event)", async (eventType) => {
 		store.dispose();
 		const taskPath = await filesystem.saveTask(sampleTask);
-		store = new ContentStore(filesystem, branchSnapshotLoader([]), true);
-		await store.ensureInitialized();
-		const changedTask = { ...sampleTask, id: "TASK-2", title: "Changed identity", filePath: taskPath };
-		await Bun.write(taskPath, serializeTask(changedTask));
-		await waitUntil(() => store.resolveTaskForRead("TASK-2").status === "found", "new frontmatter ID");
-		await unlink(taskPath);
-		await waitUntil(() => store.resolveTaskForRead("TASK-2").status === "not-found", "removed task file");
+		const callbacks = new Map<string, CapturedWatchCallback>();
+		const watchSpy = captureWatchCallbacks(callbacks);
+		try {
+			store = new ContentStore(filesystem, branchSnapshotLoader([]), true);
+			await store.ensureInitialized();
 
-		expect(store.resolveTaskForRead("TASK-1").status).toBe("not-found");
-		expect(store.resolveTaskForRead("TASK-2").status).toBe("not-found");
-		expect(store.getTaskCorpusSnapshot().activeTasks).toEqual([]);
+			await Bun.write(taskPath, serializeTask({ ...sampleTask, id: "TASK-2" }));
+			getCapturedWatcher(callbacks, filesystem.tasksDir)(eventType, basename(taskPath));
+			const internals = store as unknown as { enqueue: (fn: () => Promise<void>) => Promise<void> };
+			await internals.enqueue(async () => {});
+
+			expect(store.resolveTaskForRead("TASK-1").status).toBe("not-found");
+			expect(store.resolveTaskForRead("TASK-2").status).toBe("found");
+		} finally {
+			watchSpy.mockRestore();
+		}
 	});
 
 	it("publishes watched distinct-path local creation with the refreshed branch collision identity", async () => {
@@ -916,8 +983,6 @@ describe("ContentStore", () => {
 					},
 				],
 				{ repositoryRoot: null, projectRoot: TEST_DIR, backlogDirectory: "backlog" },
-				["To Do", "In Progress", "Done"],
-				"most_progressed",
 			);
 			return {
 				tasks: identityIndex.getTasks(false),
@@ -1073,10 +1138,13 @@ describe("ContentStore", () => {
 		});
 
 		const cachedTask = store.getTasks()[0];
-		if (!cachedTask) {
+		if (!cachedTask?.filePath) {
 			throw new Error("Expected a cached task");
 		}
 		store.upsertTask(cachedTask);
+		// The editor publishes a complete record while a disk refresh supplies a list row.
+		const { filePath } = cachedTask;
+		store.upsertTask({ ...normalizeTaskIdentity(parseTask(await Bun.file(filePath).text())), filePath });
 
 		expect(taskEvents).toBe(0);
 		unsubscribe();
@@ -1403,13 +1471,13 @@ describe("ContentStore", () => {
 			});
 			expect(followUpRan).toBe(true);
 			expect(store.getTasks()[0]?.status).toBe(sampleTask.status);
-			expect(store.getDocuments()[0]?.type).toBe(sampleDocument.type);
+			expect(store.getDocuments()[0]?.labels).toEqual(sampleDocument.labels);
 			expect(store.getDecisions()[0]?.status).toBe(sampleDecision.status);
 
 			const writer = new FileSystem(TEST_DIR);
 			await Promise.all([
 				writer.saveTask({ ...task, status: "In Progress" }),
-				writer.saveDocument({ ...document, type: "specification" }),
+				writer.saveDocument({ ...document, labels: ["specification"] }),
 				writer.saveDecision({ ...decision, status: "accepted" }),
 			]);
 
@@ -1419,7 +1487,7 @@ describe("ContentStore", () => {
 				getPlatformTimeout(1000),
 			);
 			await waitUntil(
-				() => store.getDocuments()[0]?.type === "specification",
+				() => store.getDocuments()[0]?.labels?.[0] === "specification",
 				"delayed document visibility after one watcher event",
 				getPlatformTimeout(1000),
 			);
@@ -1587,21 +1655,21 @@ describe("ContentStore", () => {
 			const writer = new FileSystem(TEST_DIR);
 			await Promise.all([
 				writer.saveTask({ ...task, status: "In Progress" }),
-				writer.saveDocument({ ...document, type: "specification" }),
+				writer.saveDocument({ ...document, labels: ["specification"] }),
 				writer.saveDecision({ ...decision, status: "accepted" }),
 			]);
 
 			for (const callback of timerCallbacks) callback();
 			await internals.chainTail;
 			expect(store.getTasks()[0]?.status).toBe("In Progress");
-			expect(store.getDocuments()[0]?.type).toBe("specification");
+			expect(store.getDocuments()[0]?.labels).toEqual(["specification"]);
 			expect(store.getDecisions()[0]?.status).toBe("accepted");
 		} finally {
 			watchSpy.mockRestore();
 		}
 	});
 
-	it("preserves unreadable siblings while reconciling filename-derived deletions", async () => {
+	it("preserves unreadable siblings while reconciling deletions by path", async () => {
 		store.dispose();
 		const targetDocumentFixture = { ...sampleDocument, path: undefined };
 		const siblingDocument = {
@@ -1843,15 +1911,12 @@ describe("ContentStore", () => {
 				deferredRechecks: Map<string, unknown>;
 				enqueue: (fn: () => Promise<void>) => Promise<void>;
 			};
-			await Bun.write(
-				untitledPath,
-				(await Bun.file(untitledPath).text()).replace("type: guide", "type: specification"),
-			);
+			await Bun.write(untitledPath, (await Bun.file(untitledPath).text()).replace("- guide", "- specification"));
 			getCapturedWatcher(callbacks, filesystem.docsDir)("change", "doc-1.md");
 			await internals.enqueue(async () => {});
 
 			expect(store.getDocuments()).toHaveLength(1);
-			expect(store.getDocuments()[0]?.type).toBe("specification");
+			expect(store.getDocuments()[0]?.labels).toEqual(["specification"]);
 			expect(internals.deferredRechecks.size).toBe(0);
 		} finally {
 			watchSpy.mockRestore();
@@ -2057,12 +2122,12 @@ describe("ContentStore", () => {
 				return timer;
 			};
 
-			// A transient malformed write schedules a recheck keyed by the padded filename id.
+			// A transient malformed write schedules a recheck keyed by the actual path.
 			const validContent = await Bun.file(join(filesystem.docsDir, stalePath)).text();
 			await Bun.write(join(filesystem.docsDir, stalePath), "---\nid: {\n---\n");
 			getCapturedWatcher(callbacks, filesystem.docsDir)("change", stalePath);
 			await internals.enqueue(async () => {});
-			expect([...internals.deferredRechecks.keys()]).toEqual(["document:doc-0001"]);
+			expect([...internals.deferredRechecks.keys()]).toEqual([`document:${stalePath}`]);
 
 			// The file is repaired under an unpadded name and only the new-path event is delivered.
 			await Bun.write(join(filesystem.docsDir, livePath), validContent);
@@ -2457,29 +2522,28 @@ describe("ContentStore", () => {
 		expect(store.getDecisions()[0]?.title).toBe("Decision collection retry");
 	});
 
-	it("lists new hidden Markdown files with their exact paths in live updates", async () => {
+	it("lists new Markdown files with their exact paths and skips hidden ones in live updates", async () => {
 		store.dispose();
 		store = new ContentStore(filesystem, undefined, true);
 		const visible = " guides/doc-check.md";
 		await mkdir(join(filesystem.docsDir, ".hidden"));
 		await mkdir(join(filesystem.docsDir, " guides"));
 		await store.ensureInitialized();
-		const hidden = ".hidden/.guide.MD";
-		await writeFile(join(filesystem.docsDir, hidden), "# Hidden");
+		await writeFile(join(filesystem.docsDir, ".guide.MD"), "# Hidden");
+		await writeFile(join(filesystem.docsDir, ".hidden", "guide.md"), "# In a hidden folder");
 		await writeFile(join(filesystem.docsDir, visible), "# Visible");
+		const decision = "---\nid: decision-7\ntitle: Rule\nstatus: proposed\n---\n";
+		await writeFile(join(filesystem.decisionsDir, ".rule.md"), decision.replace("decision-7", "decision-8"));
+		await writeFile(join(filesystem.decisionsDir, "rule.md"), decision);
 		await waitForContentState(
 			store,
 			(content) =>
 				content.documents.some((doc) => doc.title === "Visible") &&
-				content.documents.some((doc) => doc.title === "Hidden"),
-			"visible and hidden Markdown file additions",
+				content.decisions.some((row) => row.id === "decision-7"),
+			"visible Markdown file additions",
 		);
-		expect(
-			store
-				.getDocuments()
-				.map((doc) => doc.path)
-				.sort(),
-		).toEqual([visible, hidden]);
+		expect(store.getDocuments().map((doc) => doc.path)).toEqual([visible]);
+		expect(store.getDecisions().map((row) => row.path)).toEqual(["rule.md"]);
 	});
 
 	it("updates documents when new files are added", async () => {
@@ -2553,11 +2617,7 @@ describe("ContentStore", () => {
 		}
 
 		const decisionsDir = filesystem.decisionsDir;
-		const decisionFiles: string[] = [];
-		for await (const file of new Bun.Glob("decision-*.md").scan({ cwd: decisionsDir, followSymlinks: true })) {
-			decisionFiles.push(file);
-		}
-		const decisionFile = decisionFiles.find((file) => file.startsWith("decision-1"));
+		const decisionFile = store.getDecisions()[0]?.path;
 		if (!decisionFile) {
 			throw new Error("Expected decision file was not created");
 		}
@@ -2907,7 +2967,7 @@ describe("ContentStore", () => {
 		};
 		expect(watcherState.rootWatchersInitialized).toBe(true);
 		expect(watcherState.boundBacklogDir && resolve(watcherState.boundBacklogDir)).toBe(resolve(rootA.backlogDir));
-		expect(watcherState.rootWatchers).toHaveLength(3);
+		expect(watcherState.rootWatchers).toHaveLength(4);
 	});
 
 	it("keeps watcher binding best-effort and retries after initialization", async () => {
@@ -3227,7 +3287,7 @@ describe("ContentStore", () => {
 			expect(restartedWatcherState.boundBacklogDir && resolve(restartedWatcherState.boundBacklogDir)).toBe(
 				resolve(fixtureA.backlogDir),
 			);
-			expect(restartedWatcherState.rootWatchers).toHaveLength(3);
+			expect(restartedWatcherState.rootWatchers).toHaveLength(4);
 		} finally {
 			for (const gate of gates) gate.release();
 			unsubscribe();
@@ -3403,7 +3463,6 @@ async function writeFixture(filesystem: FileSystem, taskId: string, namespace: s
 		filesystem.saveDocument({
 			id: `doc-${namespace}`,
 			title: `Document ${namespace}`,
-			type: "guide",
 			createdDate: "2025-09-19",
 			rawContent: `# Document ${namespace}`,
 		}),
@@ -3444,6 +3503,8 @@ async function withTimeout<T>(promise: Promise<T>, label: string, timeout = getP
 
 type CapturedWatchCallback = (eventType: string, filename: string | Buffer | null) => void;
 
+/** Replaces the file watchers, so that a test sends every file event itself.
+ * macOS can lose a real event when a file is edited right after its watcher starts. */
 function captureWatchCallbacks(callbacks: Map<string, CapturedWatchCallback>) {
 	return spyOn(nodeFs, "watch").mockImplementation(((path: Parameters<typeof nodeFs.watch>[0], ...args: unknown[]) => {
 		const callback = args.findLast((argument) => typeof argument === "function");
@@ -3466,8 +3527,8 @@ function getCapturedWatcher(callbacks: Map<string, CapturedWatchCallback>, path:
 }
 
 async function findDecisionFile(decisionsDir: string, decisionId: string): Promise<string> {
-	for await (const file of new Bun.Glob(`${decisionId}*.md`).scan({ cwd: decisionsDir, followSymlinks: true })) {
-		return file;
+	for await (const file of new Bun.Glob("*.[mM][dD]").scan({ cwd: decisionsDir, followSymlinks: true, dot: true })) {
+		if (parseDecision(await Bun.file(join(decisionsDir, file)).text()).id === decisionId) return file;
 	}
 	throw new Error(`Expected decision file for ${decisionId}`);
 }

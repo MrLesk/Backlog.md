@@ -132,3 +132,11 @@ export function formatUtcDateForDisplay(dateStr: string | undefined, options: Ut
 	}
 	return options.appendUtcLabel ? `${displayValue} (UTC)` : displayValue;
 }
+
+/**
+ * How plain CLI output, such as `task view --plain` and `decision view --plain`, shows a stored date:
+ * canonical UTC with the label. ADVANCED-CONFIG.md keeps plain output independent of `dateFormat`.
+ */
+export function formatUtcDateForPlainText(dateStr: string): string {
+	return formatUtcDateForDisplay(dateStr, { appendUtcLabel: true });
+}

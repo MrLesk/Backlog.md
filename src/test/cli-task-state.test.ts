@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rename, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
@@ -25,6 +25,107 @@ describe("CLI Integration", () => {
 
 			const core = new Core(TEST_DIR);
 			await initializeFilesystemTestProject(core, "Archive Test Project");
+		});
+
+		it.each(["standard filenames", "renamed files", "a damaged sibling"])(
+			"scans once and skips unrelated bodies with %s",
+			async (scenario) => {
+				const core = new Core(TEST_DIR);
+				const first = await core.createTaskFromInput({ title: "Prerequisite", description: "Prerequisite details" });
+				const second = await core.createTaskFromInput({
+					title: "Selected",
+					description: "Selected details",
+					dependencies: ["TASK-1"],
+				});
+				await core.createTaskFromInput({ title: "Dependent", dependencies: ["TASK-2"] });
+				await core.createTaskFromInput({ title: "Unrelated", description: "Unrelated details" });
+				if (scenario === "a damaged sibling") {
+					await Bun.write(
+						join(core.fs.tasksDir, "task-5 - Invalid.md"),
+						"---\nid: TASK-5\ntitle: Invalid\ndependencies: [{id: TASK-1}]\n---\n",
+					);
+				}
+				if (scenario === "renamed files") {
+					if (!first.filePath || !second.filePath) throw new Error("Missing task files");
+					await rename(first.filePath, join(core.fs.tasksDir, "task-91 - Other.md"));
+					await rename(second.filePath, join(core.fs.tasksDir, "task-92 - Other.md"));
+				}
+
+				// Instrument the source CLI so the spies and the command use the same module instances.
+				const preload = join(TEST_DIR, "measure.ts");
+				await Bun.write(
+					preload,
+					`import { spyOn } from "bun:test";
+				import { FileSystem } from ${JSON.stringify(import.meta.resolve("../file-system/operations.ts"))};
+				import * as markdown from ${JSON.stringify(import.meta.resolve("../markdown/structured-sections.ts"))};
+				const scans = spyOn(FileSystem.prototype, "readWorkingCopyTaskLists");
+				const bodies = spyOn(markdown, "getStructuredSections");
+				process.on("exit", () => console.error(JSON.stringify({
+					scans: scans.mock.calls.length,
+					unrelated: bodies.mock.calls.some(([body]) => body.includes("Unrelated details") ||
+						(!process.argv.includes("archive") && body.includes("Prerequisite details"))),
+				})));`,
+				);
+
+				const cli = join(import.meta.dir, "../cli.ts");
+				const measurements = [];
+				for (const args of [
+					["view", "2", "--plain"],
+					["edit", "TASK-2", "--priority", "high"],
+					["archive", "1"],
+					["demote", "TASK-2"],
+				]) {
+					const result = await $`bun --preload ${preload} ${cli} task ${args}`.cwd(TEST_DIR).nothrow().quiet();
+					expect(result.exitCode, result.stderr.toString()).toBe(0);
+					measurements.push(JSON.parse(result.stderr.toString()));
+				}
+				expect(measurements).toEqual(Array(4).fill({ scans: 1, unrelated: false }));
+				expect((await core.fs.loadTask("TASK-3"))?.dependencies).toEqual(["DRAFT-1"]);
+				expect((await core.fs.loadDraft("DRAFT-1"))?.description).toBe("Selected details");
+			},
+		);
+
+		it.each(["new file", "in-place edit"])("detects duplicate IDs introduced before locking (%s)", async (change) => {
+			const core = new Core(TEST_DIR);
+			const { filePath } = await core.createTaskFromInput({ title: "Target" }, false);
+			const other = await core.createTaskFromInput({ title: "Second" }, false);
+			const otherPath = other.filePath;
+			if (!filePath || !otherPath) throw new Error("Missing task file");
+			const original = core.fs.withTaskLocks.bind(core.fs);
+			core.fs.withTaskLocks = async (tasks, run) => {
+				if (change === "new file") {
+					await Bun.write(join(core.fs.tasksDir, "task-01 - Duplicate.md"), Bun.file(filePath));
+				} else {
+					const times = await stat(otherPath);
+					const text = await Bun.file(otherPath).text();
+					await writeFile(otherPath, text.replace("TASK-2", "TASK-1"));
+					await utimes(otherPath, times.atime, times.mtime);
+				}
+				return original(tasks, run);
+			};
+
+			await expect(core.demoteTask("1", false)).rejects.toThrow("ambiguous");
+			expect(await Bun.file(filePath).exists()).toBe(true);
+			expect(await core.fs.listDrafts()).toHaveLength(0);
+		});
+
+		it("keeps a dependent's latest text when relinking it during demotion", async () => {
+			const core = new Core(TEST_DIR);
+			await core.createTaskFromInput({ title: "Target" }, false);
+			const { filePath } = await core.createTaskFromInput(
+				{ title: "Dependent", dependencies: ["TASK-1"], description: "First text" },
+				false,
+			);
+			if (!filePath) throw new Error("Missing dependent file");
+			const original = core.fs.withTaskLocks.bind(core.fs);
+			core.fs.withTaskLocks = async (tasks, run) => {
+				const text = await Bun.file(filePath).text();
+				await Bun.write(filePath, text.replace("First text", "Later text"));
+				return original(tasks, run);
+			};
+
+			await core.demoteTask("1", false);
+			expect(await core.fs.loadTask("2")).toMatchObject({ description: "Later text", dependencies: ["DRAFT-1"] });
 		});
 
 		it("should archive a task", async () => {
@@ -58,9 +159,22 @@ describe("CLI Integration", () => {
 			expect(archiveFiles.some((f) => f.startsWith("task-1"))).toBe(true);
 		});
 
-		it("archives a Done task through the CLI and keeps its ID reserved", async () => {
+		it("archives a Done task to backlog/completed/ through the CLI, lists --completed separately from --archived, and keeps its ID reserved", async () => {
 			const core = new Core(TEST_DIR);
 
+			await core.createTask(
+				{
+					id: "task-2",
+					title: "Parked Todo Task",
+					status: "To Do",
+					assignee: [],
+					createdDate: "2025-06-08",
+					labels: [],
+					dependencies: [],
+					rawContent: "Parked unfinished work",
+				},
+				false,
+			);
 			await core.createTask(
 				{
 					id: "task-5",
@@ -75,24 +189,42 @@ describe("CLI Integration", () => {
 				false,
 			);
 
+			const parkedRes = await $`bun ${CLI_PATH} task archive task-2`.cwd(TEST_DIR).nothrow().quiet();
+			expect(parkedRes.exitCode).toBe(0);
+			expect(parkedRes.stdout.toString()).toContain("Archived task TASK-2 (backlog/archive/tasks/)");
+
 			const result = await $`bun ${CLI_PATH} task archive task-5`.cwd(TEST_DIR).nothrow().quiet();
 			const output = result.stdout.toString() + result.stderr.toString();
 
 			expect(result.exitCode).toBe(0);
-			expect(output).toContain("Archived task TASK-5");
+			expect(output).toContain("Archived task TASK-5 (backlog/completed/)");
 			expect(await core.filesystem.loadTask("task-5")).toBeNull();
 
-			const archivedTasks = await core.filesystem.listArchivedTasks();
-			expect(archivedTasks.map((task) => [task.id, task.status])).toEqual([["TASK-5", "Done"]]);
+			const completedList = await $`bun ${CLI_PATH} task list --completed --plain`.cwd(TEST_DIR).nothrow().quiet();
+			expect(completedList.exitCode).toBe(0);
+			expect(completedList.stdout.toString()).toContain("TASK-5 - Done CLI Archive Test Task");
+			expect(completedList.stdout.toString()).not.toContain("TASK-2");
+
+			const archivedList = await $`bun ${CLI_PATH} task list --archived --plain`.cwd(TEST_DIR).nothrow().quiet();
+			expect(archivedList.exitCode).toBe(0);
+			expect(archivedList.stdout.toString()).toContain("TASK-2 - Parked Todo Task");
+			expect(archivedList.stdout.toString()).not.toContain("TASK-5");
+
+			const conflictList = await $`bun ${CLI_PATH} task list --completed --archived --plain`
+				.cwd(TEST_DIR)
+				.nothrow()
+				.quiet();
+			expect(conflictList.exitCode).toBe(1);
+			expect(conflictList.stderr.toString()).toContain("--completed cannot be combined with --archived.");
 
 			const view = await $`bun ${CLI_PATH} task view task-5 --plain`.cwd(TEST_DIR).nothrow().quiet();
 			expect(view.exitCode).toBe(0);
-			expect(view.stdout.toString()).toContain(join("backlog", "archive", "tasks"));
+			expect(view.stdout.toString()).toContain(join("backlog", "completed"));
 			expect(view.stdout.toString()).toContain("Status: ✔ Done (archived)");
 
 			const created = await $`bun ${CLI_PATH} task create "After archive" --plain`.cwd(TEST_DIR).nothrow().quiet();
 			expect(created.exitCode).toBe(0);
-			expect(created.stdout.toString()).toContain("Task TASK-6 - After archive");
+			expect(created.stdout.toString()).toContain("Created task TASK-6");
 		});
 
 		it("answers the removed complete command with one line that names archive, and changes nothing", async () => {
@@ -186,8 +318,8 @@ describe("CLI Integration", () => {
 			);
 
 			// Demote the task
-			const { success } = await core.demoteTask("task-2", false);
-			expect(success).toBe(true);
+			const demotion = await core.demoteTask("task-2", false);
+			expect(demotion).not.toBeNull();
 
 			// Verify task is no longer in tasks directory
 			const task = await core.filesystem.loadTask("task-2");
@@ -218,8 +350,8 @@ describe("CLI Integration", () => {
 			);
 
 			// Promote the draft
-			const success = await core.promoteDraft(draft.id, false);
-			expect(success).toBe(true);
+			const promoted = await core.promoteDraft(draft.id, false);
+			expect(promoted).not.toBeNull();
 
 			// Verify draft is no longer in drafts directory
 			const loadedDraft = await core.filesystem.loadDraft(draft.id);
@@ -233,6 +365,25 @@ describe("CLI Integration", () => {
 			// Verify task can be loaded with task- ID
 			const promotedTask = await core.filesystem.loadTask("task-1");
 			expect(promotedTask?.title).toBe("Promote Test Draft");
+		});
+
+		it("prints the new ID on demote and promote, and view finds the record by it", async () => {
+			const cli = (...args: string[]) => $`bun ${[CLI_PATH, ...args]}`.cwd(TEST_DIR).quiet().nothrow();
+			await cli("task", "create", "Round trip");
+			await cli("task", "create", "Stays on the board");
+
+			const demoted = await cli("task", "demote", "TASK-1");
+			expect(demoted.stdout.toString()).toBe("Demoted task TASK-1 to draft DRAFT-1\n");
+			const draftView = await cli("draft", "view", "DRAFT-1", "--plain");
+			expect(draftView.exitCode).toBe(0);
+			expect(draftView.stdout.toString()).toContain("Round trip");
+
+			// TASK-2 still holds its number, so the record comes back as TASK-3, not TASK-1.
+			const promoted = await cli("draft", "promote", "DRAFT-1");
+			expect(promoted.stdout.toString()).toBe("Promoted draft DRAFT-1 to task TASK-3\n");
+			const taskView = await cli("task", "view", "TASK-3", "--plain");
+			expect(taskView.exitCode).toBe(0);
+			expect(taskView.stdout.toString()).toContain("Round trip");
 		});
 
 		it("should archive a draft", async () => {
@@ -261,13 +412,39 @@ describe("CLI Integration", () => {
 			const { readdir } = await import("node:fs/promises");
 			const archiveFiles = await readdir(join(TEST_DIR, "backlog", "archive", "drafts"));
 			expect(archiveFiles.some((f) => f.startsWith(draft.id.toLowerCase()))).toBe(true);
+
+			// List archived drafts via CLI and view read-only archived draft
+			const listArchived = await $`bun ${CLI_PATH} draft list --archived --plain`.cwd(TEST_DIR).quiet();
+			expect(listArchived.exitCode).toBe(0);
+			expect(listArchived.stdout.toString()).toContain("Archived drafts:");
+			expect(listArchived.stdout.toString()).toContain("DRAFT-1");
+
+			// Creating a new draft while DRAFT-1 is archived reserves DRAFT-1 and allocates DRAFT-2
+			const { task: secondDraft } = await core.createTaskFromInput({ title: "Second draft", status: "Draft" }, false);
+			expect(secondDraft.id).toBe("DRAFT-2");
+
+			// Refuses deleting an active draft before archiving
+			const deleteActive = await $`bun ${CLI_PATH} draft delete DRAFT-2`.cwd(TEST_DIR).quiet().nothrow();
+			expect(deleteActive.exitCode).toBe(1);
+			expect(deleteActive.stderr.toString()).toContain("archive it before deleting");
+
+			// Restore archived DRAFT-1, then archive and permanently delete it
+			const restore = await $`bun ${CLI_PATH} draft restore DRAFT-1`.cwd(TEST_DIR).quiet();
+			expect(restore.exitCode).toBe(0);
+			expect(restore.stdout.toString()).toContain("Restored draft DRAFT-1");
+			expect((await core.filesystem.loadDraft("DRAFT-1"))?.title).toBe(draft.title);
+
+			await $`bun ${CLI_PATH} draft archive DRAFT-1`.cwd(TEST_DIR).quiet();
+			const del = await $`bun ${CLI_PATH} draft delete DRAFT-1`.cwd(TEST_DIR).quiet();
+			expect(del.exitCode).toBe(0);
+			expect(del.stdout.toString()).toContain("Deleted draft DRAFT-1");
+			expect(await core.filesystem.listArchivedDrafts()).toHaveLength(0);
 		});
 
 		it("should handle demoting non-existent task", async () => {
 			const core = new Core(TEST_DIR);
 
-			const { success } = await core.demoteTask("task-999", false);
-			expect(success).toBe(false);
+			expect(await core.demoteTask("task-999", false)).toBeNull();
 		});
 
 		it("should commit archive operations automatically", async () => {
@@ -298,7 +475,9 @@ describe("CLI Integration", () => {
 		it("should preserve task content through state transitions", async () => {
 			const core = new Core(TEST_DIR);
 
-			// Create a task with rich content
+			// Keep both referenced IDs occupied when the draft returns to the board.
+			await core.createTaskFromInput({ title: "First prerequisite" }, false);
+			await core.createTaskFromInput({ title: "Second prerequisite" }, false);
 			const originalTask = {
 				id: "task-6",
 				title: "Content Preservation Test",

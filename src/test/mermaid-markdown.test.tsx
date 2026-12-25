@@ -171,6 +171,14 @@ describe("MermaidMarkdown", () => {
 		expect(taskLinks(html)).toEqual(["/tasks/TASK-358.8/task-task-3588", "/tasks/BACK-123/task-back-123"]);
 	});
 
+	it("hides paired wiki brackets only for a recognized mention in prose", () => {
+		const source = "See [[AUTH-1]] and [[AUTH-2]]. Keep [[AUTH-3]], [AUTH-1], `[[AUTH-2]]` and [example](/docs).";
+		const html = renderMarkdown(source, taskFixtures("AUTH-1", "AUTH-2"));
+		const page = new JSDOM(html).window.document;
+		expect(page.querySelector("p")?.textContent).toBe("See AUTH-1 and AUTH-2. Keep [[AUTH-3]], [AUTH-1], [[AUTH-2]] and example.");
+		expect(taskLinks(html)).toEqual(["/tasks/AUTH-1/task-auth-1", "/tasks/AUTH-2/task-auth-2", "/tasks/AUTH-1/task-auth-1"]);
+	});
+
 	it("links task IDs written in lower case to their canonical task", () => {
 		const html = renderMarkdown("See back-123 for context.");
 

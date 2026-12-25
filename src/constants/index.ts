@@ -1,5 +1,8 @@
 import { DEFAULT_BROWSER_HOSTNAME } from "../utils/browser-host.ts";
 
+/** Bump only when project data needs a migration. CLI and instruction releases are independent. */
+export const BACKLOG_DATA_VERSION = "v2.0.2";
+
 /**
  * Default directory structure for backlog projects
  */
@@ -10,6 +13,8 @@ export const DEFAULT_DIRECTORIES = {
 	HIDDEN_BACKLOG: ".backlog",
 	/** Active tasks directory */
 	TASKS: "tasks",
+	/** Completed tasks directory */
+	COMPLETED: "completed",
 	/** Draft tasks directory */
 	DRAFTS: "drafts",
 	/** Archive root directory */
@@ -31,14 +36,6 @@ export const DEFAULT_DIRECTORIES = {
 	/** Milestones directory */
 	MILESTONES: "milestones",
 } as const;
-
-/**
- * Every directory archived tasks are read from, relative to the backlog directory.
- *
- * Archiving writes to the first. The second is a folder older projects can still hold archived
- * tasks in; they are read like any other archived task until `backlog doctor --fix` moves them.
- */
-export const ARCHIVED_TASK_DIRECTORIES = [DEFAULT_DIRECTORIES.ARCHIVE_TASKS, "completed"] as const;
 
 /**
  * Default configuration file names
@@ -80,7 +77,7 @@ export const WRAP_LIMIT = 72;
 export const DEFAULT_INIT_CONFIG = {
 	checkActiveBranches: true,
 	remoteOperations: true,
-	activeBranchDays: 30,
+	activeBranchDays: 0,
 	bypassGitHooks: false,
 	autoCommit: false,
 	filesystemOnly: false,

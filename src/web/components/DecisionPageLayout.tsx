@@ -1,25 +1,25 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useLocation } from "react-router-dom";
-import { DECISION_SECTION_KEYS, decisionSectionTitle } from "../../markdown/structured-sections";
-import type { Decision } from "../../types";
-import { formatSourceQuestion } from "../../utils/decision-source-question";
+import { DECISION_SECTION_KEYS } from "../../markdown/structured-sections";
+import { formatSourceQuestion, questionOwner } from "../../utils/decision-source-question";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { projectPageBase } from "../lib/workspace";
-import { createUrlPath } from "../utils/urlHelpers";
+import { useI18n } from "../contexts/I18nContext";
+import type { TranslationKey } from "../i18n";
+import type { DecisionWithDetail } from "../lib/api";
+import { recordTaskHref } from "../lib/task-links";
 import { ReplacementDecisionLink } from "./DecisionStatus";
 import { ArchivedLabel } from "./RecordArchive";
-import { RecordProperties, RecordReader } from "./RecordPage";
+import { RecordBacklinksSection, RecordProperties, RecordReader } from "./RecordPage";
 import SourceQuestionProperty from "./SourceQuestionProperty";
 import StoredDate from "./StoredDate";
 
-const sectionTitles = DECISION_SECTION_KEYS.map(decisionSectionTitle);
-
 interface DecisionPageLayoutProps {
 	/** The decision, or none while a new one is created. */
-	record?: Decision;
+	record?: DecisionWithDetail;
 	dateFormat?: string;
 	/** The breadcrumb row's buttons: Edit, Open in editor and More actions, or Cancel and Save while editing. */
 	actions?: ReactNode;
+	reviewActions?: ReactNode;
 	/** The heading while reading, the field while editing. */
 	title: ReactNode;
 	/** The value of the Status property: the Status control, or the badge alone when the decision cannot change. */
@@ -38,27 +38,41 @@ export default function DecisionPageLayout({
 	record,
 	dateFormat,
 	actions,
+	reviewActions,
 	title,
 	status,
 	outlineKey,
 	children,
 }: DecisionPageLayoutProps) {
+	const { t } = useI18n();
+	const sectionTitles = useMemo(
+		() => DECISION_SECTION_KEYS.map((key) => t(`decisions.section.${key}` as TranslationKey)),
+		[t],
+	);
 	return (
 		<RecordReader
-			index={{ path: "/decisions", label: "Decisions" }}
-			id={record?.id ?? "New decision"}
-			closeLabel="Close decision"
+			index={{ path: "/decisions", label: t("nav.decisions") }}
+			id={record?.id ?? t("decisions.newDecision")}
+			closeLabel={t("decisions.closeDecision")}
 			actions={actions}
 			outlineKey={outlineKey}
 			outlineTitles={sectionTitles}
-			properties={<DecisionProperties record={record} status={status} dateFormat={dateFormat} />}
+			properties={
+				<>
+					<DecisionProperties record={record} status={status} dateFormat={dateFormat} />
+					{outlineKey !== undefined && <RecordBacklinksSection referencedBy={record?.referencedBy} />}
+				</>
+			}
 		>
 			{title}
 			{record && (
-				<div className="record-meta">
-					<span>{record.id}</span>
-					<StoredDate value={record.date} dateFormat={dateFormat} />
-					{record.archived && <ArchivedLabel />}
+				<div className="flex flex-wrap items-center gap-3">
+					<div className="record-meta">
+						<span>{record.id}</span>
+						<StoredDate value={record.date} dateFormat={dateFormat} />
+						{record.archived && <ArchivedLabel />}
+					</div>
+					{reviewActions}
 				</div>
 			)}
 			{children}
@@ -72,52 +86,64 @@ function DecisionProperties({
 	status,
 	dateFormat,
 }: Pick<DecisionPageLayoutProps, "record" | "status" | "dateFormat">) {
-	const { sections, workspaceRecords } = useBrowserAccess();
+	const { sections, workspaceRecords, projectId } = useBrowserAccess();
+	const { t } = useI18n();
 	const location = useLocation();
 	const statusProperty = (
 		<>
-			<dt>Status</dt>
+			<dt>{t("common.status")}</dt>
 			<dd>{status}</dd>
 		</>
 	);
 	if (!record) return <RecordProperties>{statusProperty}</RecordProperties>;
 
 	const source = record.sourceQuestion;
+	const origin = questionOwner(record) ?? (workspaceRecords ? projectId ?? "." : undefined);
 	return (
 		<RecordProperties>
 			{statusProperty}
-			<dt>Date</dt>
+			<dt>{t("common.date")}</dt>
 			<dd>
 				<StoredDate value={record.date} dateFormat={dateFormat} />
 			</dd>
-			<dt>Updated</dt>
-			<dd>{record.updatedDate ? <StoredDate value={record.updatedDate} dateFormat={dateFormat} /> : "Never"}</dd>
-			{source && sections.tasks && (
+			<dt>{t("common.updated")}</dt>
+			<dd>{record.updatedDate ? <StoredDate value={record.updatedDate} dateFormat={dateFormat} /> : t("common.never")}</dd>
+			{source && !origin && sections.tasks && (
 				<SourceQuestionProperty
 					key={`${record.id}/${formatSourceQuestion(source)}`}
 					source={source}
 					decisionId={record.id}
 				/>
 			)}
-			{workspaceRecords && record.sourceProject && source && (
+			{origin && source && (
 				<>
-					<dt>Source question</dt>
+					<dt>{t("decisions.sourceQuestion")}</dt>
 					<dd>
 						<a
-							href={`${projectPageBase(record.sourceProject)}${createUrlPath("/tasks", source.taskId, "")}#q${source.index}`}
+							href={`${recordTaskHref({id: source.taskId, title: ""}, origin, projectId)}#q${source.index}`}
 							className="rounded text-accent-text underline-offset-2 hover:underline focus-ring"
 						>
-							{record.sourceProject}/{formatSourceQuestion(source)}
+							{formatSourceQuestion({ ...source, projectId: origin })}
 						</a>
 					</dd>
 				</>
 			)}
-			<dt>Superseded by</dt>
+			{(record.lineage?.supersedes?.length ?? 0) > 0 && (
+				<>
+					<dt>{t("decisions.supersedes")}</dt>
+					<dd>
+						{record.lineage?.supersedes.map((item) => (
+							<ReplacementDecisionLink key={item.id} id={item.id} indexSearch={location.state?.indexSearch} />
+						))}
+					</dd>
+				</>
+			)}
+			<dt>{t("decisions.supersededBy")}</dt>
 			<dd>
 				{record.supersededBy ? (
 					<ReplacementDecisionLink id={record.supersededBy} indexSearch={location.state?.indexSearch} />
 				) : (
-					"None"
+					t("common.none")
 				)}
 			</dd>
 		</RecordProperties>

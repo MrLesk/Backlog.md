@@ -124,7 +124,6 @@ describe("BacklogServer loopback binding", () => {
 			projectName: "Server Hostname",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 			checkActiveBranches: false,

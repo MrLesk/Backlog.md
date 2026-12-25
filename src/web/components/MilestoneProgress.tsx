@@ -9,11 +9,11 @@ interface MilestoneProgressProps {
  */
 export default function MilestoneProgress({ progress }: MilestoneProgressProps) {
 	return (
-		<div className="flex shrink-0 items-center gap-2">
-			<div className="h-1.5 w-20 overflow-hidden rounded-circle bg-line">
-				<div className="h-full bg-ink transition-all duration-300" style={{ width: `${progress}%` }} />
-			</div>
+		<span className="flex shrink-0 items-center gap-2">
+			<span className="hidden h-1.5 w-20 overflow-hidden rounded-circle bg-line sm:block">
+				<span className="block h-full bg-ink transition-all duration-300" style={{ width: `${progress}%` }} />
+			</span>
 			<span className="w-9 text-right font-mono text-[11.5px] font-medium text-ink-3">{progress}%</span>
-		</div>
+		</span>
 	);
 }

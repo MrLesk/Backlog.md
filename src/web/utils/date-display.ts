@@ -11,6 +11,11 @@ export type StoredDateDisplayOptions = {
 	 * tests pass it explicitly so results never depend on the machine's timezone.
 	 */
 	timeZone?: string;
+	/**
+	 * Optional UI locale for relative compact dates (`today`, `yesterday`, `3d ago`).
+	 * English keeps the exact compact wording (`today`, `yesterday`, `Nd ago`).
+	 */
+	locale?: string;
 };
 
 export type StoredDateDisplay = {
@@ -26,6 +31,15 @@ export type StoredDateDisplay = {
 // Building a formatter costs far more than using one, and a task list renders a date per row.
 // Keyed by the resolved zone, so a cached formatter is never reused after the runtime zone changes.
 const localFormatters = new Map<string, Intl.DateTimeFormat>();
+const relativeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+
+function relativeFormatterFor(locale: string): Intl.RelativeTimeFormat {
+	const cached = relativeFormatters.get(locale);
+	if (cached) return cached;
+	const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
+	relativeFormatters.set(locale, formatter);
+	return formatter;
+}
 
 function localFormatterFor(timeZone: string | undefined): Intl.DateTimeFormat {
 	const zone = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -118,9 +132,13 @@ export function formatStoredDateForCompactDisplay(
 	const diffDays = todayLocal ? calendarDaysBetween(localDate, todayLocal) : null;
 
 	if (diffDays !== null && diffDays >= 0 && diffDays < 7) {
-		if (diffDays === 0) return { text: "today", title };
-		if (diffDays === 1) return { text: "yesterday", title };
-		return { text: `${diffDays}d ago`, title };
+		const locale = options.locale;
+		if (!locale || locale === "en" || locale.startsWith("en-")) {
+			if (diffDays === 0) return { text: "today", title };
+			if (diffDays === 1) return { text: "yesterday", title };
+			return { text: `${diffDays}d ago`, title };
+		}
+		return { text: relativeFormatterFor(locale).format(-diffDays, "day"), title };
 	}
 
 	// Absolute fallback stays compact: the date portion only, in the viewer's timezone.

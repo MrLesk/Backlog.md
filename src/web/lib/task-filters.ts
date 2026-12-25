@@ -4,15 +4,13 @@
  * The query string is the only place these filters live. TasksPage reads them with readTaskFilters, changes them
  * with writeTaskFilters, and toTaskFilterOptions hands them to the shared task search (src/utils/task-search.ts)
  * that `backlog task list`, the TUI and MCP also use. Ready filters the same Core verdict as `backlog task list --ready`.
- * One difference: with several labels chosen, a task needs any one of them, as in the TUI by default, while
- * `backlog task list --labels` needs every one. A filter that is not set is not written, so a plain /tasks or
+ * Multiple labels require every label, as in `backlog task list --labels`. Unset filters are omitted, so a plain /tasks or
  * /board link shows every task.
  */
 
 import type { Milestone } from "../../types/index.ts";
 import { createMilestoneFilterValueResolver, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
 import { resolvePriorityValue } from "../../utils/priority-config.ts";
-import { resolveProjectValue } from "../../utils/project-config.ts";
 import type { TaskFilterOptions } from "../../utils/task-search.ts";
 import { resolveTaskTypeValue } from "../../utils/task-type-config.ts";
 import { createStatusResolver } from "../../utils/terminal-status.ts";
@@ -33,7 +31,6 @@ export interface TaskPageFilters {
 	assignee: string;
 	labels: string[];
 	type: string;
-	project: string;
 	/** The normalized priority value, as `backlog task list --priority` takes it. */
 	priority: string;
 	/** A milestone ID, NO_MILESTONE, or "" for every milestone. */
@@ -49,7 +46,6 @@ export const NO_TASK_FILTERS: TaskPageFilters = {
 	assignee: "",
 	labels: [],
 	type: "",
-	project: "",
 	priority: "",
 	milestone: "",
 };
@@ -58,7 +54,6 @@ export const NO_TASK_FILTERS: TaskPageFilters = {
 interface TaskFilterChoices {
 	statuses: readonly string[];
 	types?: readonly string[];
-	projects?: readonly string[];
 	priorities?: readonly string[];
 }
 
@@ -72,27 +67,13 @@ const URL_KEYS: Record<keyof TaskPageFilters, string> = {
 	assignee: "assignee",
 	labels: "label",
 	type: "type",
-	project: "project",
 	priority: "priority",
 	milestone: "milestone",
 };
 const FILTER_FIELDS = Object.keys(URL_KEYS) as Array<keyof TaskPageFilters>;
 
-// Older links still carry these comma-separated forms. They are read, and writing the filter replaces them with
-// its current key.
-const LEGACY_LABELS_KEY = "labels";
-const LEGACY_EXCLUDED_STATUSES_KEY = "excludeStatuses";
-const CANONICAL_KEY_OF_LEGACY_KEY = new Map([
-	[LEGACY_LABELS_KEY, URL_KEYS.labels],
-	[LEGACY_EXCLUDED_STATUSES_KEY, URL_KEYS.excludedStatuses],
-]);
-
 function trimmedValues(values: string[]): string[] {
 	return values.map((value) => value.trim()).filter((value) => value.length > 0);
-}
-
-function splitCommaSeparated(values: string[]): string[] {
-	return values.flatMap((value) => value.split(","));
 }
 
 /** The URL values of one filter: every value of a list, or the value of a single filter that is set. */
@@ -121,21 +102,15 @@ function canonicalStatuses(values: string[], statuses: readonly string[]): strin
  * project and priority values that are not configured are dropped.
  */
 export function readTaskFilters(params: URLSearchParams, choices: TaskFilterChoices): TaskPageFilters {
-	const excludedStatuses = [
-		...params.getAll(URL_KEYS.excludedStatuses),
-		...splitCommaSeparated(params.getAll(LEGACY_EXCLUDED_STATUSES_KEY)),
-	];
-	const labels = [...params.getAll(URL_KEYS.labels), ...splitCommaSeparated(params.getAll(LEGACY_LABELS_KEY))];
 	return {
 		search: params.get(URL_KEYS.search) ?? "",
 		ready: params.get(URL_KEYS.ready) === "true",
 		needsFeedback: params.get(URL_KEYS.needsFeedback) === "true",
 		statuses: canonicalStatuses(params.getAll(URL_KEYS.statuses), choices.statuses),
-		excludedStatuses: canonicalStatuses(excludedStatuses, choices.statuses),
+		excludedStatuses: canonicalStatuses(params.getAll(URL_KEYS.excludedStatuses), choices.statuses),
 		assignee: params.get(URL_KEYS.assignee)?.trim() ?? "",
-		labels: [...new Set(trimmedValues(labels))],
+		labels: [...new Set(trimmedValues(params.getAll(URL_KEYS.labels)))],
 		type: resolveTaskTypeValue(params.get(URL_KEYS.type), choices.types) ?? "",
-		project: resolveProjectValue(params.get(URL_KEYS.project), choices.projects) ?? "",
 		priority: resolvePriorityValue(params.get(URL_KEYS.priority), choices.priorities) ?? "",
 		milestone: params.get(URL_KEYS.milestone)?.trim() ?? "",
 	};
@@ -143,11 +118,11 @@ export function readTaskFilters(params: URLSearchParams, choices: TaskFilterChoi
 
 /**
  * Returns a copy of `params` with the filters named in `changes` set to their new values. Every other parameter
- * stays as it was: the filters left out, their older forms, and parameters that are not filters, such as the
- * board's `lane`. So an edit made before the configuration has loaded cannot drop a value that is not resolved
- * yet. Pass NO_TASK_FILTERS to clear every filter, or the filters readTaskFilters returned to write their canonical
- * form. A written filter keeps the place it had in the query and a new one goes at the end, so a URL that is
- * already canonical comes back unchanged.
+ * stays as it was: the filters left out and parameters that are not filters, such as the board's `lane`. So an edit
+ * made before the configuration has loaded cannot drop a value that is not resolved yet. Pass NO_TASK_FILTERS to
+ * clear every filter, or the filters readTaskFilters returned to write their canonical form. A written filter keeps
+ * the place it had in the query and a new one goes at the end, so a URL that is already canonical comes back
+ * unchanged.
  */
 export function writeTaskFilters(params: URLSearchParams, changes: Partial<TaskPageFilters>): URLSearchParams {
 	const valuesByKey = new Map<string, string[]>();
@@ -163,15 +138,14 @@ export function writeTaskFilters(params: URLSearchParams, changes: Partial<TaskP
 		for (const value of valuesByKey.get(key) ?? []) next.append(key, value);
 	};
 	for (const [key, value] of params) {
-		const filterKey = CANONICAL_KEY_OF_LEGACY_KEY.get(key) ?? key;
-		if (valuesByKey.has(filterKey)) writeFilter(filterKey);
+		if (valuesByKey.has(key)) writeFilter(key);
 		else next.append(key, value);
 	}
 	for (const key of valuesByKey.keys()) writeFilter(key);
 	return next;
 }
 
-/** How many of the Filter panel's filters are set. Search and Ready have their own controls. */
+/** Count the fields common to every Filter panel. Flow also puts the Ready toggle in its panel. */
 export function countActiveFilters(filters: TaskPageFilters): number {
 	return FILTER_FIELDS.filter(
 		(field) =>
@@ -197,8 +171,8 @@ export function toTaskFilterOptions(filters: TaskPageFilters, milestones: Milest
 		assignee: filters.assignee === UNASSIGNED ? undefined : filters.assignee,
 		unassigned: filters.assignee === UNASSIGNED,
 		labels: filters.labels,
+		labelMatch: "all",
 		type: filters.type,
-		project: filters.project,
 		priority: filters.priority,
 		milestone: filters.milestone === NO_MILESTONE ? NO_MILESTONE_FILTER_VALUE : filters.milestone,
 		resolveMilestoneLabel: createMilestoneFilterValueResolver(milestones),

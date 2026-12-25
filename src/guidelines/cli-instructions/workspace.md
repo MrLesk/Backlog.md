@@ -1,43 +1,24 @@
-## Backlog.md workspace
+## Backlog.md Workspace Overview
 
-This folder groups independent Backlog projects. Start with `backlog workspace list --plain` and choose the project key for the work. Each key names one checkout, which may be outside this folder.
+This folder mounts nested Backlog projects recursively via `projects` in `backlog/config.yml` (or `backlog.config.yml`). Run `backlog workspace list` to inspect project IDs, relative paths, prefixes, and task counts.
 
-Run project commands with the selected key:
+### Choose where to work
 
-- `backlog --workspace-project api task list --plain`
-- `backlog --workspace-project api task view TASK-1 --plain`
-- `backlog --workspace-project api instructions overview` for that project's workflow
-- `backlog --workspace-project api board` for its terminal board
+- Select a child with `backlog --project <key> agent-instructions` and keep that selector on each command. For example, `backlog --project <key> task list` shows the IDs to use with `backlog --project <key> task view <task-id>`.
+- Use `backlog --project .` for the workspace's own records. If a child also mounts projects, these include its descendants with `--project <key>`: task, draft, milestone, doc and decision lists, `search`, `statistics`, `task flow`, and task, doc and decision `view`. Every other command works on that child's own records.
+- For Groma, match checkout paths in `backlog workspace list` and `groma project list`. The keys can differ. Use `groma --in <groma-key> view <element-id> --plain` for a child and omit `--in` for the root. See `groma agent-instructions backlog` for linking work.
+- Aggregate reads across all mounted projects from the workspace root:
+  - `backlog statistics` (`--section summary|actions|flow|portfolio`, `--days 30`, `--max-count 5`, or `--json`) aggregates pipeline flow, velocity, unblockers, and portfolio health
+  - `backlog task flow --json` keeps each project's dependency steps separate.
+  - `backlog task list` lists tasks across all projects (`--ready`, `--completed`, `--archived`, or `--needs-feedback --plain --watch` / `--json --watch` to stream open questions)
+  - `backlog search "auth"` (`-a @name`, `-l label`, `--type`) searches tasks, docs, and decisions across the tree (pass `--project <project>` to `view` when an ID exists in multiple projects)
+  - `backlog milestone list` lists the milestones of all projects with their progress, and linked milestones below the workspace milestone they belong to
+- Manage child projects with `backlog workspace add ./shop-fe ./shop-be` and `backlog workspace remove shop-fe`.
 
-When two projects both have `TASK-1`, the key selects the project to read or update. If the intended project is unclear, ask the person who requested the work. To hand a task to someone starting inside a project, start them in the checkout path printed by `workspace list`; they can use the usual project commands there.
+### Where to record work
 
-### Workspace documents and decisions
+Keep task-specific choices in the task's **Questions and Answers**. Use `backlog doc` for reusable guidance and `backlog decision` only for project choices that guide future work. If the user or project has chosen another system for either, use it for that purpose.
 
-Use `backlog workspace doc` and `backlog workspace decision` to manage shared records. Their create, read and edit commands work the same way as the project's commands. Use `backlog workspace decision promote api decision-1` to move a decision out of project `api` and into the workspace. The command prints its workspace ID. IDs belong to one scope, so a matching number in another project means a different record.
+Keep records in the project they apply to. A task can only depend on tasks in its own project. Use the workspace root for guidance, decisions and milestones shared across projects. See `backlog agent-instructions records` for `promote` and `demote`.
 
-A replacement decision must belong to the same owner as the decision it supersedes. Before promoting either decision, clear the link in the project with `backlog decision edit <id> --superseded-by ""`. Restore an archived decision before editing it. If you move both decisions, use `backlog workspace decision edit <old-id> --superseded-by <replacement-id>` with their new workspace IDs.
-
-When working in a project from this workspace, follow its project-specific decision if it differs from shared guidance. A session opened directly in the project sees only its own records. The workspace stores shared records in `backlog/` next to its manifest. Set `backlog_directory` in the workspace file to `.backlog` or another relative folder to use a different location.
-
-### Workspace file
-
-Run `backlog workspace list` in the directory containing `backlog-workspace.yml`, or use `backlog workspace list --file <path>` to select a file. Add or remove projects by editing the file:
-
-```yaml
-projects:
-  api:
-    path: ../services/api
-    name: Platform API
-  web:
-    path: ../website
-```
-
-Choose a stable key for each project, starting with a letter or digit and using letters, digits, underscores or hyphens. Each path names a checkout and can be absolute or relative to the workspace file. The optional name overrides the name in that project's configuration. The command reports each project's task prefix and active task counts by status, including any project it could not read and the reason. Choose `--plain` for text or `--json` for versioned machine-readable output. Listing projects leaves the workspace and its checkouts unchanged.
-
-Use `--workspace-file <path>` before a command if the manifest has a different name. For example, `backlog --workspace-file team.yml --workspace-project api task list --plain`.
-
-From the workspace folder, run `backlog agents --update-instructions` to install the short startup instruction for your tools. Choose AGENTS.md for Codex or Antigravity and CLAUDE.md for Claude Code. The instruction asks Backlog for the workflow in the current folder.
-
-Installing instructions for a nonstandard manifest writes its filename to `.backlog-workspace` beside it. The startup command then opens that workspace from its folder. A checkout still opens its own project. Use separate folders to install startup instructions for different workspaces.
-
-In the terminal, open `backlog workspace browse` to read or edit shared records and move a decision from a project. With MCP, use the `workspace_document_*` and `workspace_decision_*` tools. Give `workspace_decision_promote` the source project key and its decision ID.
+For a release that needs work in several projects, run `backlog milestone add "Release 1.0" --link web,api` at the workspace root, or `backlog milestone link "Release 1.0" web` for a milestone that exists. Each project gets its own milestone with that title. Tasks use the milestone of their own project: `backlog --project web task create "Checkout" -m "Release 1.0"`. At the workspace root, `backlog task list -m "Release 1.0"` and `backlog task flow -m "Release 1.0"` read the tasks of all linked milestones, and `backlog statistics` counts them.

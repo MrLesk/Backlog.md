@@ -1,100 +1,6 @@
-import { copyFile, lstat, mkdir, open, readlink, realpath, symlink, unlink } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { buildGlobPattern } from "../utils/prefix-config.ts";
-import type { Core } from "./backlog.ts";
-import { findLocalDuplicateTaskIds, installFileNoReplace } from "./duplicate-task-repair.ts";
-
-/**
- * Archived task files stored outside the archive folder and what moving them into it would do.
- * Paths are project-relative.
- */
-export interface ArchivedTaskMovePlan {
-	/** The folder archiving writes to. */
-	archiveDirectory: string;
-	/** Files that can be moved, each to the same file name in the archive folder. */
-	moves: Array<{ sourcePath: string; targetPath: string }>;
-	/** Files that stay where they are because the archive folder already has a file with that name. */
-	blocked: string[];
-	/**
-	 * Folders with files to move that are links to a directory outside the backlog directory. The
-	 * move takes the files out of that directory, so whoever confirms it is shown where it is.
-	 * `realDirectory` is absolute.
-	 */
-	linkedSources: Array<{ directory: string; realDirectory: string }>;
-	/**
-	 * Set when there are files to move and the archive folder resolves to a directory
-	 * outside the backlog directory: the move puts the files into that directory.
-	 */
-	linkedDestination?: { directory: string; realDirectory: string };
-}
-
-function projectPath(core: Core, path: string): string {
-	return relative(core.filesystem.rootDir, path).split(sep).join("/");
-}
-
-function isOutside(directory: string, path: string): boolean {
-	const fromDirectory = relative(directory, path);
-	return fromDirectory === ".." || fromDirectory.startsWith(`..${sep}`) || isAbsolute(fromDirectory);
-}
-
-/** Resolve a future folder through its nearest existing ancestor without creating anything. */
-async function resolveDestinationDirectory(directory: string): Promise<string> {
-	try {
-		return await realpath(directory);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		const parent = dirname(directory);
-		if (parent === directory) throw error;
-		return join(await resolveDestinationDirectory(parent), basename(directory));
-	}
-}
-
-/**
- * List the archived task files that live outside the archive folder. Nothing is changed.
- *
- * The directories come from the same list every archived-task reader uses, so a folder that is
- * only a link to the archive folder is not a second place to move files from. Each source's real
- * directory is the one that reader resolved; the destination may not exist yet.
- */
-export async function previewArchivedTaskMove(core: Core): Promise<ArchivedTaskMovePlan> {
-	const archiveDirectory = core.filesystem.archiveTasksDir;
-	const config = await core.filesystem.loadConfig();
-	const pattern = buildGlobPattern((config?.prefixes?.task ?? "task").toLowerCase());
-	const plan: ArchivedTaskMovePlan = {
-		archiveDirectory: projectPath(core, archiveDirectory),
-		moves: [],
-		blocked: [],
-		linkedSources: [],
-	};
-	const realBacklogDirectory = await realpath(core.filesystem.backlogDir);
-
-	for (const { directory, realDirectory } of await core.filesystem.getArchivedTaskLocations()) {
-		if (directory === archiveDirectory) continue;
-		const movesBefore = plan.moves.length;
-		const files = await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: directory, followSymlinks: true }));
-		for (const file of files.sort((left, right) => left.localeCompare(right))) {
-			const sourcePath = projectPath(core, join(directory, file));
-			const targetPath = join(archiveDirectory, file);
-			// lstat, not exists(): a dangling link at the target is still a file that must not be replaced.
-			const targetTaken = await lstat(targetPath).then(
-				() => true,
-				() => false,
-			);
-			if (targetTaken) plan.blocked.push(sourcePath);
-			else plan.moves.push({ sourcePath, targetPath: projectPath(core, targetPath) });
-		}
-		if (plan.moves.length > movesBefore && isOutside(realBacklogDirectory, realDirectory)) {
-			plan.linkedSources.push({ directory: projectPath(core, directory), realDirectory });
-		}
-	}
-	if (plan.moves.length > 0) {
-		const realDirectory = await resolveDestinationDirectory(archiveDirectory);
-		if (isOutside(realBacklogDirectory, realDirectory)) {
-			plan.linkedDestination = { directory: plan.archiveDirectory, realDirectory };
-		}
-	}
-	return plan;
-}
+import { copyFile, lstat, open, readlink, realpath, symlink, unlink } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { installFileNoReplace } from "./duplicate-task-repair.ts";
 
 /**
  * `link` answers with one of these when the filesystem has no hard links or the folders are on two
@@ -113,8 +19,7 @@ export interface MoveFileOperations {
 /**
  * Move one record file to another folder without ever replacing a file that is already there. It
  * fails with EEXIST when the target name is taken. Tasks and documents move between their own
- * folder and the archive through this function, and so do the task files that `doctor` moves out
- * of a leftover folder.
+ * folder and the archive through this function.
  *
  * Demotion is not a move: it rewrites the task into a new draft file.
  *
@@ -180,38 +85,4 @@ export async function moveWithoutReplacing(
 		}
 		throw error;
 	}
-}
-
-/**
- * Move every archived task file that lives outside the archive folder into it, keeping file names
- * and IDs. Returns what was moved and what was left in place.
- *
- * Refused while two records claim one task ID: which record keeps a contested ID depends on the
- * folder each is stored in, so the collision has to be repaired before the folders are merged.
- */
-export async function moveArchivedTasks(core: Core): Promise<ArchivedTaskMovePlan> {
-	return await core.withCreateLock(async () => {
-		if ((await findLocalDuplicateTaskIds(core)).length > 0) {
-			throw new Error("Repair the duplicate task IDs before moving archived tasks into the archive folder.");
-		}
-		const plan = await previewArchivedTaskMove(core);
-		const moved: ArchivedTaskMovePlan = { ...plan, moves: [] };
-		if (plan.moves.length === 0) return moved;
-
-		await mkdir(core.filesystem.archiveTasksDir, { recursive: true });
-		for (const move of plan.moves) {
-			try {
-				await moveWithoutReplacing(
-					join(core.filesystem.rootDir, move.sourcePath),
-					join(core.filesystem.rootDir, move.targetPath),
-				);
-				moved.moves.push(move);
-			} catch (error) {
-				// Another writer claimed the name after the preview; the file stays where it was.
-				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-				moved.blocked.push(move.sourcePath);
-			}
-		}
-		return moved;
-	});
 }

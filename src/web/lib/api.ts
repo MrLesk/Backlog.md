@@ -1,36 +1,78 @@
-import { DEFAULT_STATUSES } from "../../constants/index.ts";
+import { DEFAULT_DECISION_STATUSES } from "../../constants/index.ts";
 import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/duplicate-task-repair.ts";
+import type { ArchivedMilestoneRow, MilestoneRow } from "../../core/milestone-progress.ts";
+import {
+	type DemotionFailureCause,
+	type MutationProgressState,
+	type MutationStateKey,
+	readMutationDemotionCause,
+	readMutationState,
+} from "../../core/mutation-state.ts";
+import {
+	buildDecisionLineage,
+	resolveDecisionCapabilities,
+	resolveDocumentCapabilities,
+} from "../../core/record-lifecycle.ts";
+import { configuredWorkflowStatuses, parseSearchTypes, searchQueryForConfig } from "../../core/search-filters.ts";
 import { SearchIndex } from "../../core/search-service.ts";
-import { getTaskStatistics, type TaskStatistics } from "../../core/statistics.ts";
-import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../../core/task-detail.ts";
+import {
+	computeBrowserSnapshotStatistics,
+	type StatisticsSnapshot,
+	type TaskStatistics,
+} from "../../core/statistics.ts";
+import {
+	resolveTaskDecisionLinks,
+	type TaskCorpus,
+	type TaskDetail,
+	toTaskDetail,
+	withReadiness,
+} from "../../core/task-detail.ts";
+import type { TaskReference } from "../../core/task-references.ts";
 import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
+import type { GromaInstallResponse, GromaStatusResponse } from "../../types/groma.ts";
 import type {
 	BacklogConfig,
 	Decision,
+	DecisionCapabilities,
 	DecisionCreateInput,
+	DecisionLineage,
+	DecisionSupersedeResult,
+	DecisionSupersedeTarget,
 	DecisionUpdateInput,
 	Document,
+	DocumentAdoptInput,
+	DocumentCapabilities,
 	DocumentCreateInput,
 	DocumentSelectorKind,
 	DocumentUpdateInput,
+	ManagedDocument,
 	Milestone,
+	RecordBacklinks,
+	SavedAsset,
 	SearchPriorityFilter,
 	SearchResult,
 	SearchResultType,
 	Task,
+	TaskCreateInput,
+	TaskRecordState,
 	TaskStatus,
 	TaskUpdateInput,
 } from "../../types/index.ts";
 import { findDecisionById } from "../../utils/decision-id.ts";
 import { findDocumentBySelector } from "../../utils/document-id.ts";
-import { isAmbiguousIdError } from "../../utils/entity-id.ts";
-import { formatValidPriorityValues, resolvePriorityValue } from "../../utils/priority-config.ts";
-import { resolveConfiguredStatuses } from "../../utils/status-filter.ts";
+import { isAmbiguousIdError, RecordRefusedError } from "../../utils/entity-id.ts";
 import { resolveTaskById } from "../../utils/task-id.ts";
+import type { VacatedIdCleanupReport } from "../../utils/task-links.ts";
 import { type BrowserSnapshot, browserSnapshot } from "./browser-snapshot.ts";
 import { projectPageBase } from "./workspace.ts";
 
 const API_BASE = "/api";
+
+export type BrowserTaskDetail = TaskDetail & {
+	recordState?: TaskRecordState;
+	resolvedReferences?: TaskReference[];
+	linkChanges?: VacatedIdCleanupReport;
+};
 
 function documentEndpoint(selector: string, kind: DocumentSelectorKind, action = ""): string {
 	if (kind === "file") {
@@ -42,6 +84,7 @@ function documentEndpoint(selector: string, kind: DocumentSelectorKind, action =
 export interface ReorderTaskPayload {
 	taskId: string;
 	targetStatus: string;
+	force?: boolean;
 	orderedTaskIds: string[];
 	targetMilestone?: string | null;
 }
@@ -49,6 +92,7 @@ export interface ReorderTaskPayload {
 export interface MoveTasksPayload {
 	taskIds: string[];
 	targetStatus: string;
+	force?: boolean;
 	targetMilestone?: string | null;
 }
 
@@ -63,49 +107,43 @@ export interface MoveTasksResult {
  * Read the marker the server forwards when a mutation failed after the record had already moved.
  * The view converges on what happened instead of offering a retry of a move that already ran.
  */
-function readMovedFailureData(error: unknown): Record<string, unknown> | null {
-	if (
-		!(error instanceof ApiError) ||
-		error.status === undefined ||
-		error.status < 500 ||
-		typeof error.data !== "object" ||
-		error.data === null
-	) {
-		return null;
-	}
-	return error.data as Record<string, unknown>;
+function isServerFailureError(error: unknown): error is ApiError {
+	return error instanceof ApiError && error.status !== undefined && error.status >= 500;
 }
 
-export function readMovedFailureState(
-	error: unknown,
-	key: "archiveState" | "demotionState",
-): "moved" | "partial" | null {
-	const state = readMovedFailureData(error)?.[key];
-	return state === "moved" || state === "partial" ? state : null;
+export function readMovedFailureState(error: unknown, key: MutationStateKey): MutationProgressState | null {
+	if (!isServerFailureError(error)) return null;
+	return readMutationState(error, key) ?? null;
 }
 
-export function readDemotionFailureCause(error: unknown): "cleanup" | "commit" | null {
-	const cause = readMovedFailureData(error)?.demotionFailureCause;
-	return cause === "cleanup" || cause === "commit" ? cause : null;
+export function readDemotionFailureCause(error: unknown): DemotionFailureCause | null {
+	if (!isServerFailureError(error)) return null;
+	return readMutationDemotionCause(error) ?? null;
 }
 
-/** Demoting vacates a task ID: `cleanedTaskIds` names the records that lost a reference to it. */
-export interface TaskVacancyResponse {
+/** Links changed by a move or deletion, including any records that could not be updated. */
+export interface RecordVacancyResponse extends VacatedIdCleanupReport {
 	success: boolean;
-	cleanedTaskIds: string[];
 }
 
-export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate" | "project"> &
-	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion"> & {
+/** A deleted milestone. The report names the tasks and drafts that lost it and those that keep it. */
+export interface MilestoneDeleteResponse extends VacatedIdCleanupReport {
+	success: boolean;
+	milestone?: Milestone | null;
+	message?: string;
+}
+
+export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &
+	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion" | "takeOver" | "force"> & {
 		expectedRevision?: string;
 		milestone?: string | null;
 		dueDate?: string | null;
-		project?: string | null;
 		commentsAppend?: string[];
 		commentAuthor?: string;
 	};
 
 export interface InitializationStatus {
+	defaultProjectName: string;
 	initialized: boolean;
 	projectPath: string;
 	backlogDirectory?: string | null;
@@ -137,6 +175,32 @@ export class ApiError extends Error {
 	}
 }
 
+/** A 409 answer can name its reason in `code`. */
+function hasConflictCode(error: unknown, code: string): boolean {
+	return (
+		error instanceof ApiError &&
+		error.status === 409 &&
+		!!error.data &&
+		typeof error.data === "object" &&
+		"code" in error.data &&
+		error.data.code === code
+	);
+}
+
+export function isCompletionConflict(error: unknown): boolean {
+	return hasConflictCode(error, "UNCHECKED_CRITERIA");
+}
+
+/** The server refused to save a task or draft because its file has changed since the page read it. */
+export function isTaskChangedError(error: unknown): boolean {
+	return hasConflictCode(error, "TASK_CHANGED");
+}
+
+/** The server refused to save a document or decision because its file has changed since the page read it. */
+export function isRecordChangedError(error: unknown): boolean {
+	return hasConflictCode(error, "RECORD_CHANGED");
+}
+
 export class NetworkError extends Error {
 	constructor(message = "Network request failed") {
 		super(message);
@@ -153,7 +217,7 @@ async function toApiError(response: Response, fallbackMessage: string): Promise<
 	return new ApiError(message, response.status, response.statusText, data);
 }
 
-/** The document and decision endpoints answer 409 only when an ID matches more than one file. */
+/** Reading a document or decision answers 409 only when an ID matches more than one file. */
 export function isAmbiguousIdConflict(error: unknown): error is ApiError {
 	return error instanceof ApiError && error.status === 409;
 }
@@ -183,11 +247,12 @@ export interface BrowserSearchOptions {
 	limit?: number;
 }
 
-/** What fetchStatistics returns: getTaskStatistics, with its two maps turned into objects for JSON. */
-export type BrowserStatistics = Omit<TaskStatistics, "statusCounts" | "priorityCounts"> & {
-	statusCounts: Record<string, number>;
-	priorityCounts: Record<string, number>;
-};
+/** What fetchStatistics returns: the full 2.0 StatisticsSnapshot (with legacy 1.x fields kept coherent). */
+export type BrowserStatistics = Partial<Omit<StatisticsSnapshot, keyof TaskStatistics>> &
+	Omit<TaskStatistics, "statusCounts" | "priorityCounts"> & {
+		statusCounts: Record<string, number>;
+		priorityCounts: Record<string, number>;
+	};
 
 function searchValues(values: string | string[] = []): string[] {
 	return Array.isArray(values) ? values : [values];
@@ -206,32 +271,35 @@ function appendSearchValues(params: URLSearchParams, name: string, values: strin
 }
 
 function publishedStatuses(config: BacklogConfig): string[] {
-	return config.statuses.length ? config.statuses : [...DEFAULT_STATUSES];
+	return configuredWorkflowStatuses(config);
 }
 
-function publishedSearchFilters(
-	filters: Omit<BrowserSearchOptions, "query" | "types" | "limit">,
-	config: BacklogConfig,
-) {
-	const invalidPriority = searchValues(filters.priority).find((value) => !resolvePriorityValue(value, config));
-	if (invalidPriority) {
-		throw new ApiError(`Unsupported priority '${invalidPriority}'. Use ${formatValidPriorityValues(config)}.`, 400);
-	}
-
-	const excluded = trimmedSearchValues(filters.excludeStatus).flatMap((status) => status.split(","));
-	const { values, invalid, validStatuses } = resolveConfiguredStatuses(excluded, publishedStatuses(config));
-	if (invalid.length > 0) {
-		throw new ApiError(
-			`Invalid excludeStatus filter: ${invalid.join(", ")}. Valid statuses are: ${validStatuses.join(", ")}.`,
-			400,
-		);
-	}
-	return { ...filters, excludeStatus: values };
+function publishedDecisionStatuses(config: BacklogConfig): string[] {
+	return config.decisionStatuses?.length ? config.decisionStatuses : [...DEFAULT_DECISION_STATUSES];
 }
+
+export interface ProjectRecordScope {
+	id: string;
+	treePath: string;
+	projectName: string;
+}
+
+export type DocumentWithDetail = Document & {
+	capabilities?: DocumentCapabilities;
+	referencedBy?: RecordBacklinks;
+	projectScope?: ProjectRecordScope;
+};
+
+export type DecisionWithDetail = Decision & {
+	capabilities?: DecisionCapabilities;
+	lineage?: DecisionLineage;
+	referencedBy?: RecordBacklinks;
+	projectScope?: ProjectRecordScope;
+};
 
 export interface WorkspaceRecordIndex {
-	docs: Document[];
-	decisions: Decision[];
+	docs: DocumentWithDetail[];
+	decisions: DecisionWithDetail[];
 	statuses: string[];
 }
 
@@ -258,6 +326,19 @@ function publishedTaskCorpus(snapshot: BrowserSnapshot): TaskCorpus {
 	};
 }
 
+function toPublishedTaskDetail(task: Task, corpus: TaskCorpus, snapshot: BrowserSnapshot): TaskDetail {
+	const detail = toTaskDetail(task, corpus, { readOnly: true, milestones: snapshot.milestones });
+	const links =
+		snapshot.taskLinks?.[task.id] ?? resolveTaskDecisionLinks(task, detail.capabilities, snapshot.decisions ?? [], []);
+	return { ...detail, ...links };
+}
+
+function resolveRouteBase(config: RequestConfig): string {
+	if (config.projectId) return projectPageBase(config.projectId);
+	if (config.workspaceRecords) return "/workspace";
+	return "";
+}
+
 export class ApiClient {
 	private readonly config: RequestConfig;
 	private readonly routeBase: string;
@@ -268,7 +349,7 @@ export class ApiClient {
 		private readonly snapshot?: BrowserSnapshot,
 	) {
 		this.config = { ...DEFAULT_CONFIG, ...config };
-		this.routeBase = config.workspaceRecords ? "/workspace" : config.projectId ? projectPageBase(config.projectId) : "";
+		this.routeBase = resolveRouteBase(config);
 		if (snapshot) {
 			const corpus = publishedTaskCorpus(snapshot);
 			this.snapshotSearch = new SearchIndex({
@@ -350,15 +431,19 @@ export class ApiClient {
 		return response.json();
 	}
 	async fetchTasks(options?: {
+		search?: string;
 		status?: string;
 		excludeStatus?: string | string[];
 		assignee?: string;
 		parent?: string;
 		priority?: SearchPriorityFilter;
 		labels?: string[];
+		state?: TaskRecordState;
 		crossBranch?: boolean;
 	}): Promise<Task[]> {
 		const params = new URLSearchParams();
+		if (options?.search) params.set("search", options.search);
+		if (options?.state && options.state !== "active") params.append("state", options.state);
 		if (options?.status) params.append("status", options.status);
 		if (options?.excludeStatus) {
 			const statuses = Array.isArray(options.excludeStatus) ? options.excludeStatus : [options.excludeStatus];
@@ -381,8 +466,7 @@ export class ApiClient {
 		// Default to true for cross-branch loading to match TUI behavior
 		if (options?.crossBranch !== false) params.append("crossBranch", "true");
 
-		const url = `${API_BASE}/tasks${params.toString() ? `?${params.toString()}` : ""}`;
-		return this.fetchJson<Task[]>(url);
+		return this.fetchJson<Task[]>(`${API_BASE}/tasks${params.size ? `?${params}` : ""}`);
 	}
 
 	async search({
@@ -393,12 +477,14 @@ export class ApiClient {
 		...filters
 	}: BrowserSearchOptions = {}): Promise<SearchResult[]> {
 		if (this.snapshot && this.snapshotSearch) {
-			return this.snapshotSearch.search({
-				query,
-				types,
-				limit,
-				filters: publishedSearchFilters(filters, this.snapshot.config),
-			});
+			const options = { ...filters, limit, type: types, modifiedFile: filters.modifiedFiles };
+			try {
+				const parsed = searchQueryForConfig(options, this.snapshot.config, parseSearchTypes(options));
+				return this.snapshotSearch.search({ query, ...parsed });
+			} catch (error) {
+				if (error instanceof RecordRefusedError) throw new ApiError(error.message, 400);
+				throw error;
+			}
 		}
 
 		const params = new URLSearchParams();
@@ -417,13 +503,13 @@ export class ApiClient {
 	}
 
 	/** Reads one task through the detail path, so the response already carries its dependency graph. */
-	async fetchTask(id: string): Promise<TaskDetail> {
+	async fetchTask(id: string): Promise<BrowserTaskDetail> {
 		if (this.snapshot) {
 			const corpus = publishedTaskCorpus(this.snapshot);
 			const result = resolveTaskById(corpus.tasks, id);
 			switch (result.status) {
 				case "found":
-					return toTaskDetail(result.task, corpus);
+					return toPublishedTaskDetail(result.task, corpus, this.snapshot);
 				case "invalid":
 					throw new ApiError(`Invalid task ID: ${id}`, 400);
 				case "ambiguous":
@@ -432,22 +518,24 @@ export class ApiClient {
 					throw new ApiError(`Task ${id} not found`, 404);
 			}
 		}
-		return this.fetchJson<TaskDetail>(`${API_BASE}/task/${encodeURIComponent(id)}`);
+		return this.fetchJson<BrowserTaskDetail>(`${API_BASE}/task/${encodeURIComponent(id)}`);
 	}
 
-	async createTask(task: Omit<Task, "id" | "createdDate">): Promise<Task> {
+	async createTask(task: Omit<Task, "id" | "createdDate"> & Pick<TaskCreateInput, "force">): Promise<Task> {
 		return this.fetchJson<Task>(`${API_BASE}/tasks`, {
 			method: "POST",
 			body: JSON.stringify(task),
 		});
 	}
 
-	async updateTask(id: string, updates: TaskUpdateRequest): Promise<Task> {
+	/** Answers with the saved task as `fetchTask` reads it, so the fields derived from it stay in place. */
+	async updateTask(id: string, updates: TaskUpdateRequest): Promise<BrowserTaskDetail> {
 		const url = `${API_BASE}/tasks/${encodeURIComponent(id)}`;
 		const request = { method: "PUT", body: JSON.stringify(updates) };
 		// A lost response can follow a successful write. Repeating an ask would create a second question.
-		if (updates.askQuestion || updates.answerQuestion) return (await this.fetchWithoutRetry(url, request)).json();
-		return this.fetchJson<Task>(url, request);
+		if (updates.askQuestion || updates.answerQuestion || updates.assignee)
+			return (await this.fetchWithoutRetry(url, request)).json();
+		return this.fetchJson<BrowserTaskDetail>(url, request);
 	}
 
 	async reorderTask(payload: ReorderTaskPayload): Promise<{ success: boolean; task: Task; changedTasks: Task[] }> {
@@ -472,22 +560,57 @@ export class ApiClient {
 		});
 	}
 
-	async demoteTask(id: string): Promise<TaskVacancyResponse> {
+	async restoreTask(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/restore`, {
+			method: "POST",
+		});
+	}
+
+	async deleteTask(id: string, options?: { force?: boolean }): Promise<RecordVacancyResponse> {
+		const query = options?.force ? "?force=true" : "";
+		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/delete${query}`, {
+			method: "POST",
+		});
+		return response.json();
+	}
+
+	async demoteTask(id: string): Promise<RecordVacancyResponse> {
 		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/demote`, {
 			method: "POST",
 		});
 		return response.json();
 	}
 
-	async fetchDrafts(): Promise<Task[]> {
-		const response = await this.fetchLive(`${API_BASE}/drafts`);
+	async fetchDrafts(options?: { archived?: boolean }): Promise<Task[]> {
+		const query = options?.archived ? "?archived=true" : "";
+		const response = await this.fetchLive(`${API_BASE}/drafts${query}`);
 		if (!response.ok) throw new Error(`Failed to load drafts: ${response.statusText}`);
 		return response.json();
 	}
 
-	async promoteDraft(id: string): Promise<void> {
-		const response = await this.fetchLive(`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`, { method: "POST" });
-		if (!response.ok) throw new Error(`Failed to promote draft: ${response.statusText}`);
+	async promoteDraft(id: string, force = false): Promise<RecordVacancyResponse> {
+		const query = force ? "?force=true" : "";
+		const response = await this.fetchLive(`${API_BASE}/drafts/${encodeURIComponent(id)}/promote${query}`, {
+			method: "POST",
+		});
+		if (!response.ok) {
+			const data = await response.json().catch(() => undefined);
+			throw new ApiError(`Failed to promote draft: ${response.statusText}`, response.status, response.statusText, data);
+		}
+		return response.json();
+	}
+
+	async restoreDraft(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/drafts/${encodeURIComponent(id)}/restore`, {
+			method: "POST",
+		});
+	}
+
+	async deleteDraft(id: string): Promise<RecordVacancyResponse> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/drafts/${encodeURIComponent(id)}/delete`, {
+			method: "POST",
+		});
+		return response.json();
 	}
 
 	async getCleanupPreview(age: number): Promise<{
@@ -566,18 +689,42 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async fetchDoc(selector: string, kind: DocumentSelectorKind = "managed"): Promise<Document> {
+	async fetchDocs(options?: { archived?: boolean }): Promise<DocumentWithDetail[]> {
+		if (this.snapshot) {
+			return options?.archived ? [] : (this.snapshot.docs ?? []);
+		}
+		const query = options?.archived ? "?archived=true" : "";
+		const response = await this.fetchLive(`${API_BASE}/docs${query}`);
+		if (!response.ok) {
+			throw await toApiError(response, "Failed to fetch documents");
+		}
+		return response.json();
+	}
+
+	async fetchDoc(selector: string, kind: DocumentSelectorKind = "managed"): Promise<DocumentWithDetail> {
 		if (this.snapshot) {
 			const docs = this.snapshot.docs ?? [];
-			return requirePublishedRecord(
-				() => findDocumentBySelector(docs, selector, (doc) => doc.path ?? doc.title, kind),
+			const doc = requirePublishedRecord(
+				() => findDocumentBySelector(docs, selector, (item) => item.path ?? item.title, kind),
 				"Document",
 			);
+			return {
+				...doc,
+				capabilities: resolveDocumentCapabilities(doc, true),
+			};
 		}
 		const response = await this.fetchLive(documentEndpoint(selector, kind));
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to fetch document");
 		}
+		return response.json();
+	}
+
+	async adoptDocumentFile(path: string, input: DocumentAdoptInput = {}): Promise<ManagedDocument> {
+		const response = await this.fetchWithoutRetry(documentEndpoint(path, "file", "/adopt"), {
+			method: "POST",
+			body: JSON.stringify(input),
+		});
 		return response.json();
 	}
 
@@ -615,8 +762,63 @@ export class ApiClient {
 		await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/archive`, { method: "POST" });
 	}
 
+	async restoreDoc(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/restore`, { method: "POST" });
+	}
+
+	async deleteDoc(id: string): Promise<RecordVacancyResponse> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/delete`, {
+			method: "POST",
+		});
+		return response.json();
+	}
+
+	async moveDocumentToWorkspace(id: string): Promise<ManagedDocument> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/move-to-workspace`, {
+			method: "POST",
+		});
+		return response.json();
+	}
+
+	async demoteWorkspaceDocument(
+		id: string,
+		projectId?: string,
+	): Promise<{ document: ManagedDocument; projectId: string }> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/demote`, {
+			method: "POST",
+			body: JSON.stringify(projectId ? { projectId } : {}),
+		});
+		return response.json();
+	}
+
 	async archiveDecision(id: string): Promise<void> {
 		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/archive`, { method: "POST" });
+	}
+
+	async restoreDecision(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/restore`, { method: "POST" });
+	}
+
+	async deleteDecision(id: string): Promise<RecordVacancyResponse> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/delete`, {
+			method: "POST",
+		});
+		return response.json();
+	}
+
+	async uploadAsset(file: File | Blob, filename?: string): Promise<SavedAsset> {
+		const form = new FormData();
+		const resolvedName = filename ?? ("name" in file && typeof file.name === "string" ? file.name : "asset");
+		form.append("file", file, resolvedName);
+		form.append("filename", resolvedName);
+		const response = await this.fetchLive(`${API_BASE}/assets`, {
+			method: "POST",
+			body: form,
+		});
+		if (!response.ok) {
+			throw await toApiError(response, "Failed to upload asset");
+		}
+		return response.json();
 	}
 
 	/**
@@ -648,18 +850,57 @@ export class ApiClient {
 		});
 	}
 
-	async fetchDecision(id: string): Promise<Decision> {
+	async fetchDecisions(options?: { archived?: boolean }): Promise<DecisionWithDetail[]> {
+		if (this.snapshot) {
+			return options?.archived ? [] : (this.snapshot.decisions ?? []);
+		}
+		const query = options?.archived ? "?archived=true" : "";
+		const response = await this.fetchLive(`${API_BASE}/decisions${query}`);
+		if (!response.ok) {
+			throw await toApiError(response, "Failed to fetch decisions");
+		}
+		return response.json();
+	}
+
+	async fetchDecision(id: string): Promise<DecisionWithDetail> {
 		if (this.snapshot) {
 			const decisions = this.snapshot.decisions ?? [];
-			return requirePublishedRecord(
-				() => findDecisionById(decisions, id, (decision) => decision.path ?? decision.title),
+			const decision = requirePublishedRecord(
+				() => findDecisionById(decisions, id, (item) => item.path ?? item.title),
 				"Decision",
 			);
+			return {
+				...decision,
+				capabilities: resolveDecisionCapabilities(decision, publishedDecisionStatuses(this.snapshot.config), true),
+				lineage: buildDecisionLineage(decision, decisions),
+			};
 		}
 		const response = await this.fetchLive(`${API_BASE}/decisions/${encodeURIComponent(id)}`);
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to fetch decision");
 		}
+		return response.json();
+	}
+
+	async acceptDecision(id: string): Promise<Decision> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/accept`, {
+			method: "POST",
+		});
+		return response.json();
+	}
+
+	async rejectDecision(id: string): Promise<Decision> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/reject`, {
+			method: "POST",
+		});
+		return response.json();
+	}
+
+	async supersedeDecision(id: string, target: DecisionSupersedeTarget): Promise<DecisionSupersedeResult> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/supersede`, {
+			method: "POST",
+			body: JSON.stringify(target),
+		});
 		return response.json();
 	}
 
@@ -676,8 +917,14 @@ export class ApiClient {
 		}
 	}
 
-	async fetchWorkspaceRecordIndex(): Promise<WorkspaceRecordIndex> {
-		return this.fetchJson<WorkspaceRecordIndex>(`${API_BASE}/record-index`);
+	async fetchWorkspaceRecordIndex(options?: {
+		archived?: boolean;
+		scope?: "own" | "all";
+	}): Promise<WorkspaceRecordIndex> {
+		const params = new URLSearchParams();
+		if (options?.archived) params.set("archived", "true");
+		if (options?.scope) params.set("scope", options.scope);
+		return this.fetchJson<WorkspaceRecordIndex>(`${API_BASE}/record-index${params.size ? `?${params}` : ""}`);
 	}
 
 	async moveDecisionToWorkspace(id: string): Promise<Decision> {
@@ -687,7 +934,16 @@ export class ApiClient {
 		return response.json();
 	}
 
+	async demoteWorkspaceDecision(id: string, projectId?: string): Promise<{ decision: Decision; projectId: string }> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/demote`, {
+			method: "POST",
+			body: JSON.stringify(projectId ? { projectId } : {}),
+		});
+		return response.json();
+	}
+
 	async getDecisionStatuses(): Promise<string[]> {
+		if (this.snapshot) return publishedDecisionStatuses(this.snapshot.config);
 		return this.fetchJson<string[]>(`${API_BASE}/decision-statuses`);
 	}
 
@@ -731,13 +987,19 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async createMilestone(title: string, description?: string, dueDate?: string): Promise<Milestone> {
+	/** `linkedProjects` are the choices of the field "Projects", see `projectField` (workspace-milestones.ts). */
+	async createMilestone(
+		title: string,
+		description?: string,
+		dueDate?: string,
+		linkedProjects?: string[],
+	): Promise<Milestone> {
 		const response = await this.fetchLive(`${API_BASE}/milestones`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ title, description, dueDate }),
+			body: JSON.stringify({ title, description, dueDate, linkedProjects }),
 		});
 		if (!response.ok) {
 			const data = await response.json().catch(() => ({}));
@@ -746,17 +1008,19 @@ export class ApiClient {
 		return response.json();
 	}
 
+	/** Without `linkedProjects`, the milestone keeps its links. */
 	async updateMilestone(
 		id: string,
 		title: string,
 		dueDate?: string | null,
+		linkedProjects?: string[],
 	): Promise<{ success: boolean; milestone?: Milestone | null; message?: string }> {
 		const response = await this.fetchLive(`${API_BASE}/milestones/${encodeURIComponent(id)}`, {
 			method: "PUT",
 			headers: {
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ title, dueDate }),
+			body: JSON.stringify({ title, dueDate, linkedProjects }),
 		});
 		if (!response.ok) {
 			const data = await response.json().catch(() => ({}));
@@ -783,7 +1047,7 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async archiveMilestone(id: string): Promise<{ success: boolean; milestone?: Milestone | null }> {
+	async archiveMilestone(id: string): Promise<{ success: boolean; milestone?: Milestone | null; message?: string }> {
 		const response = await this.fetchLive(`${API_BASE}/milestones/${encodeURIComponent(id)}/archive`, {
 			method: "POST",
 		});
@@ -794,20 +1058,91 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async fetchStatistics(): Promise<BrowserStatistics> {
-		if (this.snapshot) {
-			const { config, tasks = [], archivedDependencyStatuses = [] } = this.snapshot;
-			const statistics = getTaskStatistics(tasks, [], publishedStatuses(config), config.priorities, [
-				...tasks,
-				...archivedDependencyStatuses,
-			]);
-			return {
-				...statistics,
-				statusCounts: Object.fromEntries(statistics.statusCounts),
-				priorityCounts: Object.fromEntries(statistics.priorityCounts),
-			};
+	async restoreMilestone(id: string): Promise<{ success: boolean; milestone?: Milestone | null; message?: string }> {
+		const response = await this.fetchLive(`${API_BASE}/milestones/${encodeURIComponent(id)}/restore`, {
+			method: "POST",
+		});
+		if (!response.ok) {
+			const data = await response.json().catch(() => ({}));
+			throw new Error(data.error || "Failed to restore milestone");
 		}
-		return this.fetchJson<BrowserStatistics>(`${API_BASE}/statistics`);
+		return response.json();
+	}
+
+	async deleteMilestone(id: string): Promise<MilestoneDeleteResponse> {
+		const response = await this.fetchLive(`${API_BASE}/milestones/${encodeURIComponent(id)}/delete`, {
+			method: "POST",
+		});
+		if (!response.ok) {
+			const data = await response.json().catch(() => ({}));
+			throw new Error(data.error || "Failed to delete milestone");
+		}
+		return response.json();
+	}
+
+	async fetchStatistics(windowDays?: number | "all" | null): Promise<BrowserStatistics> {
+		const normalizedDays = typeof windowDays === "number" && windowDays > 0 ? Math.floor(windowDays) : null;
+		if (this.snapshot) {
+			const {
+				config,
+				tasks = [],
+				archivedDependencyStatuses = [],
+				milestones = [],
+				docs = [],
+				decisions = [],
+			} = this.snapshot;
+			return computeBrowserSnapshotStatistics({
+				config: { ...config, statuses: publishedStatuses(config) },
+				tasks,
+				archivedDependencyStatuses,
+				milestones,
+				docs,
+				decisions,
+				windowDays: normalizedDays,
+			});
+		}
+		const query =
+			normalizedDays !== null
+				? `?days=${encodeURIComponent(String(normalizedDays))}`
+				: windowDays === "all"
+					? "?days=all"
+					: "";
+		return this.fetchJson<BrowserStatistics>(`${API_BASE}/statistics${query}`);
+	}
+
+	async fetchWorkspaceStatistics(options?: {
+		scopeId?: string;
+		windowDays?: number | "all" | null;
+	}): Promise<StatisticsSnapshot> {
+		const params = new URLSearchParams();
+		if (typeof options?.windowDays === "number" && options.windowDays > 0) {
+			params.set("days", String(Math.floor(options.windowDays)));
+		} else if (options?.windowDays === "all") {
+			params.set("days", "all");
+		}
+		if (options?.scopeId) {
+			const base = projectPageBase(options.scopeId);
+			const suffix = params.size ? `?${params}` : "";
+			const response = await fetch(`${base}/api/statistics${suffix}`);
+			if (!response.ok) throw await toApiError(response, "Failed to fetch workspace statistics");
+			return response.json();
+		}
+		const suffix = params.size ? `?${params}` : "";
+		const response = await fetch(`/workspace/api/statistics${suffix}`);
+		if (!response.ok) throw await toApiError(response, "Failed to fetch workspace statistics");
+		return response.json();
+	}
+
+	/** The rows of `backlog milestone list` for the workspace, or for the nested workspace `scopeId`. */
+	async fetchWorkspaceMilestones(scopeId?: string): Promise<MilestoneRow[]> {
+		const query = scopeId ? `?${new URLSearchParams({ scope: scopeId })}` : "";
+		return this.fetchJson<MilestoneRow[]>(`/workspace/api/milestones${query}`);
+	}
+
+	/** The rows of `backlog milestone list --archived` for the same workspace. */
+	async fetchArchivedWorkspaceMilestones(scopeId?: string): Promise<ArchivedMilestoneRow[]> {
+		const query = new URLSearchParams({ archived: "true", ...(scopeId && { scope: scopeId }) });
+		return this.fetchJson<ArchivedMilestoneRow[]>(`/workspace/api/milestones?${query}`);
 	}
 
 	async checkStatus(): Promise<InitializationStatus> {
@@ -832,10 +1167,6 @@ export class ApiClient {
 		backlogDirectory?: string;
 		backlogDirectorySource?: "backlog" | ".backlog" | "custom";
 		configLocation?: "folder" | "root";
-		integrationMode: "mcp" | "cli" | "none";
-		mcpClients?: ("claude" | "codex" | "gemini" | "kiro" | "guide")[];
-		agentInstructions?: ("CLAUDE.md" | "AGENTS.md" | "GEMINI.md" | ".github/copilot-instructions.md")[];
-		installClaudeAgent?: boolean;
 		filesystemOnly?: boolean;
 		advancedConfig?: {
 			checkActiveBranches?: boolean;
@@ -848,15 +1179,31 @@ export class ApiClient {
 			defaultPort?: number;
 			autoOpenBrowser?: boolean;
 		};
-	}): Promise<{ success: boolean; projectName: string; mcpResults?: Record<string, string> }> {
-		return this.fetchJson<{ success: boolean; projectName: string; mcpResults?: Record<string, string> }>(
-			`${API_BASE}/init`,
-			{
-				method: "POST",
-				body: JSON.stringify(options),
-			},
-		);
+	}): Promise<{ success: boolean; projectName: string }> {
+		return this.fetchJson<{ success: boolean; projectName: string }>(`${API_BASE}/init`, {
+			method: "POST",
+			body: JSON.stringify(options),
+		});
 	}
 }
 
 export const apiClient = new ApiClient({}, browserSnapshot);
+
+export async function fetchGromaStatus(projectId?: string): Promise<GromaStatusResponse> {
+	const query = projectId ? `?${new URLSearchParams({ project: projectId }).toString()}` : "";
+	const response = await fetch(`/api/groma/status${query}`);
+	if (!response.ok) {
+		throw ApiError.fromResponse(response, await response.json().catch(() => null));
+	}
+	return (await response.json()) as GromaStatusResponse;
+}
+
+export async function installGromaGlobal(projectId?: string): Promise<GromaInstallResponse> {
+	const query = projectId ? `?${new URLSearchParams({ project: projectId }).toString()}` : "";
+	const response = await fetch(`/api/groma/install${query}`, { method: "POST" });
+	const data = (await response.json().catch(() => null)) as GromaInstallResponse | { error?: string } | null;
+	if (!response.ok && (!data || !("status" in data))) {
+		throw ApiError.fromResponse(response, data);
+	}
+	return data as GromaInstallResponse;
+}

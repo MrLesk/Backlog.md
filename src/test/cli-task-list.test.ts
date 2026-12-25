@@ -496,13 +496,13 @@ describe("CLI Integration", () => {
 			expect(searchOutput).toContain("TASK-1 - Custom priority urgent task");
 			expect(searchOutput).not.toContain("TASK-2 - Custom priority later task");
 
-			const helpOutput = await $`bun ${CLI_PATH} task create --help`.cwd(TEST_DIR).text();
-			expect(helpOutput).toContain("priority: one of configured priorities: Very High, High, Medium, Low, Very Low");
+			const helpOutput = (await $`bun ${CLI_PATH} task create --help`.cwd(TEST_DIR).text()).replace(/\s+/g, " ");
+			expect(helpOutput).toContain("set priority: Very High, High, Medium, Low, Very Low");
 		});
 
 		it("should combine search, labels, and existing task list filters", async () => {
 			const core = new Core(TEST_DIR);
-			const milestone = await core.filesystem.createMilestone("Release Filters");
+			const milestone = await core.createMilestone("Release Filters");
 
 			await core.createTask(
 				{
@@ -703,7 +703,7 @@ describe("CLI Integration", () => {
 			expect(out).not.toContain("TASK-3 - Depends On Nothing Known");
 		});
 
-		it("reads no task corpus when the filters matched no task", async () => {
+		it("uses the same single archive scan for identity and readiness with or without matches", async () => {
 			const core = new Core(TEST_DIR);
 			const createdDate = new Date().toISOString().slice(0, 10);
 			await core.createTask(
@@ -725,10 +725,10 @@ describe("CLI Integration", () => {
 			const baseline = await listCountingArchiveReads(["--plain", "--assignee", "@nobody"]);
 			const withVerdicts = await listCountingArchiveReads(["--json"]);
 			expect(JSON.parse(empty.stdout).tasks).toEqual([]);
-			// Nothing will carry a verdict, so the corpus gets no read beyond the identity index's own.
-			expect(empty.archiveReads).toBe(baseline.archiveReads);
-			// The counter does count: rows that carry a verdict cost a read the empty result did not.
-			expect(withVerdicts.archiveReads).toBeGreaterThan(empty.archiveReads);
+			expect(baseline.archiveReads).toBe(1);
+			expect(empty.archiveReads).toBe(1);
+			expect(JSON.parse(withVerdicts.stdout).tasks[0].isReady).toBe(true);
+			expect(withVerdicts.archiveReads).toBe(1);
 		});
 
 		it("serializes --ready --json from the readiness pass the filter used", async () => {
@@ -842,6 +842,14 @@ describe("CLI Integration", () => {
 			expect(assigneeOut).toContain("TASK-4 - Mine Ready");
 			expect(assigneeOut).not.toContain("TASK-3 - Mine Blocked");
 			expect(assigneeOut).not.toContain("TASK-1 - Someone Elses Blocker");
+
+			// TASK-4 is still ready when the list hides its finished dependency.
+			const open = await $`bun ${CLI_PATH} task list --json --exclude-status Done --sort id`.cwd(TEST_DIR).quiet();
+			expect(open.json().tasks).toMatchObject([
+				{ id: "TASK-1", isReady: false, isBlocked: false },
+				{ id: "TASK-3", isReady: false, isBlocked: true },
+				{ id: "TASK-4", isReady: true, isBlocked: false },
+			]);
 
 			const unassignedResult = await $`bun ${CLI_PATH} task list --plain --ready --unassigned`.cwd(TEST_DIR).quiet();
 			expect(unassignedResult.stdout.toString()).toContain("No tasks found.");

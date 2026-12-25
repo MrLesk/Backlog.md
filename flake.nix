@@ -35,7 +35,7 @@
             url = "https://github.com/oven-sh/bun/releases/download/bun-v1.3.13/bun-linux-x64.zip";
             hash = "sha256-ecB3H6i5LDOq5B4VoODTB+qZ0OLwAxfHHGxTI3p44lo=";
           };
-          packageJson = builtins.fromJSON (builtins.readFile ./package.json);
+          packageJson = pkgs.lib.importJSON ./package.json;
           bunDeps = pkgs.bun2nix.fetchBunDeps {
             bunNix = ./bun.nix;
             overrides = pkgs.bun2nix.patchedDependenciesToOverrides {
@@ -45,21 +45,21 @@
             };
           };
           bunRuntime = pkgs.bun.overrideAttrs (final: bun: {
-            version = "1.4.4";
+            version = "1.5.0";
             src = final.passthru.sources.${system};
             passthru = bun.passthru // {
               sources = {
                 aarch64-darwin = pkgs.fetchurl {
-                  url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-darwin-aarch64.zip";
-                  hash = "sha256-wkDX8My5DCY6hJ/NsJt+5iYw2SE0jtaq/ahrnVd7xRA=";
+                  url = "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-darwin-aarch64.zip";
+                  hash = "sha256-8ZTCyXwYzzseVbW+hrzG8x2PthThltomaYbfRAJ+bmc=";
                 };
                 aarch64-linux = pkgs.fetchurl {
-                  url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-aarch64.zip";
-                  hash = "sha256-uqa7NvUdblhWHgK76oJQOKnfRU9nPW13bou/hvjHhQ4=";
+                  url = "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-aarch64.zip";
+                  hash = "sha256-JPAjC8twdHz0iSAZeiK6TgV9Z2NjgaOnZLanf3Bi8Vk=";
                 };
                 x86_64-linux = pkgs.fetchurl {
-                  url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip";
-                  hash = "sha256-v4zL+ysLgBWeD5ptFcVTF63YB3U028YTCj7bUvzLOVw=";
+                  url = "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip";
+                  hash = "sha256-qIJw1DASw90L9B8Zd691OFHDg7F5yImuHbqCLENTO44=";
                 };
               };
             };
@@ -157,7 +157,7 @@
           };
           backlog-md = pkgs.bun2nix.mkDerivation {
             pname = "backlog";
-            inherit (packageJson) version;
+            packageJson = ./package.json;
             src = ./.;
 
             inherit bunDeps;

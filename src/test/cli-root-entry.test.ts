@@ -30,7 +30,7 @@ describe("CLI root entry (bare run)", () => {
 		expect(out).toContain("backlog init");
 		expect(out).toContain("Local instructions:");
 		expect(out).toContain("backlog instructions");
-		expect(out).toContain("backlog instructions overview");
+		expect(out).toContain("backlog agent-instructions");
 		expect(out).toContain("backlog <command> --help");
 		expect(out).toContain("Docs: https://backlog.md");
 		expect(out).not.toContain("\u001B[");
@@ -54,7 +54,8 @@ describe("CLI root entry (bare run)", () => {
 		expect(out).toContain("backlog browser");
 		expect(out).toContain("Open the Web UI Kanban board");
 		expect(out).toContain("Local instructions:");
-		expect(out).toContain("backlog instructions task-execution");
+		expect(out).toContain("backlog instructions");
+		expect(out).toContain("backlog agent-instructions");
 		expect(out).not.toContain("backlog init");
 		expect(out).toContain("Docs: https://backlog.md");
 		expect(out).not.toContain("\u001B[");
@@ -68,6 +69,50 @@ describe("CLI root entry (bare run)", () => {
 		expect(out).toMatch(/Usage: .*backlog/);
 		expect(out).not.toContain("Local instructions:");
 	});
+
+	it.skipIf(!HAS_PSEUDO_TERMINAL)(
+		"opens the 9-tab TUI on [1]Overview in an interactive TTY when initialized, while --plain and uninitialized TTY runs print the splash screen",
+		async () => {
+			const uninitDir = await createTestDirOutsideRepository("root-entry-uninit-pty");
+			const projectDir = await createTestDirOutsideRepository("root-entry-init-pty");
+			try {
+				const uninitSession = await runCliInPseudoTerminal(CLI_PATH, [], uninitDir);
+				expect(uninitSession.timedOut, uninitSession.output).toBe(false);
+				expect(uninitSession.exitCode, uninitSession.output).toBe(0);
+				expect(uninitSession.output).toContain("This directory is not initialized for Backlog.md.");
+				expect(uninitSession.output).toContain("backlog init");
+
+				const core = new Core(projectDir);
+				await initializeFilesystemTestProject(core, "TTY Root Splash");
+
+				const plainPtySession = await runCliInPseudoTerminal(CLI_PATH, ["--plain"], projectDir);
+				expect(plainPtySession.timedOut, plainPtySession.output).toBe(false);
+				expect(plainPtySession.exitCode, plainPtySession.output).toBe(0);
+				expect(plainPtySession.output).toContain("██████╗");
+				expect(plainPtySession.output).toContain("Common workflow:");
+				expect(plainPtySession.output).not.toContain("\u001B[");
+
+				const tuiSession = await runCliInPseudoTerminal(CLI_PATH, [], projectDir, {
+					question: "Pulse",
+					keys: "q",
+				});
+				expect(tuiSession.timedOut, tuiSession.output).toBe(false);
+				expect(tuiSession.exitCode, tuiSession.output).toBe(0);
+				expect(tuiSession.output).toContain("[1]Overview");
+				expect(tuiSession.output).toContain("Pulse");
+			} finally {
+				await safeCleanup(uninitDir);
+				await safeCleanup(projectDir);
+			}
+		},
+		30_000,
+	);
 });
 
-import { initializeFilesystemTestProject } from "./test-utils.ts";
+import {
+	createTestDirOutsideRepository,
+	HAS_PSEUDO_TERMINAL,
+	initializeFilesystemTestProject,
+	runCliInPseudoTerminal,
+	safeCleanup,
+} from "./test-utils.ts";

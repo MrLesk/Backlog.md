@@ -1,103 +1,43 @@
-import type { ReactNode } from "react";
+import { countWaiting } from "../../core/overview.ts";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import type { WorkspaceOverviewTask } from "../../core/workspace";
+import type { Decision } from "../../types";
+import {
+	countLeafReposInSubtree,
+	directChildrenOfScope,
+	isLeafOrRecordProject,
+	relativeLineageLabel,
+} from "../../utils/subproject-tree";
+import { type TranslateFn, type TranslatePluralFn, useI18n } from "../contexts/I18nContext";
+import { useWorkspace } from "../contexts/WorkspaceContext";
 import { APP_PAGES } from "../lib/app-pages";
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS } from "../lib/task-view";
 import { projectPageBase } from "../lib/workspace";
-import type { ProjectOverview, WorkspaceProjectView } from "../lib/workspace-overview";
+import type { WorkspaceProjectView } from "../lib/workspace-overview";
 import { createRecordUrlPath } from "../utils/urlHelpers";
-import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
+import DecisionReviewDrawer from "./DecisionReviewDrawer";
+import DomainRollupCard from "./DomainRollupCard";
 import { OpenQuestionsIcon } from "./OpenQuestionsMark";
+import {
+	BranchIndicator,
+	CompletedTaskRow,
+	DraftsToggleBar,
+	OverviewTaskColumn,
+	StatusCounts,
+	useOverviewDraftsCollapsed,
+	WaitingCells,
+} from "./OverviewPrimitives";
 import { ProjectMark, TaskPrefix } from "./ProjectMark";
 import TaskLink from "./TaskLink";
-import StatusMark from "./StatusMark";
-import StoredDate from "./StoredDate";
-
-function TaskColumn({
-	heading,
-	tasks,
-	project,
-	workflow,
-}: {
-	heading: string;
-	tasks: WorkspaceOverviewTask[];
-	project: WorkspaceProjectView;
-	workflow: string[];
-}) {
-	return (
-		<div className="overview-task-column min-w-0 py-2.5">
-			<h3 className="section-caption px-3.5 pb-1.5">{heading}</h3>
-			{tasks.map((task) => (
-				<TaskLink
-					task={task}
-					overviewProject={project.id}
-					key={task.id}
-					className="overview-task focus-ring"
-				>
-					<StatusMark status={task.status} statuses={workflow} />
-					<span className="truncate font-mono text-xs font-medium text-ink-3">{task.id}</span>
-					<span className="truncate" title={task.title}>
-						{task.title}
-					</span>
-					<span className="flex min-w-0 items-center gap-2.5">
-						<AcceptanceCriteriaProgress task={task} density="list" />
-						{task.isBlocked && (
-							<span className="rounded-chip bg-blocked-bg px-1.5 py-0.5 text-[11.5px] font-medium text-blocked">
-								Blocked
-							</span>
-						)}
-						{task.assignee.length > 0 && (
-							<span className="max-w-24 truncate font-mono text-xs text-ink-2" title={task.assignee.join(", ")}>
-								{task.assignee.join(", ")}
-							</span>
-						)}
-					</span>
-				</TaskLink>
-			))}
-			{!tasks.length && (
-				<p className="px-3.5 py-1.5 text-ink-3">
-					{heading === "In progress" ? "Nothing in progress" : "No tasks up next"}
-				</p>
-			)}
-		</div>
-	);
-}
-
-function StatusCounts({ overview }: { overview: ProjectOverview }) {
-	const counts = [...overview.statusCounts];
-	const first = overview.workflow[0];
-	const final = overview.workflow.at(-1);
-	const caption = [
-		...counts.filter(([status]) => status !== first && status !== final),
-		...counts.filter(([status]) => status === first || status === final),
-	];
-	return (
-		<div className="overview-counts">
-			<span>{caption.map(([status, count]) => count + " " + status.toLowerCase()).join(" · ")}</span>
-			<span aria-hidden="true" className="flex h-1.5 w-[132px] shrink-0 gap-0.5 overflow-hidden rounded-[3px]">
-				{counts
-					.toReversed()
-					.filter(([, count]) => count > 0)
-					.map(([status, count]) => (
-						<i
-							key={status}
-							className={
-								status === final
-									? "bg-ink"
-									: status === overview.workflow[0]
-										? "bg-ink-3 opacity-45"
-										: "bg-accent-strong"
-							}
-							style={{ flexGrow: count, minWidth: 3 }}
-						/>
-					))}
-			</span>
-		</div>
-	);
-}
+import { Collapsible } from "./ui";
 
 function ProjectCard({ project }: { project: WorkspaceProjectView }) {
+	const { t } = useI18n();
 	const overview = project.overview;
 	const name = project.name ?? project.id;
+	const projectBase = projectPageBase(project.id);
+	const tasksHref = projectBase + TASK_LAYOUT_PATHS[readRememberedTaskLayout()];
+	const displayPath = project.relativePath ?? project.path;
 	const title = (
 		<>
 			<ProjectMark id={project.id} />
@@ -113,7 +53,7 @@ function ProjectCard({ project }: { project: WorkspaceProjectView }) {
 					) : (
 						<a
 							className="flex items-center gap-1.5 rounded-control hover:underline focus-ring"
-							href={projectPageBase(project.id) + TASK_LAYOUT_PATHS[readRememberedTaskLayout()]}
+							href={projectBase}
 						>
 							{title}
 						</a>
@@ -121,111 +61,59 @@ function ProjectCard({ project }: { project: WorkspaceProjectView }) {
 				</h3>
 				{overview && <TaskPrefix prefix={overview.taskPrefix} />}
 				<span className="overview-project-path min-w-0 truncate font-mono text-xs text-ink-3" title={project.path}>
-					{project.path}
+					{displayPath}
 				</span>
-				{overview?.branch && (
-					<span className="inline-flex min-w-0 items-center gap-1 font-mono text-xs text-ink-2">
-						<svg
-							viewBox="0 0 16 16"
-							aria-label="Branch"
-							role="img"
-							className="size-3.5 shrink-0 fill-none stroke-current"
-							strokeWidth="1.5"
-						>
-							<circle cx="4.5" cy="4" r="1.5" />
-							<circle cx="4.5" cy="12" r="1.5" />
-							<circle cx="11.5" cy="5.5" r="1.5" />
-							<path d="M4.5 5.5v5M11.5 7c0 2.5-3 2-5.5 3.2" />
-						</svg>
-						<span className="truncate">{overview.branch}</span>
-					</span>
-				)}
+				{overview?.branch && <BranchIndicator branch={overview.branch} />}
 				{overview && <StatusCounts overview={overview} />}
 			</header>
 			{overview ? (
 				<div className="overview-columns">
-					<TaskColumn
-						heading="In progress"
+					<OverviewTaskColumn
+						heading={t("overview.inProgress")}
+						emptyLabel={t("overview.nothingInProgress")}
 						tasks={overview.inProgress}
-						project={project}
+						overviewProject={project.id}
 						workflow={overview.workflow}
 					/>
-					<TaskColumn heading="Up next" tasks={overview.upNext} project={project} workflow={overview.workflow} />
+					<OverviewTaskColumn
+						heading={t("overview.upNext")}
+						emptyLabel={t("overview.noTasksUpNext")}
+						tasks={overview.upNext}
+						totalCount={overview.upNextTotal}
+						moreHref={`${tasksHref}?ready=true`}
+						overviewProject={project.id}
+						workflow={overview.workflow}
+					/>
 				</div>
 			) : (
 				<p className="border-t border-line-soft px-3.5 py-2 text-ink-2" role={project.error ? "alert" : "status"}>
-					{project.error ?? "Loading…"}
+					{project.error ?? t("common.loadingEllipsis")}
 				</p>
 			)}
 		</article>
 	);
 }
 
-/**
- * The cells of a row under Waiting for you, the same for every kind of record; the link around them decides what the
- * row opens. On a wide card a long title is cut, and the count of further records after it stays in view.
- */
-function WaitingCells({
-	mark,
-	id,
-	title,
-	more,
-	project,
-	dateLabel,
-	date,
-	action,
-}: {
-	mark: ReactNode;
-	id: string;
-	title: string;
-	/** How many more records of the same kind the row stands for, if any. */
-	more?: number;
-	project: WorkspaceProjectView;
-	/** The word before the date that says what it marks, such as "asked". */
-	dateLabel: string;
-	/** A stored date, shown in the compact form of a list and in the project's date format. */
-	date: string;
-	action: string;
-}) {
-	return (
-		<>
-			{mark}
-			<span className="overview-id truncate font-mono text-xs font-medium text-ink-3">{id}</span>
-			<span className="overview-title font-medium" title={title}>
-				<span className="overview-title-text">{title}</span>
-				{more ? (
-					<>
-						{/* The gap spaces the two parts on a wide card; the space does on a narrow card, where they wrap as one
-						    text, and it keeps them apart in the text a screen reader reads. */}
-						{" "}
-						<span className="overview-more font-normal text-ink-2">and {more} more</span>
-					</>
-				) : null}
-			</span>
-			<span className="overview-attribution flex min-w-0 items-center gap-1.5 text-ink-2">
-				<ProjectMark id={project.id} />
-				<span className="truncate">{project.name ?? project.id}</span>
-			</span>
-			<span className="overview-date font-mono text-xs text-ink-3">
-				{dateLabel} <StoredDate value={date} dateFormat={project.overview?.dateFormat} compact />
-			</span>
-			<span className="overview-action justify-self-end rounded-control border border-line px-2 py-1 text-xs font-medium">
-				{action}
-			</span>
-		</>
-	);
+interface CategorizedWaitingRows {
+	questions: ReactNode[];
+	decisions: ReactNode[];
+	drafts: ReactNode[];
 }
 
-/**
- * One project's rows under Waiting for you: its open questions first, because they block work in progress, then its
- * proposed decisions, then its drafts.
- */
-function waitingRows(project: WorkspaceProjectView) {
+function buildWaitingRowsForProject(
+	project: WorkspaceProjectView,
+	attribution: string,
+	onReviewDecision: (decision: Decision, owner: WorkspaceProjectView) => void,
+	t: TranslateFn,
+	tPlural: TranslatePluralFn,
+): CategorizedWaitingRows {
 	const overview = project.overview;
-	if (!overview) return [];
-	const base = projectPageBase(project.id);
-	const rows = overview.questionEntries.map(({ task, question, more }) => (
-		// Opens the task in the Overview's side panel, as an Up next entry does, with this question in view.
+	if (!overview) return { questions: [], decisions: [], drafts: [] };
+	const isRoot = project.id === ".";
+	const base = isRoot ? "/workspace" : projectPageBase(project.id);
+	const showProjectMark = !isRoot;
+
+	const questions = overview.questionEntries.map(({ task, question, more }) => (
 		<TaskLink
 			key={`${project.id}/${task.id}`}
 			task={task}
@@ -235,85 +123,220 @@ function waitingRows(project: WorkspaceProjectView) {
 		>
 			<WaitingCells
 				mark={
-					<span aria-label="Open question" role="img" className="flex text-you">
+					<span aria-label={t("overview.openQuestion")} role="img" className="flex text-you">
 						<OpenQuestionsIcon className="size-3.5" />
 					</span>
 				}
 				id={task.id}
 				title={question.body}
 				more={more}
-				project={project}
-				dateLabel="asked"
+				attribution={attribution}
+				projectId={project.id}
+				showProjectMark={showProjectMark}
+				dateLabel={t("overview.asked")}
 				date={question.createdDate}
-				action="Answer"
+				dateFormat={overview.dateFormat}
+				action={t("overview.answer")}
 			/>
 		</TaskLink>
 	));
-	for (const decision of overview.proposed) {
+
+	const decisions = overview.proposed.map((decision) => {
 		const href = base + createRecordUrlPath(APP_PAGES.decisions.path, decision);
-		rows.push(
-			<a key={href} className="overview-waiting focus-ring" href={href}>
+		const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
+			if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+			event.preventDefault();
+			onReviewDecision(decision, project);
+		};
+		return (
+			<a key={href} className="overview-waiting focus-ring" href={href} onClick={handleClick}>
 				<WaitingCells
-					mark={<span aria-label="Proposed decision" role="img" className="overview-decision" />}
+					mark={<span aria-label={t("overview.proposedDecision")} role="img" className="overview-decision" />}
 					id={decision.id}
 					title={decision.title}
-					project={project}
-					dateLabel="proposed"
+					attribution={attribution}
+					projectId={project.id}
+					showProjectMark={showProjectMark}
+					dateLabel={t("overview.proposed")}
 					date={decision.date}
-					action="Review"
+					dateFormat={overview.dateFormat}
+					action={t("overview.review")}
 				/>
-			</a>,
+			</a>
 		);
-	}
+	});
+
+	const drafts: ReactNode[] = [];
 	if (overview.drafts) {
 		const { count, oldest } = overview.drafts;
-		const href = base + APP_PAGES.drafts.path;
-		rows.push(
+		const href = projectPageBase(project.id) + APP_PAGES.drafts.path;
+		drafts.push(
 			<a key={href} className="overview-waiting focus-ring" href={href}>
 				<WaitingCells
 					mark={
 						<span
-							aria-label="Drafts"
+							aria-label={t("nav.drafts")}
 							role="img"
 							className="size-3.5 rounded-circle border-[1.5px] border-dashed border-ink-3"
 						/>
 					}
-					id={count + (count === 1 ? " draft" : " drafts")}
+					id={tPlural(count, "overview.draftOne", "overview.draftOther")}
 					title={oldest.title}
 					more={count - 1}
-					project={project}
-					dateLabel="oldest"
+					attribution={attribution}
+					projectId={project.id}
+					showProjectMark={showProjectMark}
+					dateLabel={t("overview.oldest")}
 					date={oldest.createdDate}
-					action="Open"
+					dateFormat={overview.dateFormat}
+					action={t("overview.open")}
 				/>
 			</a>,
 		);
 	}
-	return rows;
+
+	return { questions, decisions, drafts };
 }
 
-export default function WorkspaceOverview({ projects }: { projects: WorkspaceProjectView[] }) {
-	const waiting = projects.flatMap(waitingRows);
-	const loading = projects.some((project) => !project.overview && !project.error);
+function collectWorkspaceRecentlyCompleted(
+	sources: WorkspaceProjectView[],
+	scopeId: string | undefined,
+	byId: Map<string, WorkspaceProjectView>,
+): Array<{ task: WorkspaceOverviewTask; project: WorkspaceProjectView; attribution: string }> {
+	return sources
+		.flatMap((project) => {
+			const completed = project.overview?.recentlyCompleted ?? [];
+			if (!completed.length) return [];
+			const attribution = relativeLineageLabel(project, scopeId, byId);
+			return completed.map((task) => ({ task, project, attribution }));
+		})
+		.toSorted((a, b) =>
+			(b.task.updatedDate ?? b.task.createdDate).localeCompare(a.task.updatedDate ?? a.task.createdDate) ||
+			a.project.id.localeCompare(b.project.id) ||
+			b.task.id.localeCompare(a.task.id),
+		)
+		.slice(0, 5);
+}
+
+export default function WorkspaceOverview({
+	projects,
+	scopeEntry,
+	scopeId,
+}: {
+	projects: WorkspaceProjectView[];
+	scopeEntry?: WorkspaceProjectView;
+	scopeId?: string;
+}) {
+	const workspace = useWorkspace();
+	const { t, tPlural } = useI18n();
+	const [reviewTarget, setReviewTarget] = useState<{ decision: Decision; project: WorkspaceProjectView } | null>(null);
+	const [draftsCollapsed, toggleDraftsCollapsed] = useOverviewDraftsCollapsed();
+
+	const treeSource = workspace?.projects ?? projects;
+	const byId = new Map(treeSource.map((item) => [item.id, item]));
+	const allTriageSources = scopeEntry ? [scopeEntry, ...projects] : projects;
+	const categorized = allTriageSources.map((source) =>
+		buildWaitingRowsForProject(
+			source,
+			relativeLineageLabel(source, scopeId, byId),
+			(decision, project) => setReviewTarget({ decision, project }),
+			t,
+			tPlural,
+		),
+	);
+	const questions = categorized.flatMap((item) => item.questions);
+	const decisions = categorized.flatMap((item) => item.decisions);
+	const blockerRows = [...questions, ...decisions];
+	const draftRows = categorized.flatMap((item) => item.drafts);
+	const totalDraftCount = allTriageSources.reduce(
+		(sum, source) => sum + (source.overview?.drafts?.count ?? 0),
+		0,
+	);
+	const waitingCount = countWaiting(questions.length, decisions.length, totalDraftCount);
+
+	const visibleProjects = projects.filter(isLeafOrRecordProject);
+	const directChildren = directChildrenOfScope(treeSource, scopeId);
+	const defaultExpanded = countLeafReposInSubtree(treeSource, scopeId) <= 6;
+	const showScopeOwnCard = Boolean(
+		scopeId && scopeEntry?.hasOwnRecords &&
+			scopeEntry.overview &&
+			(scopeEntry.overview.inProgress.length > 0 || scopeEntry.overview.upNext.length > 0),
+	);
+	const loading = visibleProjects.some((project) => !project.overview && !project.error);
+	const recentlyCompleted = collectWorkspaceRecentlyCompleted(allTriageSources, scopeId, byId);
+
 	return (
 		<div className="overview-content">
 			<section className="flex flex-col gap-2">
 				<h2 className="section-caption flex gap-2 text-you">
-					Waiting for you <span>{waiting.length}</span>
+					{t("overview.waitingForYou")} <span>{waitingCount}</span>
 				</h2>
-				{waiting.length ? (
-					<div className="overview-card">{waiting}</div>
+				{waitingCount > 0 ? (
+					<div className="overview-card">
+						{blockerRows}
+						{draftRows.length > 0 && (
+							<>
+								<DraftsToggleBar
+									count={totalDraftCount}
+									collapsed={draftsCollapsed}
+									onToggle={toggleDraftsCollapsed}
+								/>
+								<Collapsible open={!draftsCollapsed}>{draftRows}</Collapsible>
+							</>
+						)}
+					</div>
 				) : (
-					<p className="text-ink-3">{loading ? "Loading…" : "No open questions, proposed decisions or drafts"}</p>
+					<p className="text-ink-3">{loading ? t("common.loadingEllipsis") : t("overview.noWaitingItems")}</p>
 				)}
 			</section>
-			<section className="flex flex-col gap-2">
-				<h2 className="section-caption">Projects</h2>
-				{projects.map((project) => (
-					<ProjectCard key={project.id} project={project} />
-				))}
-				{!projects.length && <p className="text-ink-3">No projects in this workspace</p>}
+
+			<section className="flex flex-col gap-2.5">
+				<h2 className="section-caption">{t("overview.projects")}</h2>
+				{showScopeOwnCard && scopeEntry && <ProjectCard key={scopeEntry.id} project={scopeEntry} />}
+				{directChildren.map((child) =>
+					child.isSuperproject && (child.children?.length ?? 0) > 0 ? (
+						<DomainRollupCard
+							key={child.id}
+							domain={child}
+							allProjects={treeSource}
+							defaultExpanded={defaultExpanded}
+							renderProjectCard={(item) => <ProjectCard key={item.id} project={item} />}
+						/>
+					) : (
+						<ProjectCard key={child.id} project={child} />
+					),
+				)}
+				{!directChildren.length && !showScopeOwnCard && <p className="text-ink-3">{t("overview.noProjects")}</p>}
 			</section>
+
+			{recentlyCompleted.length > 0 && (
+				<section className="flex flex-col gap-2">
+					<h2 className="section-caption">{t("overview.recentlyCompleted")}</h2>
+					<div className="overview-card py-1.5">
+						{recentlyCompleted.map(({ task, project, attribution }) => (
+							<CompletedTaskRow
+								key={`${project.id}/${task.id}`}
+								task={task}
+								workflow={project.overview?.workflow ?? ["To Do", "In Progress", "Done"]}
+								dateFormat={project.overview?.dateFormat}
+								overviewProject={project.id}
+								attribution={attribution}
+								projectId={project.id}
+							/>
+						))}
+					</div>
+				</section>
+			)}
+
+			<DecisionReviewDrawer
+				decision={reviewTarget?.decision ?? null}
+				project={reviewTarget?.project}
+				onClose={() => setReviewTarget(null)}
+				onResolved={() => {
+					setReviewTarget(null);
+					workspace?.refreshAll();
+				}}
+			/>
 		</div>
 	);
 }

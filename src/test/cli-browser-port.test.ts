@@ -20,23 +20,24 @@ type BrowserProcess = ChildProcessByStdio<null, Readable, Readable>;
 
 let TEST_DIR: string;
 
-async function waitForOutput(child: BrowserProcess, expected: string): Promise<string> {
+async function waitForBrowser(child: BrowserProcess, requestedPort: number) {
 	let output = "";
-	return new Promise((resolve, reject) => {
+	const port = await new Promise<number>((resolve, reject) => {
 		const timer = setTimeout(() => {
 			cleanup();
-			reject(new Error(`Timed out waiting for "${expected}". Output:\n${output}`));
+			reject(new Error(`Timed out waiting for the browser URL. Output:\n${output}`));
 		}, 10000);
 		const onData = (chunk: Buffer) => {
 			output += chunk.toString();
-			if (output.includes(expected)) {
+			const ready = output.match(/browser interface running at http:\/\/\S+:(\d+)\r?\n/);
+			if (ready) {
 				cleanup();
-				resolve(output);
+				resolve(Number(ready[1]));
 			}
 		};
 		const onExit = (code: number | null) => {
 			cleanup();
-			reject(new Error(`Process exited with code ${code} before "${expected}". Output:\n${output}`));
+			reject(new Error(`Process exited with code ${code} before printing the browser URL. Output:\n${output}`));
 		};
 		const cleanup = () => {
 			clearTimeout(timer);
@@ -49,6 +50,13 @@ async function waitForOutput(child: BrowserProcess, expected: string): Promise<s
 		child.stderr.on("data", onData);
 		child.once("exit", onExit);
 	});
+
+	// Another worker can claim the probe port before the CLI binds it.
+	if (port !== requestedPort) {
+		expect(port).toBeGreaterThan(requestedPort);
+		expect(output).toContain(`Port ${requestedPort} is already in use. Using port ${port} instead.`);
+	}
+	return { output, port };
 }
 
 async function stopChild(child: BrowserProcess): Promise<void> {
@@ -69,6 +77,8 @@ async function stopChild(child: BrowserProcess): Promise<void> {
 }
 
 describe("browser command port selection", () => {
+	const oldInstructions = "<!-- BACKLOG.MD GUIDELINES START -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n";
+
 	beforeEach(async () => {
 		TEST_DIR = await createTestDirOutsideRepository("test-cli-browser-port");
 
@@ -89,11 +99,12 @@ describe("browser command port selection", () => {
 		});
 
 		try {
-			const output = await waitForOutput(child, "browser interface running");
-			expect(output).toContain(`Port ${port} is already in use. Using port`);
+			const { output, port: selectedPort } = await waitForBrowser(child, port);
+			expect(selectedPort).toBeGreaterThan(port);
 			expect(output).not.toContain("Start on port");
 			expect(output).toContain("http://127.0.0.1:");
 			expect(output).not.toContain("Opening browser");
+			expect((await fetch(`http://127.0.0.1:${selectedPort}/api/tasks`)).status).toBe(200);
 		} finally {
 			await stopChild(child);
 			await closeServer(server);
@@ -136,9 +147,9 @@ describe("browser command port selection", () => {
 			stderr += chunk.toString();
 		});
 		try {
-			const output = await waitForOutput(child, "browser interface running");
+			const { output, port } = await waitForBrowser(child, probe.port);
 			expect(output).not.toContain("Opening browser");
-			const url = browserUrl(override ?? saved, probe.port);
+			const url = browserUrl(override ?? saved, port);
 			expect((await fetch(`${url}/api/tasks`)).status).toBe(200);
 			if (remote) {
 				expect(stderr).toContain("INSECURE REMOTE ACCESS");
@@ -154,13 +165,52 @@ describe("browser command port selection", () => {
 		}
 	});
 
+	it("leaves instructions alone when the browser cannot open", async () => {
+		const agents = join(TEST_DIR, "AGENTS.md");
+		await writeFile(agents, oldInstructions);
+		const result = await $`bun ${CLI_PATH} browser --port 0 --no-open`.cwd(TEST_DIR).quiet().nothrow();
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr.toString()).toContain("Invalid port");
+		expect(await readFile(agents, "utf8")).toBe(oldInstructions);
+	});
+
+	it("refreshes existing instructions from a subdirectory even when another file is unreadable", async () => {
+		const agents = join(TEST_DIR, "AGENTS.md");
+		await writeFile(agents, oldInstructions);
+		// An unreadable instruction file must not affect browser startup.
+		await mkdir(join(TEST_DIR, "CLAUDE.md"));
+		const nested = join(TEST_DIR, "src");
+		await mkdir(nested);
+		const probe = await listenOnEphemeralPort();
+		await closeServer(probe.server);
+		const child = spawn("bun", [CLI_PATH, "browser", "--port", String(probe.port), "--no-open"], {
+			cwd: nested,
+			env: { ...process.env, NO_COLOR: "1" },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		let stderr = "";
+		child.stderr.on("data", (chunk) => {
+			stderr += chunk.toString();
+		});
+		const stderrClosed = new Promise((resolve) => child.stderr.once("close", resolve));
+
+		try {
+			const { output } = await waitForBrowser(child, probe.port);
+			expect(output).toContain("Updated Backlog instructions");
+			expect(await readFile(agents, "utf8")).toContain("backlog.md-instructions-version:");
+		} finally {
+			await stopChild(child);
+		}
+		await stderrClosed;
+		expect(stderr).toContain("CLAUDE.md");
+	});
+
 	it("documents the safe default and the one-run hostname override", async () => {
 		const output = await $`bun ${CLI_PATH} browser --help`.cwd(TEST_DIR).text();
 
 		expect(output).toContain("127.0.0.1");
 		expect(output).toContain("--host <hostname>");
-		expect(output).toContain("--file <path>");
-		expect(output).toContain("backlog-workspace.yml");
+		expect(output).not.toContain("--file");
 		expect(output).not.toContain("browserHostname");
 		expect(output).toContain("INSECURE REMOTE ACCESS");
 		expect(output).toContain("authentication");
@@ -168,15 +218,12 @@ describe("browser command port selection", () => {
 		expect(output).toContain("not encrypted");
 	});
 
-	it.each([
-		{ manifest: "backlog-workspace.yml", args: [] },
-		{ manifest: "team.yml", args: ["--file", "team.yml"] },
-	])("starts a workspace from BACKLOG_CWD using $manifest", async ({ manifest, args }) => {
+	it("starts a workspace from BACKLOG_CWD using backlog.config.yml", async () => {
 		const workspace = join(TEST_DIR, "workspace");
 		const product = join(workspace, "product");
 		await mkdir(product, { recursive: true });
 		await initializeFilesystemTestProject(new Core(product), "Product");
-		await writeFile(join(workspace, manifest), "projects:\n  product:\n    path: ./product\n");
+		await writeFile(join(workspace, "backlog.config.yml"), "projects:\n  - ./product\n");
 
 		// Standalone startup would migrate this enclosing project. The workspace owns only its listed roots.
 		const configPath = join(TEST_DIR, "backlog", "config.yml");
@@ -184,15 +231,15 @@ describe("browser command port selection", () => {
 		await writeFile(configPath, legacy);
 		const probe = await listenOnEphemeralPort();
 		await closeServer(probe.server);
-		const child = spawn("bun", [CLI_PATH, "--", "browser", ...args, "--port", String(probe.port), "--no-open"], {
+		const child = spawn("bun", [CLI_PATH, "--", "browser", "--port", String(probe.port), "--no-open"], {
 			cwd: TEST_DIR,
 			env: { ...process.env, BACKLOG_CWD: workspace },
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 
 		try {
-			await waitForOutput(child, "browser interface running");
-			const result = await fetch(`http://127.0.0.1:${probe.port}/api/workspace`);
+			const { port } = await waitForBrowser(child, probe.port);
+			const result = await fetch(`http://127.0.0.1:${port}/api/workspace`);
 			expect(await result.json()).toMatchObject({
 				mode: "workspace",
 				projects: [{ id: "product", projectName: "Product" }],
@@ -203,16 +250,39 @@ describe("browser command port selection", () => {
 		}
 	});
 
-	it("reports a missing explicit workspace or an invalid default file without opening a project", async () => {
-		const missing = await $`bun ${CLI_PATH} browser --file absent.yml --port 0`.cwd(TEST_DIR).nothrow().quiet();
-		expect(missing.exitCode).toBe(1);
-		expect(missing.stderr.toString()).toContain("absent.yml");
-
+	it("reports an unknown --project or an invalid projects list without opening a project", async () => {
 		const workspace = join(TEST_DIR, "workspace");
 		await mkdir(workspace);
-		await writeFile(join(workspace, "backlog-workspace.yml"), "projects: wrong\n");
+		await writeFile(join(workspace, "backlog.config.yml"), "projects: wrong\n");
 		const invalid = await $`bun ${CLI_PATH} browser --port 0`.cwd(workspace).nothrow().quiet();
 		expect(invalid.exitCode).toBe(1);
-		expect(invalid.stderr.toString()).toContain("Invalid workspace file");
+		expect(invalid.stderr.toString()).toContain("projects");
+
+		await writeFile(join(workspace, "backlog.config.yml"), "projects:\n  - ./product\n");
+		const missing = await $`bun ${CLI_PATH} browser --project absent --port 0`.cwd(workspace).nothrow().quiet();
+		expect(missing.exitCode).toBe(1);
+	});
+
+	it("launches the initialization server when run in an uninitialized directory", async () => {
+		const freshDir = await createTestDirOutsideRepository("test-cli-browser-uninitialized");
+		const probe = await listenOnEphemeralPort();
+		await closeServer(probe.server);
+		const child = spawn("bun", [CLI_PATH, "browser", "--port", String(probe.port), "--no-open"], {
+			cwd: freshDir,
+			env: { ...process.env, NO_COLOR: "1" },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		try {
+			const { port } = await waitForBrowser(child, probe.port);
+			const response = await fetch(`http://127.0.0.1:${port}/api/status`);
+			expect(response.status).toBe(200);
+			const status = (await response.json()) as { initialized: boolean; projectPath: string };
+			expect(status.initialized).toBe(false);
+			expect(status.projectPath).toContain("test-cli-browser-uninitialized");
+		} finally {
+			await stopChild(child);
+			await safeCleanup(freshDir);
+		}
 	});
 });

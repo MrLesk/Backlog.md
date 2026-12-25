@@ -9,6 +9,7 @@ import type {
 	Task,
 } from "../types/index.ts";
 import { documentKey } from "../utils/document-id.ts";
+import { matchesLabelFilter } from "../utils/label-filter.ts";
 import { createReadinessGraph } from "../utils/readiness.ts";
 import {
 	buildTaskSearchFields,
@@ -16,7 +17,7 @@ import {
 	TASK_SEARCH_FUSE_OPTIONS,
 	type TaskSearchFields,
 } from "../utils/task-search.ts";
-import type { ContentStore, ContentStoreEvent } from "./content-store.ts";
+import type { ContentStore, ContentStoreEvent, TaskCorpusSnapshot } from "./content-store.ts";
 import { taskCorpusFromSnapshot, toTaskListItem } from "./task-detail.ts";
 
 /**
@@ -77,7 +78,7 @@ export class SearchIndex {
 					id: documentKey(document),
 					type: "document",
 					title: document.title,
-					bodyText: document.rawContent ?? "",
+					bodyText: [document.rawContent ?? "", ...(document.labels ?? [])].filter(Boolean).join("\n\n"),
 					document,
 				}),
 			),
@@ -102,12 +103,24 @@ export class SearchIndex {
 			types && types.length > 0 ? types : ["task", "document", "decision"],
 		);
 		const matchesTaskFilters = createTaskFilterMatcher(filters ?? {});
+		const filterLabels = Array.isArray(filters?.labels)
+			? filters.labels
+			: typeof filters?.labels === "string"
+				? [filters.labels]
+				: [];
 		const results: SearchResult[] = [];
 
 		for (const hit of this.getHits(query.trim())) {
 			const entity = hit.item;
 			if (!allowedTypes.has(entity.type)) continue;
 			if (entity.type === "task" && !matchesTaskFilters(entity.task)) continue;
+			if (
+				entity.type === "document" &&
+				filterLabels.length > 0 &&
+				!matchesLabelFilter(entity.document.labels, filterLabels, filters?.labelMatch ?? "any")
+			) {
+				continue;
+			}
 
 			results.push(this.mapEntityToResult(entity, hit));
 			if (limit && results.length >= limit) break;
@@ -169,6 +182,13 @@ export class SearchIndex {
 	}
 }
 
+export function withSearchReadiness(results: SearchResult[], snapshot: TaskCorpusSnapshot): SearchResult[] {
+	const graph = createReadinessGraph(taskCorpusFromSnapshot(snapshot));
+	return results.map((result) =>
+		result.type === "task" ? { ...result, task: toTaskListItem(result.task, graph) } : result,
+	);
+}
+
 export class SearchService {
 	private index: SearchIndex | null = null;
 	private initializing: Promise<void> | null = null;
@@ -202,10 +222,7 @@ export class SearchService {
 
 		// The Tasks page needs the verdict for each row. Its search and the dependency graph read
 		// the same store snapshot, including archived dependencies and ambiguous IDs.
-		const graph = createReadinessGraph(taskCorpusFromSnapshot(this.store.getTaskCorpusSnapshot()));
-		return results.map((result) =>
-			result.type === "task" ? { ...result, task: toTaskListItem(result.task, graph) } : result,
-		);
+		return withSearchReadiness(results, this.store.getTaskCorpusSnapshot());
 	}
 
 	private async initialize(): Promise<void> {

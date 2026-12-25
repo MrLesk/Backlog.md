@@ -1,4 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ButtonVariant, type ControlSize, IconButton, MoreHorizontalIcon, POPOVER_ITEM, POPOVER_MENU, usePresence } from "./ui";
 
 export interface MenuAction {
 	label: string;
@@ -16,6 +17,8 @@ interface ActionsMenuProps {
 	 */
 	menuClassName: string;
 	disabled?: boolean;
+	size?: ControlSize;
+	variant?: ButtonVariant;
 }
 
 /**
@@ -23,11 +26,12 @@ interface ActionsMenuProps {
  * focus to the button, and choosing an action closes it and returns focus to the button before the action runs, so a
  * confirmation the action asks for and the person cancels leaves focus on the button.
  */
-export default function ActionsMenu({ label, actions, menuClassName, disabled = false }: ActionsMenuProps) {
+export default function ActionsMenu({ label, actions, menuClassName, disabled = false, size = "sm", variant }: ActionsMenuProps) {
 	const [isOpen, setIsOpen] = useState(false);
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const menuId = useId();
+	const menuPresence = usePresence<HTMLDivElement>(isOpen, 140);
 
 	useEffect(() => {
 		if (!isOpen) return;
@@ -49,24 +53,28 @@ export default function ActionsMenu({ label, actions, menuClassName, disabled = 
 
 	return (
 		<div ref={wrapperRef} onKeyDown={closeOnEscape}>
-			<button
-				type="button"
+			<IconButton
 				ref={buttonRef}
+				label={label}
+				size={size}
+				variant={variant}
+				active={isOpen}
 				onClick={() => setIsOpen((open) => !open)}
 				disabled={disabled}
-				className="inline-flex size-6 items-center justify-center rounded-[6px] text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:opacity-50"
-				title={label}
-				aria-label={label}
 				aria-haspopup="menu"
 				aria-expanded={isOpen}
 				aria-controls={isOpen ? menuId : undefined}
 			>
-				<svg className="size-3.5" viewBox="0 0 16 16" aria-hidden="true">
-					<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-				</svg>
-			</button>
-			{isOpen && (
-				<div id={menuId} role="menu" className={`z-50 rounded-control border border-line bg-surface py-1 shadow-lg ${menuClassName}`}>
+				<MoreHorizontalIcon className={size === "sm" ? "size-3.5 shrink-0" : "size-4 shrink-0"} />
+			</IconButton>
+			{menuPresence.isPresent && (
+				<div
+					ref={menuPresence.ref}
+					data-state={menuPresence.state}
+					id={menuId}
+					role="menu"
+					className={`origin-top-right ${POPOVER_MENU} ${menuClassName}`}
+				>
 					{actions.map((action) => (
 						<button
 							key={action.label}
@@ -77,7 +85,7 @@ export default function ActionsMenu({ label, actions, menuClassName, disabled = 
 								buttonRef.current?.focus();
 								action.onSelect();
 							}}
-							className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-ink transition-colors duration-150 hover:bg-hover focus-ring"
+							className={`${POPOVER_ITEM} focus-ring`}
 						>
 							{action.icon}
 							{action.label}

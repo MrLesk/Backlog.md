@@ -1,9 +1,7 @@
 /**
  * Parents and subtasks. A task's parent is the task its parentTaskId names, and its subtasks are the tasks whose
  * parentTaskId names it. Subtasks nest to any depth (BACK-760.1.2 under BACK-760.1 under BACK-760). The CLI's task
- * view, the delete guard, the TUI's task view and the web read these relations here, so they agree on them. The TUI
- * board still groups subtasks with a lookup of its own (src/ui/board.ts), which drops a grandchild that has its
- * ancestors' status (GitHub issue #1260); BACK-549 moves the TUI board onto these rules.
+ * view, the delete guard, the terminal task view and board, and the web read these relations here.
  */
 
 import type { Task } from "../types/index.ts";

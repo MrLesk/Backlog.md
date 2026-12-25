@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { $ } from "bun";
 import { Core } from "../index.ts";
 import { initializeTestProject, isWindows } from "./test-utils.ts";
 
@@ -54,7 +55,7 @@ describe("Docs recursive listing and ID generation", () => {
 		expect(await readFile(nested, "utf8")).toBe(`${retitled.slice(0, -body.length)}New body.\n`);
 		expect(await readdir(join(docs, "guides"))).toEqual(["README.md"]);
 		expect(await readFile(root, "utf8")).toBe("# Root readme\n");
-		await expect(core.updateDocumentFromInput({ id: "guides/README.md", tags: ["tag"] })).rejects.toThrow(
+		await expect(core.updateDocumentFromInput({ id: "guides/README.md", labels: ["tag"] })).rejects.toThrow(
 			"title and body",
 		);
 	});
@@ -69,13 +70,46 @@ describe("Docs recursive listing and ID generation", () => {
 		}
 	});
 
-	it("uses the filename as the title when a headerless file has no heading or stem", async () => {
+	it("skips hidden files and folders in documents and decisions, also in the archive", async () => {
 		const core = new Core(TEST_DIR);
-		const file = join(core.filesystem.docsDir, ".md");
-		await writeFile(file, "Before");
-		const saved = await core.updateDocumentFromInput({ id: "./.md", content: "After" }, false);
-		expect(saved.title).toBe(".md");
-		expect(await readFile(file, "utf8")).toBe("---\ntitle: .md\n---\nAfter");
+		const { docsDir, decisionsDir, archiveDocsDir } = core.filesystem;
+		const guide = await core.createDocumentFromInput({ title: "Guide" });
+		const choice = await core.createDecisionFromInput({ title: "Choice" });
+		const guideCopy = await readFile(join(docsDir, "Guide.md"), "utf8");
+		await mkdir(join(docsDir, ".trash"), { recursive: true });
+		await mkdir(archiveDocsDir, { recursive: true });
+		await writeFile(join(docsDir, ".Guide.md"), guideCopy);
+		await writeFile(join(docsDir, ".trash", "Guide.md"), guideCopy);
+		await writeFile(join(archiveDocsDir, ".Guide.md"), guideCopy);
+		await writeFile(join(decisionsDir, ".Choice.md"), await readFile(join(decisionsDir, "Choice.md"), "utf8"));
+		// macOS writes such binary side files next to a file on some drives.
+		await writeFile(join(docsDir, "._Guide.md"), new Uint8Array([0, 5, 22, 7, 255, 254]));
+
+		expect((await core.getDocument(guide.id))?.path).toBe("Guide.md");
+		expect((await core.getDecision(choice.id))?.path).toBe("Choice.md");
+		expect((await core.createDocumentFromInput({ title: "Next" })).id).toBe("doc-2");
+	});
+
+	it("saves a title that starts with a dot under a visible filename", async () => {
+		const core = new Core(TEST_DIR);
+		expect(await core.createDocumentFromInput({ title: ".NET upgrade guide" })).toMatchObject({
+			title: ".NET upgrade guide",
+			path: "NET-upgrade-guide.md",
+		});
+		expect(await core.createDecisionFromInput({ title: "(.NET) 10 for the backend" })).toMatchObject({
+			title: "(.NET) 10 for the backend",
+			path: "NET-10-for-the-backend.md",
+		});
+		expect((await core.createDocumentFromInput({ title: "..." })).path).toBe("untitled.md");
+	});
+
+	it("refuses to create a document in a hidden folder or move one there", async () => {
+		const core = new Core(TEST_DIR);
+		const message = "Document path cannot include the hidden folder .private.";
+		await expect(core.createDocumentFromInput({ title: "Notes", path: "team/.private" })).rejects.toThrow(message);
+		const guide = await core.createDocumentFromInput({ title: "Guide" });
+		await expect(core.updateDocumentFromInput({ id: guide.id, path: ".private" })).rejects.toThrow(message);
+		expect(await readdir(core.filesystem.docsDir)).toEqual(["Guide.md"]);
 	});
 
 	it("shows a Markdown file that starts with a horizontal rule", async () => {
@@ -173,17 +207,17 @@ describe("Docs recursive listing and ID generation", () => {
 
 		// Create docs in nested paths using Core API directly
 		await core.createDocument(
-			{ id: "doc-1", title: "Top", type: "other", createdDate: "2020-01-01", rawContent: "Top level doc" },
+			{ id: "doc-1", title: "Top", createdDate: "2020-01-01", rawContent: "Top level doc" },
 			false,
 			"",
 		);
 		await core.createDocument(
-			{ id: "doc-2", title: "Nested A", type: "other", createdDate: "2020-01-02", rawContent: "Nested A content" },
+			{ id: "doc-2", title: "Nested A", createdDate: "2020-01-02", rawContent: "Nested A content" },
 			false,
 			"guides",
 		);
 		await core.createDocument(
-			{ id: "doc-3", title: "Nested B", type: "other", createdDate: "2020-01-03", rawContent: "Nested B content" },
+			{ id: "doc-3", title: "Nested B", createdDate: "2020-01-03", rawContent: "Nested B content" },
 			false,
 			"guides/sub",
 		);
@@ -203,7 +237,7 @@ describe("Docs recursive listing and ID generation", () => {
 		// Create doc-4 directly to test that IDs 1-3 are recognized
 		// (This verifies that listing works correctly for ID generation purposes)
 		await core.createDocument(
-			{ id: "doc-4", title: "Another", type: "other", createdDate: "2020-01-04", rawContent: "New doc content" },
+			{ id: "doc-4", title: "Another", createdDate: "2020-01-04", rawContent: "New doc content" },
 			false,
 			"guides",
 		);
@@ -235,19 +269,22 @@ Legacy title-only body
 `,
 		);
 		await core.createDocument(
-			{ id: "doc-2", title: "Nested", type: "other", createdDate: "2020-01-02", rawContent: "Nested body" },
+			{ id: "doc-2", title: "Nested", createdDate: "2020-01-02", rawContent: "Nested body" },
 			false,
 			"guides/api",
 		);
 
 		const docs = await core.filesystem.listDocuments();
-		expect(docs.map((doc) => doc.path).sort()).toEqual(["API-Guidelines.md", "guides/api/doc-2 - Nested.md"]);
+		expect(docs.map((doc) => doc.path).sort()).toEqual(["API-Guidelines.md", "guides/api/Nested.md"]);
 
 		expect(await core.getDocumentViewText("doc-1")).toContain("Legacy title-only body");
 		expect(await core.getDocumentViewText("doc-2")).toContain("Nested body");
 	});
 
-	itIfSymlinks("includes documents from symlinked subdirectories", async () => {
+	itIfSymlinks("reads and reserves IDs from symlinked subdirectories with a committed base", async () => {
+		await $`git init -b main`.cwd(TEST_DIR).quiet();
+		await $`git add -f backlog/config.yml`.cwd(TEST_DIR).quiet();
+		await $`git commit -m "Initial project"`.cwd(TEST_DIR).quiet();
 		const core = new Core(TEST_DIR);
 		const docsDir = core.filesystem.docsDir;
 		const externalDocsDir = join(TEST_DIR, "external-docs");
@@ -271,5 +308,16 @@ External content
 
 		const docs = await core.filesystem.listDocuments();
 		expect(docs.some((doc) => doc.id === "doc-99")).toBe(true);
+		expect((await core.createDocumentFromInput({ title: "Next document" })).id).toBe("doc-100");
+	});
+
+	itIfSymlinks("reads a visible link to a hidden folder outside docs", async () => {
+		const core = new Core(TEST_DIR);
+		const shared = join(TEST_DIR, ".shared-docs");
+		await mkdir(shared);
+		await writeFile(join(shared, "Guide.md"), "# Shared guide\n");
+		await mkdir(core.filesystem.docsDir, { recursive: true });
+		await symlink(shared, join(core.filesystem.docsDir, "shared"));
+		expect((await core.getDocument("./shared/Guide.md"))?.title).toBe("Shared guide");
 	});
 });

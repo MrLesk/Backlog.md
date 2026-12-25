@@ -1,6 +1,7 @@
 import type { Core } from "../core/backlog.ts";
+import type { TaskCorpusSnapshot } from "../core/content-store.ts";
 import type { AcceptanceCriterion, Task } from "../types/index.ts";
-import { normalizeAcceptanceCriterionText } from "./acceptance-criteria.ts";
+import { normalizeAcceptanceCriterionText, normalizeChecklistText } from "./acceptance-criteria.ts";
 import { buildDependencyGraph, findCycleThroughRoot } from "./dependency-graph.ts";
 import { AmbiguousIdError } from "./entity-id.ts";
 import { AmbiguousTaskIdError, canonicalTaskId, taskIdsEqual } from "./task-path.ts";
@@ -49,9 +50,9 @@ function resolveUniqueDependency(dependency: string, matches: Task[]): string | 
  * identity, and the working-copy lookup answers whether that identity is claimed by more than one
  * file - which the corpus cannot, because it keeps one entry per ID.
  *
- * Resolution stays local for the same reason task reads do: a dependency validated against another
- * branch would name a task no task command can show, and reaching for branches here would put a
- * remote fetch inside the task lock.
+ * The named dependency must exist here. Check for cycles in both this checkout
+ * and the shared view so two checkouts cannot save opposite dependencies. The
+ * caller holds the project graph lock and has already refreshed remote refs.
  *
  * When `target` names the task being created or edited, a dependency resolving to the target
  * itself is rejected in any spelling, and a dependency that would close a cycle through the
@@ -68,13 +69,15 @@ export async function validateDependencies(
 	dependencies: string[],
 	core: Core,
 	target?: Task,
+	snapshot?: TaskCorpusSnapshot,
 ): Promise<{ valid: string[]; invalid: string[] }> {
 	const valid: string[] = [];
 	const invalid: string[] = [];
 	if (dependencies.length === 0) {
 		return { valid, invalid };
 	}
-	const corpus = await loadDependencyCorpus(core);
+	const view = snapshot ?? (await core.readDependencySnapshot());
+	const corpus = { tasks: view.activeTasks, archived: view.archivedTasks, drafts: await core.filesystem.listDrafts() };
 	const known = [...corpus.tasks, ...corpus.drafts, ...corpus.archived];
 	for (const dependency of dependencies) {
 		const resolved = resolveUniqueDependency(
@@ -93,44 +96,47 @@ export async function validateDependencies(
 		if (target && taskIdsEqual(resolved, target.id)) {
 			throw new Error(`Task ${target.id} cannot depend on itself ("${dependency.trim()}" names this task).`);
 		}
-		// Called for its ambiguity check: it raises AmbiguousTaskIdError when several working-copy
-		// files (active or archived) claim this ID. Drafts resolve to null here and rely on the
-		// corpus check above.
-		await core.loadTaskById(resolved, { includeCrossBranch: false });
+		const resolution = view.identityIndex?.resolveSummary(resolved);
+		if (resolution?.status === "ambiguous") throw new AmbiguousTaskIdError(resolved, resolution.candidates);
 		// Equivalent spellings of one task (1 and BACK-1) must not persist twice.
 		if (!valid.some((existing) => taskIdsEqual(existing, resolved))) {
 			valid.push(resolved);
 		}
 	}
-	// Every new cycle must run through the target, because the edges being added all leave it. The
-	// graph is built once with the validated dependencies as the target's edges, so cycle detection
-	// reuses the shared dependency-graph model instead of traversing the corpus a second time.
-	if (target && valid.length > 0) {
-		// The proposed list supersedes the target's stored one, so the stored record leaves the
-		// corpus: its old outgoing edges would otherwise re-enter through the graph's reverse
-		// traversal and let an existing cycle veto its own repair.
-		const graphCorpus = dependencyGraphCorpus(corpus);
-		const graph = buildDependencyGraph(
-			{ ...target, dependencies: valid },
-			{
-				tasks: graphCorpus.tasks.filter((task) => !taskIdsEqual(task.id, target.id)),
-				archivedTasks: graphCorpus.archivedTasks.filter((task) => !taskIdsEqual(task.id, target.id)),
-			},
-		);
-		const cycle = findCycleThroughRoot(graph);
-		if (cycle) {
-			throw new Error(`These dependencies would create a cycle: ${cycle.join(" -> ")}`);
-		}
-		// The graph never walks through an ambiguous identity, so a return path behind one cannot
-		// be seen. Whatever it hides stays unverifiable, so the mutation fails closed on it.
-		const ambiguous = graph.nodes.find((node) => node.state === "ambiguous" && node.dependencyDepth !== null);
-		if (ambiguous) {
-			throw new Error(
-				`Cannot verify the dependencies stay acyclic: more than one record claims ${ambiguous.id}. Run 'backlog doctor' to repair duplicate IDs first.`,
-			);
+	if (target && valid.length) {
+		const proposed = { ...target, dependencies: valid };
+		checkDependencyCycle(proposed, corpus);
+		if (view.branchStateEntries?.length && view.identityIndex) {
+			const shared = view.identityIndex.getTasks(true);
+			checkDependencyCycle(proposed, {
+				tasks: shared.filter((task) => task.source !== "archived"),
+				archived: shared.filter((task) => task.source === "archived"),
+				drafts: corpus.drafts,
+			});
 		}
 	}
 	return { valid, invalid };
+}
+
+function checkDependencyCycle(target: Task, corpus: DependencyCorpus): void {
+	// Exclude the old outgoing edges so an existing cycle can still be repaired.
+	const graphCorpus = dependencyGraphCorpus(corpus);
+	const graph = buildDependencyGraph(target, {
+		tasks: graphCorpus.tasks.filter((task) => !taskIdsEqual(task.id, target.id)),
+		archivedTasks: graphCorpus.archivedTasks.filter((task) => !taskIdsEqual(task.id, target.id)),
+	});
+	const cycle = findCycleThroughRoot(graph);
+	if (cycle) {
+		throw new Error(`These dependencies would create a cycle: ${cycle.join(" -> ")}`);
+	}
+	// The graph never walks through an ambiguous identity, so a return path behind one cannot
+	// be seen. Whatever it hides stays unverifiable, so the mutation fails closed on it.
+	const ambiguous = graph.nodes.find((node) => node.state === "ambiguous" && node.dependencyDepth !== null);
+	if (ambiguous) {
+		throw new Error(
+			`Cannot verify the dependencies stay acyclic: more than one record claims ${ambiguous.id}. Run 'backlog doctor' to repair duplicate IDs first.`,
+		);
+	}
 }
 
 /** The records dependency validation and `backlog doctor` resolve dependencies against. */
@@ -194,7 +200,7 @@ export async function findDependencyDefects(core: Core): Promise<DependencyDefec
 		for (let index = 1; index < members.length; index++) {
 			if ((members[index] as string) < (members[start] as string)) start = index;
 		}
-		const key = [...members.slice(start), ...members.slice(0, start)].join(" ");
+		const key = [...members.slice(start), ...members.slice(0, start)].join("\0");
 		if (seen.has(key)) continue;
 		seen.add(key);
 		cycles.push(cycle);
@@ -227,64 +233,15 @@ export function processAcceptanceCriteriaOptions(options: {
 }
 
 /**
- * Normalize a list of string values by trimming whitespace, dropping empties, and deduplicating.
- * Returns `undefined` when the resulting list is empty so callers can skip optional updates.
- */
-export function normalizeStringList(values: string[] | undefined): string[] | undefined {
-	if (!values) return undefined;
-	const unique = Array.from(new Set(values.map((value) => String(value).trim()).filter((value) => value.length > 0)));
-	return unique.length > 0 ? unique : undefined;
-}
-
-/**
- * Convert Commander-style option values into a string array.
- * Handles single values, repeated flags, and undefined/null inputs.
- */
-export function toStringArray(value: unknown): string[] {
-	if (Array.isArray(value)) {
-		return value.map((item) => String(item));
-	}
-	if (value === undefined || value === null) {
-		return [];
-	}
-	return [String(value)];
-}
-
-/**
- * Parse repeated or comma-delimited CLI list values into a normalized string list.
- * Returns `undefined` when the resulting list is empty.
- */
-export function parseDelimitedStringList(value: unknown): string[] | undefined {
-	const entries = toStringArray(value).flatMap((entry) =>
-		String(entry)
-			.split(",")
-			.map((item) => item.trim()),
-	);
-	return normalizeStringList(entries);
-}
-
-/**
- * Parse a CLI list option that supports an explicit empty value.
- * Returns `undefined` when the option was absent (no opinion) and `[]` when it was supplied
- * with only blank values (explicitly empty), so callers can tell the two cases apart.
- * An empty array counts as absent, so callers merging several flags into one list can pass the
- * merged values straight through.
- */
-export function parseClearableStringList(value: unknown): string[] | undefined {
-	if (value === undefined || value === null) return undefined;
-	if (Array.isArray(value) && value.length === 0) return undefined;
-	return parseDelimitedStringList(value) ?? [];
-}
-
-/**
  * Parse a Commander option (single value or array) into a strictly positive integer list.
  * Throws an Error when any value is invalid so callers can surface CLI-friendly messaging.
  */
 export function parsePositiveIndexList(value: unknown): number[] {
 	const entries = Array.isArray(value) ? value : value !== undefined && value !== null ? [value] : [];
 	return entries.map((entry) => {
-		const parsed = Number.parseInt(String(entry), 10);
-		if (!Number.isFinite(parsed) || Number.isNaN(parsed) || parsed < 1) {
+		const text = String(entry).trim();
+		const parsed = Number(text);
+		if (!/^\d+$/.test(text) || !Number.isSafeInteger(parsed) || parsed < 1) {
 			throw new Error(`Invalid index: ${String(entry)}. Index must be a positive number (1-based).`);
 		}
 		return parsed;
@@ -303,7 +260,9 @@ export function buildDefinitionOfDoneItems(options: {
 }): AcceptanceCriterion[] | undefined {
 	const defaults = options.disableDefaults ? [] : (options.defaults ?? []);
 	const additions = options.add ?? [];
-	const combined = [...defaults, ...additions].map((value) => String(value).trim()).filter((value) => value.length > 0);
+	const combined = [...defaults, ...additions]
+		.map((value) => normalizeChecklistText(String(value), "Definition of Done items"))
+		.filter((value) => value.length > 0);
 	if (combined.length === 0) {
 		return undefined;
 	}

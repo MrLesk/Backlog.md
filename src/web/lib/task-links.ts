@@ -1,4 +1,5 @@
 import type { Task } from "../../types";
+import type { TranslateFn } from "../contexts/I18nContext";
 import { createUrlPath } from "../utils/urlHelpers";
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, taskLayoutOfPath } from "./task-view.ts";
 import { projectIdFromPath, projectPageBase } from "./workspace.ts";
@@ -18,6 +19,10 @@ export interface TaskRouteState {
 	replaceOnClose?: boolean;
 	/** Keep the Overview underneath a dedicated task when this history entry reloads. */
 	fromOverview?: boolean;
+	/** Exact panel address to restore when collapsing, including the source task when following a link. */
+	panelAddress?: PageAddress;
+	/** A link opened a panel over a full task, with that task one history entry back. */
+	returnToTask?: boolean;
 	taskRouteError?: string;
 }
 
@@ -25,7 +30,7 @@ export function readTaskRouteState(state: unknown): TaskRouteState {
 	return state && typeof state === "object" ? (state as TaskRouteState) : {};
 }
 
-const TASK_PAGE_PATH = /^(?:\/projects\/[^/]+)?\/(tasks|board)\/([^/]+)(?:\/[^/]+)?\/?$/i;
+const TASK_PAGE_PATH = /^(?:\/projects\/[^/]+)?\/(tasks|board|flow)\/([^/]+)(?:\/[^/]+)?\/?$/i;
 
 export type TaskPresentation = "panel" | "page";
 
@@ -67,14 +72,29 @@ export function pageBeneath(location: BrowserAddress, overviewProject?: string):
 	if (background) return background;
 	if (taskRouteOf(location)?.presentation === "panel") return panelOrigin(location, overviewProject);
 	const layout = taskLayoutOfPath(location.pathname.toLowerCase()) ?? readRememberedTaskLayout();
-	return { pathname: TASK_LAYOUT_PATHS[layout], search: location.search };
+	const params = new URLSearchParams(location.search);
+	const overlayKeys = ["panelTask", "doc", "decision"];
+	if (!overlayKeys.some((key) => params.has(key)))
+		return { pathname: TASK_LAYOUT_PATHS[layout], search: location.search };
+	for (const key of overlayKeys) params.delete(key);
+	const query = params.toString();
+	return { pathname: TASK_LAYOUT_PATHS[layout], search: query ? `?${query}` : "" };
 }
 
 /** Within the global Overview router, a panel names its checkout in the query; an expanded task names it in the path. */
 export function overviewTaskProject({ pathname, search }: PageAddress): string | undefined {
-	if (pathname !== "/") return projectIdFromPath(pathname);
+	if (taskRouteOf({ pathname, search })?.presentation === "page") {
+		return projectIdFromPath(pathname);
+	}
 	const projects = new URLSearchParams(search).getAll("project");
 	return projects.length === 1 ? projects[0] : undefined;
+}
+
+export function taskPanelAddress(origin: PageAddress, taskId: string, overviewProject?: string): PageAddress {
+	const query = new URLSearchParams(origin.search);
+	if (overviewProject) query.set("project", overviewProject);
+	query.set("task", taskId);
+	return { pathname: origin.pathname, search: `?${query}`, hash: origin.hash };
 }
 
 interface TaskLinkTarget {
@@ -108,23 +128,45 @@ export function taskLinkTarget(
 			: location.pathname;
 	const layout = taskLayoutOfPath(path.toLowerCase());
 	const tasksPath = TASK_LAYOUT_PATHS[layout ?? readRememberedTaskLayout()];
-	const query = open?.presentation === "page" ? location.search : origin.search;
+	// The page of a workspace and the page of a project give the same filter another meaning: m-0 is a milestone of each.
+	const query = layout && !overviewProject ? origin.search : "";
 	const questionHash = questionIndex === undefined ? "" : `#q${questionIndex}`;
-	const href = `${projectBase}${createUrlPath(tasksPath, task.id, task.title)}${layout ? query : ""}${questionHash}`;
-	const state = open ? readTaskRouteState(location.state) : { background: origin };
-	const panelQuery = new URLSearchParams(origin.search);
-	if (overviewProject) panelQuery.set("project", overviewProject);
-	panelQuery.set("task", task.id);
+	const href = `${projectBase}${createUrlPath(tasksPath, task.id, task.title)}${query}${questionHash}`;
+	const { background, replaceOnClose } = open ? readTaskRouteState(location.state) : { background: origin };
+	const panel = taskPanelAddress(origin, task.id, overviewProject);
+	// A new selection (for example via Search) gets its own history. Only the underlying view travels with it.
 	return {
-		to: open?.presentation === "page" ? href : `${origin.pathname}?${panelQuery}${questionHash || origin.hash || ""}`,
+		to: open?.presentation === "page" ? href : `${panel.pathname}${panel.search}${questionHash || panel.hash || ""}`,
 		href,
-		state: state.background ? { ...state, ...(overviewProject ? { fromOverview: true } : {}) } : undefined,
+		state: background ? { background, replaceOnClose, ...(overviewProject ? { fromOverview: true } : {}) } : undefined,
 		replace: Boolean(open),
 	};
 }
 
+/**
+ * The full address of a task's own page, in the task layout used last: where a new tab opens the task. A project page
+ * puts its project in front. The workspace's document and decision pages have no task routes, so a task ID there
+ * leads to the task's page in the project that owns those records, the parent project or the workspace root
+ * (/projects/@root), the address the Overview's task rows use too.
+ */
+export function taskPageHref(task: Pick<Task, "id" | "title">, projectId?: string, workspaceRecords = false): string {
+	const owner = projectId ?? (workspaceRecords ? "." : undefined);
+	const path = createUrlPath(TASK_LAYOUT_PATHS[readRememberedTaskLayout()], task.id, task.title);
+	return owner ? projectPageBase(owner) + path : path;
+}
+
+/** Parent record pages follow the layout used by task IDs in the text. Root and cross-project links keep their list route. */
+export function recordTaskHref(task: Pick<Task, "id" | "title">, owner: string, projectId?: string): string {
+	return owner === projectId
+		? taskPageHref(task, owner)
+		: projectPageBase(owner) + createUrlPath("/tasks", task.id, task.title);
+}
+
 /** The accessible name of a link that opens a task, the same wherever the link is. */
-export function taskLinkLabel(task: Pick<Task, "id" | "title">): string {
+export function taskLinkLabel(task: Pick<Task, "id" | "title">, t?: TranslateFn): string {
+	if (t) {
+		return task.title ? t("common.openItem", { id: task.id, title: task.title }) : t("common.openId", { id: task.id });
+	}
 	return task.title ? `Open ${task.id}: ${task.title}` : `Open ${task.id}`;
 }
 

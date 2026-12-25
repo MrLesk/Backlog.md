@@ -6,6 +6,7 @@ import { filesSignature, watchJson } from "../commands/watch-json.ts";
 import { createUniqueTestDir, safeCleanup, waitUntil } from "./test-utils.ts";
 
 let directory: string;
+const discover = async () => [{ directories: [directory], inputs: [directory] }];
 let output: Writable;
 let watching: Promise<void> | undefined;
 
@@ -37,8 +38,7 @@ describe("JSON watch lifecycle", () => {
 		let calls = 0;
 		let release: (() => void) | undefined;
 		watching = watchJson(
-			[directory],
-			[directory],
+			discover,
 			async () => {
 				const captured = state;
 				if (++calls === 1)
@@ -62,8 +62,7 @@ describe("JSON watch lifecycle", () => {
 		output = collect(writes);
 		let reads = 0;
 		watching = watchJson(
-			[directory],
-			[directory],
+			discover,
 			async () => {
 				reads++;
 				return "snapshot";
@@ -161,8 +160,7 @@ describe("JSON watch lifecycle", () => {
 		let state = "initial";
 		let reads = 0;
 		watching = watchJson(
-			[directory],
-			[directory],
+			discover,
 			async () => {
 				reads++;
 				return state;
@@ -190,7 +188,7 @@ describe("JSON watch lifecycle", () => {
 			},
 		});
 		const before = process.listenerCount("SIGTERM");
-		watching = watchJson([directory], [directory], async () => "snapshot", output);
+		watching = watchJson(discover, async () => "snapshot", output);
 		await waitUntil(() => started, "blocked write");
 		output.destroy();
 		await watching;
@@ -205,7 +203,7 @@ describe("JSON watch lifecycle", () => {
 					callback(Object.assign(new Error(code), { code }));
 				},
 			});
-			const promise = watchJson([directory], [directory], async () => "snapshot", output);
+			const promise = watchJson(discover, async () => "snapshot", output);
 			if (code === "EPIPE") await promise;
 			else await expect(promise).rejects.toThrow("EIO");
 		}
@@ -216,8 +214,7 @@ describe("JSON watch lifecycle", () => {
 		output = collect(writes);
 		await expect(
 			watchJson(
-				[directory],
-				[directory],
+				discover,
 				async () => {
 					throw new Error("read failed");
 				},

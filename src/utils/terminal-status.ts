@@ -6,7 +6,8 @@ export function getTerminalStatus(statuses: readonly string[]): string | null {
 	return terminalStatus && terminalStatus.trim().length > 0 ? terminalStatus : null;
 }
 
-function normalizeStatusForComparison(status: string | null | undefined): string {
+/** Two status names are the same status when these are equal: letter case and outer spaces do not matter. */
+export function normalizeStatusForComparison(status: string | null | undefined): string {
 	return (status ?? "").trim().toLowerCase();
 }
 

@@ -54,7 +54,7 @@ describe("backlog task restore", () => {
 		// The record is the same file content it was before it was archived.
 		expect(await Bun.file(boardPath(name)).text()).toBe(beforeArchive);
 		const view = (await task("view", "1", "--plain")).stdout;
-		expect(view).toContain("Task TASK-1 - Comes back");
+		expect(view).toContain("# TASK-1 - Comes back");
 		expect(view).toContain("In Progress");
 		expect(view).not.toContain("(archived)");
 	});
@@ -73,7 +73,7 @@ describe("backlog task restore", () => {
 		expect(stored?.implementationNotes).toContain("Back on the board");
 		// It can be archived again, and its ID is still its own.
 		expect((await task("archive", "1")).exitCode).toBe(0);
-		expect((await task("create", "Next", "--plain")).stdout).toContain("Task TASK-2 - Next");
+		expect((await task("create", "Next", "--plain")).stdout).toContain("Created task TASK-2");
 	});
 
 	it("refuses parent deletion when its child tries to restore between corpus enumerations", async () => {
@@ -222,22 +222,6 @@ describe("backlog task restore", () => {
 		);
 		expect(await Bun.file(boardPath(name)).text()).toBe(onBoard);
 		expect(await Bun.file(archivePath(name)).text()).toBe(archived);
-	});
-
-	it("restores a task that is archived in a leftover completed folder", async () => {
-		await task("create", "From the old folder", "-s", "Done");
-		await task("archive", "1");
-		const name = "task-1 - From-the-old-folder.md";
-		await mkdir(join(TEST_DIR, "backlog", "completed"));
-		await rename(archivePath(name), join(TEST_DIR, "backlog", "completed", name));
-		expect((await task("view", "1", "--plain")).stdout).toContain("Done (archived)");
-
-		const restored = await task("restore", "1");
-
-		expect(restored.exitCode).toBe(0);
-		expect(await taskFiles("tasks")).toEqual([name]);
-		expect(await taskFiles("completed")).toEqual([]);
-		expect((await new Core(TEST_DIR).filesystem.loadTask("task-1"))?.status).toBe("Done");
 	});
 
 	it.each([

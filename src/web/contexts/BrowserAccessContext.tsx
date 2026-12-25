@@ -42,10 +42,8 @@ export function BrowserAccessProvider({
 }
 
 export function useBrowserAccess() {
-	return useContext(BrowserAccessContext);
+	const access = useContext(BrowserAccessContext);
+	const { tasks, docs, decisions } = access.sections;
+	return { ...access, canSearch: tasks || docs || decisions };
 }
 
-/** In a workspace, Project names the checkout; the configured task field is its Subproject. */
-export function useTaskProjectLabel() {
-	return useBrowserAccess().projectId ? "Subproject" : "Project";
-}

@@ -3,8 +3,8 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
-import { parseTask } from "../markdown/parser.ts";
-import type { Decision, Document, Task } from "../types/index.ts";
+import type { Decision, Document } from "../types/index.ts";
+import { ApiClient } from "../web/lib/api.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -21,6 +21,57 @@ describe("CLI Integration", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
+	it("keeps exported links at the task's branch and excludes unselected sections", async () => {
+		await $`git init -b main`.cwd(TEST_DIR).quiet();
+		const core = new Core(TEST_DIR);
+		await initializeTestProject(core, "Published Backlog", true);
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await core.fs.saveConfig({ ...config, checkActiveBranches: true, remoteOperations: false });
+		const doc = join(core.fs.docsDir, "guide.md");
+		const decision = join(core.fs.decisionsDir, "choice.md");
+		await Bun.write(doc, "---\nid: doc-1\ntitle: Original guide\n---\n");
+		await Bun.write(decision, "---\nid: decision-1\ntitle: Original rule\nstatus: accepted\n---\n");
+		await core.createTaskFromInput({ title: "Original prerequisite" }, false);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m base`.cwd(TEST_DIR).quiet();
+		await $`git switch -c feature`.cwd(TEST_DIR).quiet();
+		await core.createTaskFromInput(
+			{ title: "Feature only", dependencies: ["TASK-1"], decisions: ["decision-1"], documentation: ["doc-1"] },
+			false,
+		);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m feature`.cwd(TEST_DIR).quiet();
+		await $`git switch main`.cwd(TEST_DIR).quiet();
+		await core.updateTaskFromInput("1", { title: "Changed on main", status: "Done" }, false);
+		await Bun.write(doc, "---\nid: doc-1\ntitle: Main guide\n---\n");
+		await Bun.write(decision, "---\nid: decision-1\ntitle: Main rule\nstatus: rejected\n---\n");
+		const output = join(TEST_DIR, "public");
+		const snapshot = async () => {
+			const html = await Bun.file(join(output, "index.html")).text();
+			const data = html.match(/id="backlog-snapshot">(\{[\s\S]+?\})<\/script>/)?.[1];
+			if (!data) throw new Error("Missing published snapshot");
+			expect(data).not.toContain(TEST_DIR);
+			return JSON.parse(data);
+		};
+		await $`bun ${CLI_PATH} browser export ${output} --tasks --docs --decisions`.cwd(TEST_DIR).quiet();
+		const published = await snapshot();
+		expect(published.decisions[0].title).toBe("Main rule");
+		const detail = await new ApiClient({}, published).fetchTask("TASK-2");
+		expect(detail.readiness.isBlocked).toBe(true);
+		expect(detail.dependencyGraph.nodes.find((node) => node.id === "TASK-1")).toMatchObject({
+			title: "Original prerequisite",
+			completed: false,
+		});
+		expect(detail.resolvedDecisions).toEqual([{ id: "decision-1", title: "Original rule", status: "accepted" }]);
+		expect(detail.decisionNotices).toBeUndefined();
+		expect(detail.resolvedDocuments?.[0]?.title).toBe("Original guide");
+		await $`bun ${CLI_PATH} browser export ${output} --tasks`.cwd(TEST_DIR).quiet();
+		const tasksOnly = JSON.stringify(await snapshot());
+		expect(tasksOnly).not.toMatch(/(Original|Main) (guide|rule)/);
+		core.disposeContentStore();
+	});
+
 	it("removes document data and attachments when re-exporting with only --tasks", async () => {
 		await $`git init -b main`.cwd(TEST_DIR).quiet();
 		const core = new Core(TEST_DIR);
@@ -32,7 +83,6 @@ describe("CLI Integration", () => {
 			{
 				id: "doc-1",
 				title: "Publishing guide",
-				type: "guide",
 				createdDate: "2026-01-01",
 				rawContent: "[Guide attachment][file]\n\n[Task attachment](/assets/TASK.txt)\n\n[file]: /assets/guide.txt",
 			},
@@ -74,7 +124,6 @@ describe("CLI Integration", () => {
 			const doc: Document = {
 				id: "doc-1",
 				title: "Guide",
-				type: "guide",
 				createdDate: "2025-06-08",
 				rawContent: "Content",
 			};
@@ -90,11 +139,11 @@ describe("CLI Integration", () => {
 			expect(result.exitCode).toBe(0);
 			const stdout = result.stdout.toString();
 			expect(stdout).toContain("Created document doc-1");
-			expect(stdout).toContain("Path: backlog/docs/guides/setup/doc-1 - Setup-Guide.md");
+			expect(stdout).toContain("Path: backlog/docs/guides/setup/Setup-Guide.md");
 
 			const core = new Core(TEST_DIR);
 			const docs = await core.filesystem.listDocuments();
-			expect(docs[0]?.path).toBe("guides/setup/doc-1 - Setup-Guide.md");
+			expect(docs[0]?.path).toBe("guides/setup/Setup-Guide.md");
 		});
 
 		it("should accept --plain on doc create and print the plain result", async () => {
@@ -103,7 +152,7 @@ describe("CLI Integration", () => {
 			expect(result.stderr.toString()).not.toContain("unknown option");
 			const stdout = result.stdout.toString();
 			expect(stdout).toContain("Created document doc-1");
-			expect(stdout).toContain("Path: backlog/docs/doc-1 - Setup-Guide.md");
+			expect(stdout).toContain("Path: backlog/docs/Setup-Guide.md");
 		});
 
 		it("should reject unsafe document paths", async () => {
@@ -112,16 +161,15 @@ describe("CLI Integration", () => {
 			expect(result.stderr.toString()).toContain("Document path cannot include traversal segments.");
 		});
 
-		it("should update document content and metadata", async () => {
+		it("should update document content, labels, and path, and filter doc list by --labels", async () => {
 			const core = new Core(TEST_DIR);
 			await core.createDocument(
 				{
 					id: "doc-1",
 					title: "Setup Guide",
-					type: "guide",
 					createdDate: "2025-06-08",
 					rawContent: "Old content",
-					tags: ["setup"],
+					labels: ["setup"],
 				},
 				false,
 				"guides/setup",
@@ -129,20 +177,60 @@ describe("CLI Integration", () => {
 
 			const updatedContent = "# Updated\n\nRun install steps.";
 			const result =
-				await $`bun ${CLI_PATH} doc update doc-1 --title "Install Runbook" --content ${updatedContent} -t specification --tags ops,runbook -p runbooks`
+				await $`bun ${CLI_PATH} doc edit doc-1 --title "Install Runbook" --content ${updatedContent} -l ops,runbook -p runbooks`
 					.cwd(TEST_DIR)
 					.quiet();
 			expect(result.exitCode).toBe(0);
 			expect(result.stdout.toString()).toContain("Updated document doc-1");
-			expect(result.stdout.toString()).toContain("Path: backlog/docs/runbooks/doc-1 - Install-Runbook.md");
+			expect(result.stdout.toString()).toContain("Path: backlog/docs/runbooks/Setup-Guide.md");
+
+			await $`bun ${CLI_PATH} doc edit doc-1 --add-label guide --remove-label ops`.cwd(TEST_DIR).quiet();
 
 			const docs = await core.filesystem.listDocuments();
 			const updated = docs.find((doc) => doc.id === "doc-1");
 			expect(updated?.title).toBe("Install Runbook");
-			expect(updated?.type).toBe("specification");
-			expect(updated?.tags).toEqual(["ops", "runbook"]);
-			expect(updated?.path).toBe("runbooks/doc-1 - Install-Runbook.md");
+			expect(updated?.labels).toEqual(["runbook", "guide"]);
+			expect(updated?.path).toBe("runbooks/Setup-Guide.md");
 			expect(updated?.rawContent).toBe(updatedContent);
+
+			await $`bun ${CLI_PATH} doc create "Architecture Notes" -l architecture`.cwd(TEST_DIR).quiet();
+			const filtered = await $`bun ${CLI_PATH} doc list --labels GUIDE,runbook --plain`.cwd(TEST_DIR).text();
+			expect(filtered).toContain("doc-1 - Install Runbook");
+			expect(filtered).not.toContain("doc-2 - Architecture Notes");
+
+			const blank = await $`bun ${CLI_PATH} doc edit doc-1 --title Changed --label ${""}`
+				.cwd(TEST_DIR)
+				.nothrow()
+				.quiet();
+			expect(blank.exitCode).toBe(1);
+			expect(blank.stderr.toString()).toContain("--clear-labels");
+			expect(await core.getDocument("doc-1")).toMatchObject({
+				title: "Install Runbook",
+				labels: ["runbook", "guide"],
+			});
+
+			await $`bun ${CLI_PATH} doc edit doc-1 --clear-labels`.cwd(TEST_DIR).quiet();
+			expect((await core.getDocument("doc-1"))?.labels).toBeUndefined();
+		});
+
+		it("requires an explicit clear instead of saving a blank document replacement", async () => {
+			const core = new Core(TEST_DIR);
+			const doc = await core.createDocumentFromInput({ title: "Guide", content: "Keep this" });
+			for (const flags of [
+				["--content", ""],
+				["--content", "  \n"],
+				["--clear-content", "--content", "Other"],
+			]) {
+				const result = await $`bun ${CLI_PATH} doc edit ${doc.id} --title "Changed" ${flags}`
+					.cwd(TEST_DIR)
+					.quiet()
+					.nothrow();
+				expect(result.exitCode).not.toBe(0);
+				expect(result.stderr.toString()).toContain("--clear-content");
+				expect(await core.getDocument(doc.id)).toMatchObject({ title: "Guide", rawContent: "Keep this" });
+			}
+			await $`bun ${CLI_PATH} doc edit ${doc.id} --clear-content`.cwd(TEST_DIR).quiet();
+			expect((await core.getDocument(doc.id))?.rawContent).toBe("");
 		});
 
 		it("should preserve omitted document fields when updating", async () => {
@@ -151,23 +239,21 @@ describe("CLI Integration", () => {
 				{
 					id: "doc-1",
 					title: "Setup Guide",
-					type: "guide",
 					createdDate: "2025-06-08",
 					rawContent: "Keep this content",
-					tags: ["setup", "guide"],
+					labels: ["setup", "guide"],
 				},
 				false,
 				"guides",
 			);
 
-			await $`bun ${CLI_PATH} doc update doc-1 --title "Setup Handbook"`.cwd(TEST_DIR).quiet();
+			await $`bun ${CLI_PATH} doc edit doc-1 --title "Setup Handbook"`.cwd(TEST_DIR).quiet();
 
 			const docs = await core.filesystem.listDocuments();
 			const updated = docs.find((doc) => doc.id === "doc-1");
 			expect(updated?.title).toBe("Setup Handbook");
-			expect(updated?.type).toBe("guide");
-			expect(updated?.tags).toEqual(["setup", "guide"]);
-			expect(updated?.path).toBe("guides/doc-1 - Setup-Handbook.md");
+			expect(updated?.labels).toEqual(["setup", "guide"]);
+			expect(updated?.path).toBe("guides/Setup-Guide.md");
 			expect(updated?.rawContent).toBe("Keep this content");
 		});
 
@@ -177,27 +263,26 @@ describe("CLI Integration", () => {
 				{
 					id: "doc-1",
 					title: "Setup Guide",
-					type: "guide",
 					createdDate: "2025-06-08",
 					rawContent: "Content",
 				},
 				false,
 			);
 
-			const missing = await $`bun ${CLI_PATH} doc update doc-404 --content "Nope"`.cwd(TEST_DIR).quiet().nothrow();
+			const missing = await $`bun ${CLI_PATH} doc edit doc-404 --content "Nope"`.cwd(TEST_DIR).quiet().nothrow();
 			expect(missing.exitCode).not.toBe(0);
 			expect(missing.stderr.toString()).toContain("Document not found: doc-404");
 
-			const invalidType = await $`bun ${CLI_PATH} doc update doc-1 --content "Nope" -t invalid`
+			const conflictingLabels = await $`bun ${CLI_PATH} doc edit doc-1 --label guide --add-label ops`
 				.cwd(TEST_DIR)
 				.quiet()
 				.nothrow();
-			expect(invalidType.exitCode).not.toBe(0);
-			expect(invalidType.stderr.toString()).toContain(
-				"Document type must be one of: readme, guide, specification, other.",
+			expect(conflictingLabels.exitCode).not.toBe(0);
+			expect(conflictingLabels.stderr.toString()).toContain(
+				"Cannot combine --label with --add-label or --remove-label",
 			);
 
-			const unsafePath = await $`bun ${CLI_PATH} doc update doc-1 --content "Nope" -p ../outside`
+			const unsafePath = await $`bun ${CLI_PATH} doc edit doc-1 --content "Nope" -p ../outside`
 				.cwd(TEST_DIR)
 				.quiet()
 				.nothrow();
@@ -252,6 +337,23 @@ describe("CLI Integration", () => {
 			]);
 		});
 
+		it("should show decision dates as task view does and keep the stored dates in JSON", async () => {
+			const core = new Core(TEST_DIR);
+			const created = await core.createDecisionFromInput({ title: "Choose Stack" });
+			const decision = await core.updateDecisionFromInput(created.id, { status: "accepted" });
+			const updatedDate = decision.updatedDate ?? "";
+			// task view --plain shows a stored 2026-12-11T07:49:17Z as 2026-12-11 07:49 (UTC).
+			const asShown = (stored: string) => `${stored.slice(0, 10)} ${stored.slice(11, 16)} (UTC)`;
+
+			const plain = await $`bun ${CLI_PATH} decision view ${decision.id} --plain`.cwd(TEST_DIR).quiet();
+			expect(plain.stdout.toString()).toContain(`\nDate: ${asShown(decision.date)}\n`);
+			expect(plain.stdout.toString()).toContain(`\nUpdated: ${asShown(updatedDate)}\n`);
+
+			const json = await $`bun ${CLI_PATH} decision view ${decision.id} --json`.cwd(TEST_DIR).quiet();
+			const viewed = JSON.parse(json.stdout.toString()).decision;
+			expect([viewed.date, viewed.updatedAt]).toEqual([decision.date, updatedDate]);
+		});
+
 		it("should default to text output when stdout is not a TTY", async () => {
 			await $`bun ${CLI_PATH} decision create "Choose Stack"`.cwd(TEST_DIR).quiet();
 
@@ -268,7 +370,7 @@ describe("CLI Integration", () => {
 			const json = await $`bun ${CLI_PATH} decision list --json`.cwd(TEST_DIR).quiet();
 			expect(json.exitCode).toBe(0);
 			expect(JSON.parse(json.stdout.toString())).toEqual({
-				schemaVersion: 1,
+				schemaVersion: 2,
 				kind: "decision-list",
 				decisions: [],
 			});
@@ -399,66 +501,6 @@ describe("CLI Integration", () => {
 			expect(board).toContain("# Kanban Board Export");
 			expect(board).toContain("| To Do | In Progress | Done |");
 			expect(board).toContain("No tasks found");
-		});
-
-		it("should merge task status from remote branches", async () => {
-			const core = new Core(TEST_DIR);
-
-			const task = {
-				id: "task-1",
-				title: "Remote Task",
-				status: "To Do",
-				assignee: [],
-				createdDate: "2025-06-09",
-				labels: [],
-				dependencies: [],
-				rawContent: "from remote",
-			} as Task;
-
-			await core.createTask(task, true);
-
-			// set up remote repository
-			const remoteDir = join(TEST_DIR, "remote.git");
-			await $`git init --bare -b main ${remoteDir}`.quiet();
-			await $`git remote add origin ${remoteDir}`.cwd(TEST_DIR).quiet();
-			await $`git push -u origin main`.cwd(TEST_DIR).quiet();
-
-			// create branch with updated status
-			await $`git checkout -b feature`.cwd(TEST_DIR).quiet();
-			await core.updateTaskFromInput("task-1", { status: "Done" }, true);
-			await $`git push -u origin feature`.cwd(TEST_DIR).quiet();
-
-			// Update remote-tracking branches to ensure they are recognized
-			await $`git remote update origin --prune`.cwd(TEST_DIR).quiet();
-
-			// switch back to main where status is still To Do
-			await $`git checkout main`.cwd(TEST_DIR).quiet();
-
-			await core.gitOps.fetch();
-			const branches = await core.gitOps.listRemoteBranches();
-			const config = await core.filesystem.loadConfig();
-			const statuses = config?.statuses || [];
-
-			const localTasks = await core.filesystem.listTasks();
-			const tasksById = new Map(localTasks.map((t) => [t.id, t]));
-
-			for (const branch of branches) {
-				const ref = `origin/${branch}`;
-				const files = await core.gitOps.listFilesInTree(ref, "backlog/tasks");
-				for (const file of files) {
-					const content = await core.gitOps.showFile(ref, file);
-					const remoteTask = parseTask(content);
-					const existing = tasksById.get(remoteTask.id);
-					const currentIdx = existing ? statuses.indexOf(existing.status) : -1;
-					const newIdx = statuses.indexOf(remoteTask.status);
-					if (!existing || newIdx > currentIdx || currentIdx === -1 || newIdx === currentIdx) {
-						tasksById.set(remoteTask.id, remoteTask);
-					}
-				}
-			}
-
-			const final = tasksById.get("TASK-1"); // IDs normalized to uppercase
-			expect(final?.status).toBe("Done");
 		});
 
 		it("should default to view when no subcommand is provided", async () => {

@@ -1,44 +1,59 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLinkExitGuard } from "../hooks/useLinkExitGuard";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import {
-	DOCUMENT_TYPE_VALUES,
-	type Document,
-	type DocumentSelectorKind,
-	type DocumentType,
-	type DocumentUpdateInput,
-} from "../../types";
+import { resolveDocumentCapabilities } from "../../core/record-lifecycle";
+import type { Document, DocumentSelectorKind, DocumentUpdateInput } from "../../types";
 import { documentIdKey, documentKey, documentNotFoundMessage, isDocumentFileSelector } from "../../utils/document-id";
 import { getDocumentSubPathFromRelativePath } from "../../utils/document-path";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
 import { useTheme } from "../contexts/ThemeContext";
-import { ApiError, isAmbiguousIdConflict } from "../lib/api";
-import { APP_PAGES } from "../lib/app-pages";
+import { useWorkspace } from "../contexts/WorkspaceContext";
+import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
+import { ApiError, type DocumentWithDetail, isAmbiguousIdConflict, isRecordChangedError } from "../lib/api";
+import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
+import { projectPageBase } from "../lib/workspace";
 import { documentUrlPath } from "../utils/urlHelpers";
-import RecordReadActions from "./RecordReadActions";
+import type { MenuAction } from "./ActionsMenu";
 import AmbiguousIdNotice from "./AmbiguousIdNotice";
 import ChipInput from "./ChipInput";
 import MarkdownEditor from "./MarkdownEditor";
 import MermaidMarkdown from "./MermaidMarkdown";
+import NewerVersionNotice from "./NewerVersionNotice";
 import { EditorFailureNotice, useOpenInEditor } from "./OpenInEditor";
-import PropertySelect from "./PropertySelect";
-import { ArchivedLabel, ArchiveRefusal, useRecordArchive } from "./RecordArchive";
-import { RecordProperties, RecordReader, RecordTitleField } from "./RecordPage";
+import {
+	ArchivedLabel,
+	ArchivedRecordActions,
+	ArchiveRefusal,
+	useArchivedRecordActions,
+	useRecordArchive,
+} from "./RecordArchive";
+import {
+	DemoteToProjectModal,
+	RecordBacklinksSection,
+	RecordProperties,
+	RecordReader,
+	RecordTitleField,
+} from "./RecordPage";
+import RecordReadActions from "./RecordReadActions";
 import StoredDate from "./StoredDate";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
 import { SuccessToast } from "./SuccessToast";
+import { SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button } from "./ui";
 
 interface DocumentationDetailProps {
 	refreshVersion: number;
 	onRefreshData: () => Promise<void>;
+	onDependencyCleanup: ReportDependencyCleanup;
 	dateFormat?: string;
+	availableLabels?: string[];
 }
 
 type DocumentChanges = Omit<DocumentUpdateInput, "id" | "selectorKind">;
-type EditFields = Pick<DocumentChanges, "title" | "content" | "path">;
+/** The fields typed so far. `expectedRevision` is the version of the file they belong to. */
+type EditFields = Pick<DocumentChanges, "title" | "content" | "path" | "expectedRevision">;
 
 const FIELD_CLASS = "w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink focus-ring";
-const TYPE_CLASS =
-	"inline-flex h-[21px] items-center rounded-chip border border-line bg-surface px-1.5 text-xs font-medium text-ink-2";
 
 function matchesDocument(record: Document, identity: string, kind: DocumentSelectorKind): boolean {
 	if ((record.kind ?? "managed") !== kind) return false;
@@ -50,23 +65,34 @@ export default function DocumentationDetail(props: DocumentationDetailProps) {
 	const [params] = useSearchParams();
 	const path = id === "file" ? params.get("path") : null;
 	const { canWrite } = useBrowserAccess();
+	const { t } = useI18n();
 	const creating = id === "new";
 	const identity = path === null ? (documentIdKey(id) ?? "") : isDocumentFileSelector(path) ? path : "";
 	const kind = path === null ? "managed" : "file";
 	const sessionKey = creating ? "create" : `${kind}:${identity}`;
-	const [loaded, setLoaded] = useState<Document | null>(null);
+	const [loaded, setLoaded] = useState<DocumentWithDetail | null>(null);
+	const [reloadCounter, setReloadCounter] = useState(0);
 	const record = identity && loaded && matchesDocument(loaded, identity, kind) ? loaded : null;
+	const capabilities = record ? (record.capabilities ?? resolveDocumentCapabilities(record, !canWrite)) : null;
 	// The pending archive belongs to the reader route, even when the user opens another record.
 	const archive = useRecordArchive(
 		"document",
-		canWrite && !record?.archived && record?.kind !== "file" ? record : null,
+		capabilities?.canArchive && record ? record : null,
 		identity ? sessionKey : null,
 		props.onRefreshData,
 	);
+	const archivedLifecycle = useArchivedRecordActions(
+		"document",
+		capabilities?.canRestore || capabilities?.canDelete ? record : null,
+		identity ? sessionKey : null,
+		props.onRefreshData,
+		() => setReloadCounter((count) => count + 1),
+		props.onDependencyCleanup,
+	);
 	if (path !== null && !identity) {
 		return (
-			<RecordReader index={APP_PAGES.documents} id={path} closeLabel="Close document">
-				<p role="alert">Provide an exact Markdown path relative to the Docs folder.</p>
+			<RecordReader index={localizedAppPage(APP_PAGES.documents, t)} id={path} closeLabel={t("docs.closeDoc")}>
+				<p role="alert">{t("docs.provideRelativePath")}</p>
 			</RecordReader>
 		);
 	}
@@ -80,6 +106,8 @@ export default function DocumentationDetail(props: DocumentationDetailProps) {
 			record={record}
 			onLoaded={setLoaded}
 			archive={archive}
+			archivedLifecycle={archivedLifecycle}
+			reloadCounter={reloadCounter}
 			{...props}
 		/>
 	);
@@ -89,9 +117,11 @@ interface DocumentSessionProps extends DocumentationDetailProps {
 	kind: DocumentSelectorKind;
 	identity: string;
 	creating: boolean;
-	record: Document | null;
-	onLoaded: (record: Document | null) => void;
+	record: DocumentWithDetail | null;
+	onLoaded: (record: DocumentWithDetail | null) => void;
 	archive: ReturnType<typeof useRecordArchive>;
+	archivedLifecycle: ReturnType<typeof useArchivedRecordActions>;
+	reloadCounter: number;
 }
 
 function DocumentSession({
@@ -102,10 +132,15 @@ function DocumentSession({
 	record,
 	onLoaded,
 	archive,
+	archivedLifecycle,
+	reloadCounter,
 	dateFormat,
+	availableLabels,
 	onRefreshData,
 }: DocumentSessionProps) {
-	const { apiClient, canWrite } = useBrowserAccess();
+	const { apiClient, canWrite, projectId, workspaceRecords } = useBrowserAccess();
+	const workspace = useWorkspace();
+	const { t } = useI18n();
 	const { theme } = useTheme();
 	const navigate = useNavigate();
 	const location = useLocation();
@@ -116,16 +151,28 @@ function DocumentSession({
 	const [changes, setChanges] = useState<EditFields | null>(() =>
 		creating || params.get("edit") === "true" ? {} : null,
 	);
-	const [newType, setNewType] = useState<DocumentType>("other");
+	const [newLabels, setNewLabels] = useState<string[]>([]);
 	const [busy, setBusy] = useState(false);
+	const [demoteOpen, setDemoteOpen] = useState(false);
+	const [moveError, setMoveError] = useState("");
 	const writing = useRef(false);
 	const mounted = useRef(false);
-	const revision = useRef(0);
+	const latestRead = useRef(0);
 	const [saveError, setSaveError] = useState("");
 	const [savedTitle, setSavedTitle] = useState("");
 	const editor = useOpenInEditor(identity);
-	const writable = canWrite && !record?.archived;
+	const capabilities = record ? (record.capabilities ?? resolveDocumentCapabilities(record, !canWrite)) : null;
+	const writable = creating ? canWrite : Boolean(capabilities?.canEdit);
+	const canEditMetadata = creating ? canWrite : Boolean(capabilities?.canEditMetadata);
 	const editing = writable && changes !== null;
+
+	const demoteProjects = useMemo(
+		() =>
+			(workspace?.projects ?? [])
+				.filter((project) => !project.error && !project.isSuperproject)
+				.map((project) => ({ id: project.id, label: project.name ?? project.projectName ?? project.id })),
+		[workspace?.projects],
+	);
 
 	useLayoutEffect(() => {
 		mounted.current = true;
@@ -144,12 +191,12 @@ function DocumentSession({
 
 	useEffect(() => {
 		if (creating || !identity) return;
-		const read = ++revision.current;
+		const read = ++latestRead.current;
 		let active = true;
 		apiClient
 			.fetchDoc(identity, kind)
 			.then((updated) => {
-				if (!active || read !== revision.current) return;
+				if (!active || read !== latestRead.current) return;
 				if (!matchesDocument(updated, identity, kind)) {
 					setReadError(new ApiError(documentNotFoundMessage(identity), 404));
 					return;
@@ -159,14 +206,14 @@ function DocumentSession({
 				setReadError(null);
 			})
 			.catch((error: Error) => {
-				if (!active || read !== revision.current) return;
+				if (!active || read !== latestRead.current) return;
 				// An ambiguous or missing ID must never keep an earlier record's actions on screen.
 				setReadError(error);
 			});
 		return () => {
 			active = false;
 		};
-	}, [apiClient, identity, kind, creating, refreshVersion, retry, onLoaded]);
+	}, [apiClient, identity, kind, creating, refreshVersion, reloadCounter, retry, onLoaded]);
 
 	useEffect(() => {
 		if (!savedTitle) return;
@@ -175,12 +222,29 @@ function DocumentSession({
 	}, [savedTitle]);
 
 	const title = changes?.title ?? record?.title ?? "";
+	const trimmedTitle = title.trim();
 	const folder = record?.kind === "file" ? "" : getDocumentSubPathFromRelativePath(record?.path);
 	const content = changes?.content ?? record?.rawContent ?? "";
-	const type = record?.type ?? newType;
-	const tags = record?.tags ?? [];
-	const id = record ? documentKey(record) : creating ? "New doc" : identity;
+	const labels = creating ? newLabels : (record?.labels ?? []);
+	const id = record ? documentKey(record) : creating ? t("docs.newDoc") : identity;
 	const editingPath = changes?.path ?? folder;
+
+	const input: DocumentChanges = {};
+	if (changes?.title !== undefined && trimmedTitle !== (record?.title ?? "")) input.title = trimmedTitle;
+	if (changes?.content !== undefined && content !== (record?.rawContent ?? "")) {
+		if (!creating && !content.trim()) input.clearContent = true;
+		else input.content = content;
+	}
+	if (changes?.path !== undefined && editingPath.trim() !== folder) input.path = editingPath.trim();
+	const dirty = editing && (Object.keys(input).length > 0 || (creating && newLabels.length > 0));
+	const mayDiscard = () => !dirty || window.confirm(t("taskDetails.discardUnsaved"));
+	useLinkExitGuard(mayDiscard);
+	// During a save the live update can bring this page's own change before the answer arrives.
+	const outdated = !busy && changes?.expectedRevision !== undefined && changes.expectedRevision !== record?.revision;
+
+	function changeFields(fields: EditFields) {
+		setChanges((current) => ({ expectedRevision: record?.revision, ...current, ...fields }));
+	}
 
 	async function write(input: DocumentChanges, finishEditing: boolean) {
 		if (!writable || writing.current || (!record && !creating)) return;
@@ -189,12 +253,21 @@ function DocumentSession({
 		setSaveError("");
 		try {
 			const updated = creating
-				? await apiClient.createDoc({ title: title.trim(), type: newType, path: editingPath.trim(), content })
-				: await apiClient.updateDoc(identity, input, kind);
+				? await apiClient.createDoc({
+						title: trimmedTitle,
+						path: editingPath.trim(),
+						content,
+						...(newLabels.length > 0 && { labels: newLabels }),
+					})
+				: await apiClient.updateDoc(
+						identity,
+						{ ...input, expectedRevision: changes?.expectedRevision ?? record?.revision },
+						kind,
+					);
 			// The watcher can report the same change before the request returns. A GET started
 			// before this response does not supersede the server's answer to the write.
 			if (mounted.current) {
-				revision.current++;
+				latestRead.current++;
 				onLoaded(updated);
 				setReadError(null);
 				if (finishEditing) {
@@ -204,9 +277,52 @@ function DocumentSession({
 					if (creating || (updated.kind !== "file" && input.title && location.pathname !== next)) {
 						navigate(next, { replace: !creating, state: location.state });
 					}
+				} else {
+					// The labels are part of the file, so typed text now belongs to the version with the new labels.
+					setChanges((current) =>
+						current?.expectedRevision ? { ...current, expectedRevision: updated.revision } : current,
+					);
 				}
 			}
 			await onRefreshData();
+		} catch (error) {
+			if (mounted.current) {
+				setSaveError(error instanceof Error ? error.message : String(error));
+				// Read the changed file now instead of waiting for the live update.
+				if (isRecordChangedError(error)) setRetry((count) => count + 1);
+			}
+		} finally {
+			writing.current = false;
+			if (mounted.current) setBusy(false);
+		}
+	}
+
+	function saveText() {
+		if (!trimmedTitle) {
+			setSaveError(t("docs.titleRequired"));
+			return;
+		}
+		if (!creating && Object.keys(input).length === 0) {
+			setChanges(null);
+			setSaveError("");
+			return;
+		}
+		if (input.clearContent && !window.confirm(t("docs.confirmClearContent"))) return;
+		void write(input, true);
+	}
+
+	async function adoptCurrentFile() {
+		if (!record || record.kind !== "file" || writing.current) return;
+		if (!window.confirm(t("docs.confirmAdopt", { title: record.title }))) return;
+		writing.current = true;
+		setBusy(true);
+		setSaveError("");
+		try {
+			const adopted = await apiClient.adoptDocumentFile(record.path);
+			await onRefreshData();
+			if (mounted.current) {
+				navigate(documentUrlPath(adopted), { replace: true, state: location.state });
+			}
 		} catch (error) {
 			if (mounted.current) setSaveError(error instanceof Error ? error.message : String(error));
 		} finally {
@@ -215,24 +331,45 @@ function DocumentSession({
 		}
 	}
 
-	function saveText() {
-		if (!title.trim()) {
-			setSaveError("Document title is required");
-			return;
+	async function moveToWorkspace() {
+		if (!record || record.kind === "file" || writing.current) return;
+		if (!window.confirm(t("docs.confirmMoveToWorkspace", { title: record.title }))) return;
+		writing.current = true;
+		setBusy(true);
+		setMoveError("");
+		try {
+			const moved = await apiClient.moveDocumentToWorkspace(record.id);
+			if (mounted.current) {
+				window.location.assign(`/workspace${documentUrlPath(moved)}`);
+			}
+		} catch (error) {
+			if (mounted.current) setMoveError(error instanceof Error ? error.message : String(error));
+		} finally {
+			writing.current = false;
+			if (mounted.current) setBusy(false);
 		}
-		const input: DocumentChanges = {};
-		if (changes?.title !== undefined && title.trim() !== record?.title) input.title = title.trim();
-		if (changes?.content !== undefined && content !== record?.rawContent) input.content = content;
-		if (changes?.path !== undefined && editingPath.trim() !== folder) input.path = editingPath.trim();
-		if (!creating && Object.keys(input).length === 0) {
-			setChanges(null);
-			setSaveError("");
-			return;
-		}
-		void write(input, true);
 	}
 
-	const reader = { id, index: APP_PAGES.documents, closeLabel: "Close document" };
+	async function demoteToProject(targetProjectId: string) {
+		if (!record || record.kind === "file" || writing.current) return;
+		writing.current = true;
+		setBusy(true);
+		setMoveError("");
+		try {
+			const result = await apiClient.demoteWorkspaceDocument(record.id, targetProjectId);
+			if (mounted.current) {
+				setDemoteOpen(false);
+				window.location.assign(`${projectPageBase(result.projectId)}${documentUrlPath(result.document)}`);
+			}
+		} catch (error) {
+			if (mounted.current) setMoveError(error instanceof Error ? error.message : String(error));
+		} finally {
+			writing.current = false;
+			if (mounted.current) setBusy(false);
+		}
+	}
+
+	const reader = { id, index: localizedAppPage(APP_PAGES.documents, t), closeLabel: t("docs.closeDoc") };
 	if (!creating && (!identity || readError)) {
 		const notFound = !identity || (readError instanceof ApiError && readError.status === 404);
 		return (
@@ -244,11 +381,11 @@ function DocumentSession({
 						<p role="alert">{notFound ? documentNotFoundMessage(identity || "doc-") : readError?.message}</p>
 						{!notFound && (
 							<button type="button" className={SECONDARY_BUTTON + " self-start"} onClick={() => setRetry(retry + 1)}>
-								Retry
+								{t("common.retry")}
 							</button>
 						)}
 						<Link className="self-start text-accent-text hover:underline focus-ring" to={APP_PAGES.documents.path}>
-							Back to Docs
+							{t("docs.backToDocs")}
 						</Link>
 					</>
 				)}
@@ -258,141 +395,177 @@ function DocumentSession({
 	if (!creating && (!record || !ready))
 		return (
 			<RecordReader {...reader}>
-				<p role="status">Loading document…</p>
+				<p role="status">{t("docs.loadingDoc")}</p>
 			</RecordReader>
 		);
 
+	const extraActions: MenuAction[] = [];
+	if (capabilities?.canAdopt && record?.kind === "file") {
+		extraActions.push({ label: t("docs.adoptFile"), onSelect: () => void adoptCurrentFile() });
+	}
+	if (workspace && projectId && !workspaceRecords && record && record.kind !== "file" && capabilities?.canEdit) {
+		extraActions.push({ label: t("docs.moveToWorkspace"), onSelect: () => void moveToWorkspace() });
+	}
+	if (
+		workspace &&
+		workspaceRecords &&
+		!projectId &&
+		record &&
+		record.kind !== "file" &&
+		capabilities?.canEdit &&
+		demoteProjects.length > 0
+	) {
+		extraActions.push({
+			label: t("docs.moveToProject"),
+			onSelect: () => {
+				setMoveError("");
+				setDemoteOpen(true);
+			},
+		});
+	}
+
 	const actions = editing ? (
 		<>
-			<button
-				type="button"
-				className={SECONDARY_BUTTON}
+			<Button
+				variant="secondary"
 				disabled={busy}
 				onClick={() => {
+					if (!mayDiscard()) return;
 					setSaveError("");
 					if (creating) navigate(APP_PAGES.documents.path);
 					else setChanges(null);
 				}}
 			>
-				Cancel
-			</button>
-			<button type="button" className={PRIMARY_BUTTON} disabled={busy} onClick={saveText}>
-				{creating ? "Create" : "Save"}
-			</button>
+				{t("common.cancel")}
+			</Button>
+			<Button variant="primary" loading={busy} disabled={!trimmedTitle || outdated} onClick={saveText}>
+				{creating ? t("common.create") : t("common.save")}
+			</Button>
 		</>
-	) : writable && record ? (
-		<RecordReadActions
-			onEdit={() => setChanges({})}
-			onOpenInEditor={() => void editor.open(() => apiClient.openDocumentInEditor(identity, kind))}
-			openingEditor={editor.pending}
-			onArchive={record.kind === "file" ? undefined : archive.archive}
-			archiveDisabled={archive.isArchiving || busy}
+	) : capabilities && (capabilities.canRestore || capabilities.canDelete) ? (
+		<ArchivedRecordActions
+			canRestore={capabilities.canRestore}
+			canDelete={capabilities.canDelete}
+			disabled={archivedLifecycle.isMutating || busy}
+			onRestore={() => void archivedLifecycle.restore()}
+			onDelete={() => void archivedLifecycle.deleteRecord()}
 		/>
+	) : writable && record ? (
+		<>
+			{capabilities?.canAdopt && record.kind === "file" && (
+				<Button variant="secondary" loading={busy} onClick={() => void adoptCurrentFile()}>
+					{t("docs.adoptFile")}
+				</Button>
+			)}
+			<RecordReadActions
+				onEdit={() => setChanges({})}
+				extraActions={extraActions}
+				onOpenInEditor={() => void editor.open(() => apiClient.openDocumentInEditor(identity, kind))}
+				openingEditor={editor.pending}
+				onArchive={capabilities?.canArchive ? archive.archive : undefined}
+				archiveDisabled={archive.isArchiving || busy}
+			/>
+		</>
 	) : null;
 
 	const managedProperties = (
 		<RecordProperties>
-			<dt>Type</dt>
+			<dt>{t("common.labels")}</dt>
 			<dd>
-				{creating ? (
-					<select
-						aria-label="Type"
-						className={FIELD_CLASS}
-						value={newType}
-						onChange={(event) => setNewType(event.target.value as DocumentType)}
-					>
-						{DOCUMENT_TYPE_VALUES.map((value) => (
-							<option key={value} value={value}>
-								{value}
-							</option>
-						))}
-					</select>
-				) : writable ? (
-					<PropertySelect
-						label="Type"
-						value={type}
-						disabled={busy || archive.isArchiving}
-						choices={(DOCUMENT_TYPE_VALUES.includes(type) ? DOCUMENT_TYPE_VALUES : [type, ...DOCUMENT_TYPE_VALUES]).map(
-							(value) => ({ value, label: value }),
-						)}
+				{canEditMetadata ? (
+					<ChipInput
+						label={t("common.labels")}
+						name="document-labels"
+						placeholder={labels.length ? "" : t("common.none")}
+						value={labels}
+						suggestions={availableLabels}
+						disabled={busy || archive.isArchiving || outdated}
 						onChange={(next) => {
-							if (next !== type) void write({ type: next as DocumentType }, false);
+							if (creating) setNewLabels(next);
+							else void write({ labels: next }, false);
 						}}
-					>
-						<span className={TYPE_CLASS}>{type}</span>
-					</PropertySelect>
+					/>
+				) : labels.length ? (
+					labels.map((label) => (
+						<span key={label} className="rounded-chip bg-surface-2 px-1.5 text-xs">
+							{label}
+						</span>
+					))
 				) : (
-					<span className={TYPE_CLASS}>{type}</span>
+					t("common.none")
 				)}
 			</dd>
-			{!creating && (
-				<>
-					<dt>Tags</dt>
-					<dd>
-						{writable ? (
-							<ChipInput
-								label="Tags"
-								name="document-tags"
-								placeholder={tags.length ? "" : "None"}
-								value={tags}
-								disabled={busy || archive.isArchiving}
-								onChange={(next) => void write({ tags: next }, false)}
-							/>
-						) : tags.length ? (
-							tags.map((tag) => (
-								<span key={tag} className="rounded-chip bg-surface-2 px-1.5 text-xs">
-									{tag}
-								</span>
-							))
-						) : (
-							"None"
-						)}
-					</dd>
-				</>
-			)}
-			<dt>Folder</dt>
+			<dt>{t("docs.folder")}</dt>
 			<dd>
-				{editing ? (
+				{editing && canEditMetadata ? (
 					<input
-						aria-label="Folder"
+						aria-label={t("docs.folder")}
 						className={FIELD_CLASS}
-						placeholder="Top level"
+						placeholder={t("docs.topLevel")}
 						value={editingPath}
-						onChange={(event) => setChanges({ ...changes, path: event.target.value })}
+						onChange={(event) => changeFields({ path: event.target.value })}
 					/>
 				) : (
-					<span className="font-mono text-xs wrap-anywhere">{folder || "Top level"}</span>
+					<span className="font-mono text-xs wrap-anywhere">{folder || t("docs.topLevel")}</span>
 				)}
 			</dd>
 		</RecordProperties>
 	);
 
-	const properties =
-		record?.kind === "file" ? (
-			<RecordProperties>
-				<dt>File</dt>
-				<dd className="font-mono text-xs wrap-anywhere">{record.path}</dd>
-			</RecordProperties>
-		) : (
-			managedProperties
-		);
+	const properties = (
+		<>
+			{record?.kind === "file" ? (
+				<RecordProperties>
+					<dt>{t("docs.file")}</dt>
+					<dd className="font-mono text-xs wrap-anywhere">{record.path}</dd>
+				</RecordProperties>
+			) : (
+				managedProperties
+			)}
+			{!editing && <RecordBacklinksSection referencedBy={record?.referencedBy} />}
+		</>
+	);
 
 	return (
-		<RecordReader {...reader} actions={actions} outlineKey={editing ? undefined : content} properties={properties}>
-			{archive.archiveError && (
-				<ArchiveRefusal message={archive.archiveError} onDismiss={archive.dismissArchiveError} />
-			)}
-			{editor.failure && <EditorFailureNotice failure={editor.failure} onDismiss={editor.dismiss} />}
-			{saveError && (
-				<p role="alert" className="rounded-control border border-blocked bg-blocked-bg p-3 text-sm text-blocked">
-					{saveError}
-				</p>
-			)}
+		<>
+			<RecordReader {...reader} actions={actions} outlineKey={editing ? undefined : content} properties={properties}>
+				{archive.archiveError && (
+					<ArchiveRefusal message={archive.archiveError} onDismiss={archive.dismissArchiveError} />
+				)}
+				{archivedLifecycle.lifecycleError && (
+					<ArchiveRefusal
+						message={archivedLifecycle.lifecycleError}
+						onDismiss={archivedLifecycle.dismissLifecycleError}
+					/>
+				)}
+				{moveError && !demoteOpen && (
+					<p role="alert" className="rounded-control border border-blocked bg-blocked-bg p-3 text-sm text-blocked">
+						{moveError}
+					</p>
+				)}
+				{editor.failure && <EditorFailureNotice failure={editor.failure} onDismiss={editor.dismiss} />}
+				{outdated && (
+					<div className="sticky top-3 z-10">
+						<NewerVersionNotice
+							message={t("docs.newerVersion")}
+							onRefresh={() => {
+								setChanges({});
+								setSaveError("");
+							}}
+						/>
+					</div>
+				)}
+				{saveError && !outdated && (
+					<p role="alert" className="rounded-control border border-blocked bg-blocked-bg p-3 text-sm text-blocked">
+						{saveError}
+					</p>
+				)}
 			{editing ? (
 				<RecordTitleField
+					autoFocus={creating}
 					value={title}
-					placeholder="Document title"
-					onChange={(value) => setChanges({ ...changes, title: value })}
+					placeholder={t("docs.titlePlaceholder")}
+					onChange={(value) => changeFields({ title: value })}
 				/>
 			) : (
 				<h1 className="record-title">{title}</h1>
@@ -400,16 +573,15 @@ function DocumentSession({
 			{record && (
 				<div className="record-meta">
 					<span className="wrap-anywhere">{record.kind === "file" ? record.path?.split("/").pop() : record.id}</span>
-					<span className={TYPE_CLASS}>{record.type}</span>
 					{record.archived && <ArchivedLabel />}
 					{(record.updatedDate || record.createdDate) && (
 						<span>
-							Updated <StoredDate value={record.updatedDate || record.createdDate} dateFormat={dateFormat} />
+							{t("common.updated")} <StoredDate value={record.updatedDate || record.createdDate} dateFormat={dateFormat} />
 						</span>
 					)}
 					{record.createdDate && (
 						<span>
-							Created <StoredDate value={record.createdDate} dateFormat={dateFormat} />
+							{t("common.created")} <StoredDate value={record.createdDate} dateFormat={dateFormat} />
 						</span>
 					)}
 				</div>
@@ -417,23 +589,37 @@ function DocumentSession({
 			{editing ? (
 				<MarkdownEditor
 					value={content}
-					onChange={(value) => setChanges({ ...changes, content: value })}
+					onChange={(value) => changeFields({ content: value })}
+					dirty={dirty}
 					height="65vh"
-					label="Document text"
-					placeholder="Write your documentation here…"
+					label={t("docs.bodyLabel")}
+					placeholder={t("docs.bodyPlaceholder")}
 				/>
 			) : (
 				<div className="record-markdown task-markdown" data-color-mode={theme} data-record-prose>
 					{content.trim() ? (
 						<MermaidMarkdown source={content} theme={theme} omitLeadingTitle={title} />
 					) : (
-						<p className="text-ink-3">No content yet.</p>
+						<p className="text-ink-3">{t("docs.noContentYet")}</p>
 					)}
 				</div>
 			)}
 			{savedTitle && (
-				<SuccessToast message={`Document "${savedTitle}" saved successfully!`} onDismiss={() => setSavedTitle("")} />
+				<SuccessToast message={t("docs.savedSuccess", { title: savedTitle })} onDismiss={() => setSavedTitle("")} />
 			)}
-		</RecordReader>
+			</RecordReader>
+			{record && record.kind !== "file" && (
+				<DemoteToProjectModal
+					isOpen={demoteOpen}
+					title={t("docs.moveToProject")}
+					projects={demoteProjects}
+					defaultProjectId={record.sourceProject}
+					busy={busy}
+					error={moveError}
+					onClose={() => setDemoteOpen(false)}
+					onConfirm={(targetId) => void demoteToProject(targetId)}
+				/>
+			)}
+		</>
 	);
 }

@@ -1,11 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, symlink, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { openWorkspaceRecords, promoteWorkspaceDecision } from "../core/workspace-records.ts";
+import {
+	demoteWorkspaceDecision,
+	demoteWorkspaceDocument,
+	openWorkspaceRecords,
+	promoteWorkspaceDecision,
+	promoteWorkspaceDocument,
+} from "../core/workspace-records.ts";
+import { FileSystem } from "../file-system/operations.ts";
+import { GitOperations } from "../git/operations.ts";
 import { findBacklogRoot } from "../utils/find-backlog-root.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
@@ -13,19 +20,19 @@ import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCl
 const cli = getTestCliPath();
 let root: string;
 let folder: string;
-let manifest: string;
 let project: Core;
+
 beforeEach(async () => {
 	root = await realpath(await createTestDirOutsideRepository("workspace-records"));
 	folder = join(root, "team");
-	manifest = join(folder, "backlog-workspace.yml");
 	await mkdir(folder);
 	const path = join(root, "api");
 	await mkdir(path);
 	project = new Core(path);
 	await initializeFilesystemTestProject(project, "API");
-	await writeFile(manifest, "projects:\n  api: {path: ../api}\n");
+	await writeFile(join(folder, "backlog.config.yml"), "projects:\n  - ../api\n");
 });
+
 afterEach(async () => {
 	await safeCleanup(root);
 });
@@ -39,38 +46,57 @@ async function run(cwd: string, ...args: string[]) {
 }
 
 describe("workspace-owned records", () => {
-	it("reads before initialization and keeps workspace docs out of project commands after saving", async () => {
-		expect(await run(folder, "workspace", "doc", "list", "--plain")).toContain("No docs");
-		expect(existsSync(join(folder, "backlog"))).toBe(false);
-		expect(await run(folder, "workspace", "doc", "create", "Shared notes")).toContain("doc-1");
-		await run(folder, "workspace", "doc", "update", "doc-1", "--content", "Applies across projects");
-		expect(await run(folder, "workspace", "doc", "view", "doc-1", "--plain")).toContain("Applies across projects");
+	it("does not return an ID already reused on another branch when demoting a record", async () => {
+		const cwd = project.fs.rootDir;
+		await $`git init -b main`.cwd(cwd).quiet();
+		await $`git config user.name Tester`.cwd(cwd).quiet();
+		await $`git config user.email test@example.com`.cwd(cwd).quiet();
+		const config = await project.fs.loadConfig();
+		if (!config) throw new Error("Missing config");
+		await project.fs.saveConfig({
+			...config,
+			filesystemOnly: false,
+			checkActiveBranches: true,
+			remoteOperations: false,
+		});
+		await $`git add .`.cwd(cwd).quiet();
+		await $`git commit -m initial`.cwd(cwd).quiet();
+		const doc = await project.createDocumentFromInput({ title: "Source note", content: "Keep this." });
+		const decision = await project.createDecisionFromInput({ title: "Source decision" });
+		const note = await promoteWorkspaceDocument(folder, "api", doc.id);
+		const choice = await promoteWorkspaceDecision(folder, "api", decision.id);
+		await $`git switch -c other`.cwd(cwd).quiet();
+		expect((await project.createDocumentFromInput({ title: "Different note", content: "New" })).id).toBe(doc.id);
+		expect((await project.createDecisionFromInput({ title: "Different choice" })).id).toBe(decision.id);
+		await $`git add .`.cwd(cwd).quiet();
+		await $`git commit -m replacements`.cwd(cwd).quiet();
+		await $`git switch main`.cwd(cwd).quiet();
+		const returned = await demoteWorkspaceDocument(folder, note.id);
+		const restored = await demoteWorkspaceDecision(folder, choice.id);
+		expect(returned.document.id).toBe("doc-2");
+		expect(restored.decision.id).toBe("decision-2");
+		expect((await project.getDocument(doc.id))?.title).toBe("Different note");
+		expect((await project.getDecision(decision.id))?.title).toBe("Different choice");
+	});
+
+	it("reads before initialization and keeps workspace docs separate from projects", async () => {
+		expect(await run(folder, "doc", "list", "--plain")).toContain("No docs");
+		expect(await run(folder, "doc", "create", "Shared notes", "-c", "Applies across projects")).toContain("doc-1");
+		expect(await run(folder, "doc", "view", "doc-1", "--plain")).toContain("Applies across projects");
 		expect(await findBacklogRoot(folder)).toBeNull();
-		expect(existsSync(join(folder, "backlog", "config.yml"))).toBe(false);
 		expect(await run(project.filesystem.rootDir, "doc", "list", "--plain")).toContain("No docs");
 		expect(await run(folder, "workspace", "list", "--plain")).toContain("API (api)");
 	});
-	it.each([".backlog", "knowledge/shared"])("stores records in the manifest-relative %s folder", async (path) => {
-		await writeFile(manifest, `backlog_directory: ${path}\nprojects: {}\n`);
-		await run(root, "workspace", "decision", "create", "Use UTC", "--file", manifest);
-		await run(
-			root,
-			"workspace",
-			"decision",
-			"edit",
-			"decision-1",
-			"--decision",
-			"Use UTC everywhere",
-			"--file",
-			manifest,
-		);
-		expect(await readFile(join(folder, path, "decisions", "decision-1 - Use-UTC.md"), "utf8")).toContain(
-			"Use UTC everywhere",
-		);
-		expect(existsSync(join(root, "backlog"))).toBe(false);
+
+	it.each([".backlog", "knowledge/shared"])("stores records in the configured %s folder", async (path) => {
+		await writeFile(join(folder, "backlog.config.yml"), `backlog_directory: ${path}\nprojects:\n  - ../api\n`);
+		await run(folder, "decision", "create", "Use UTC");
+		await run(folder, "decision", "edit", "decision-1", "--decision", "Use UTC everywhere");
+		expect(await readFile(join(folder, path, "decisions", "Use-UTC.md"), "utf8")).toContain("Use UTC everywhere");
 	});
-	it("moves a single project decision, retaining its Markdown and preventing ID collisions", async () => {
-		const workspace = await openWorkspaceRecords(manifest);
+
+	it("promotes and demotes a project decision atomically, retaining its Markdown and preventing ID collisions", async () => {
+		const workspace = await openWorkspaceRecords(folder);
 		const own = await workspace.createDecisionFromInput({ title: "Existing workspace choice" });
 		const source = await project.createDecisionFromInput({
 			title: "Keep timestamps in UTC",
@@ -85,7 +111,7 @@ describe("workspace-owned records", () => {
 			(await readFile(file, "utf8")).replace("---\n", "---\nreviewed_by: alex # keep this\n") +
 			"\n## Evidence\n\nA custom section.\n";
 		await writeFile(file, original);
-		expect(await run(folder, "workspace", "decision", "promote", "api", source.id)).toContain("decision-2");
+		expect(await run(folder, "decision", "promote", source.id, "--project", "api")).toContain("decision-2");
 		expect(await project.getDecision(source.id)).toBeNull();
 		expect(await workspace.getDecision(own.id)).toMatchObject({ title: own.title });
 		const moved = await workspace.getDecision("decision-2");
@@ -99,34 +125,290 @@ describe("workspace-owned records", () => {
 		if (!moved) throw new Error("Moved decision is missing");
 		const stored = await readFile(workspace.filesystem.contentRecordFilePath("decision", moved), "utf8");
 		expect(stored).toContain("reviewed_by: alex # keep this");
-		await expect(promoteWorkspaceDecision(manifest, "api", source.id)).rejects.toThrow("No active decision");
+		await expect(promoteWorkspaceDecision(folder, "api", source.id)).rejects.toThrow("No active decision");
 		expect((await workspace.listDecisions()).length).toBe(2);
+
+		// Demoting without --project returns decision-2 to its recorded source_project (api).
+		expect(await run(folder, "decision", "demote", "decision-2")).toContain("api/");
+		expect(await workspace.getDecision("decision-2")).toBeNull();
+		const restored = (await project.listDecisions())[0];
+		expect(restored).toMatchObject({
+			title: source.title,
+			status: source.status,
+			rawContent: expect.stringContaining("## Evidence"),
+		});
+
+		// A workspace-native decision with no source_project requires --project <project> on demote.
+		const missingTarget = await $`bun ${cli} decision demote ${own.id}`
+			.cwd(folder)
+			.env({ ...process.env, BACKLOG_CWD: folder })
+			.quiet()
+			.nothrow();
+		expect(missingTarget.exitCode).toBe(1);
+		expect(missingTarget.stderr.toString()).toContain("--project");
+
+		expect(await run(folder, "decision", "demote", own.id, "--project", "api")).toContain("api/");
+		expect(await workspace.getDecision(own.id)).toBeNull();
+		expect((await project.listDecisions()).map((d) => d.title)).toContain("Existing workspace choice");
 	});
-	it("rejects shared project storage and a changed project selection before moving anything", async () => {
+
+	it("rejects a changed subproject path before moving anything", async () => {
 		const source = await project.createDecisionFromInput({ title: "Private choice" });
-		await expect(promoteWorkspaceDecision(manifest, "api", source.id, join(root, "other"))).rejects.toThrow(
+		await expect(promoteWorkspaceDecision(folder, "api", source.id, join(root, "other"))).rejects.toThrow(
 			"different checkout",
 		);
-		await writeFile(manifest, "projects:\n  collision: {path: .}\n");
-		await initializeFilesystemTestProject(new Core(folder), "Colocated project");
-		await expect(openWorkspaceRecords(manifest)).rejects.toThrow("overlap");
 		expect(await project.getDecision(source.id)).toMatchObject({ title: "Private choice" });
 	});
-	it("keeps a config-only project from switching its data folder after a workspace write", async () => {
-		await writeFile(join(folder, "backlog.config.yml"), "project_name: Independent\n");
-		await expect(openWorkspaceRecords(manifest)).rejects.toThrow("overlap");
-		expect(existsSync(join(folder, "backlog"))).toBe(false);
+
+	it("keeps task, draft and Markdown links attached across moves and number reuse", async () => {
+		const shared = await openWorkspaceRecords(folder);
+		await shared.createDocumentFromInput({ title: "Shared index", content: "Own doc-1" });
+		await shared.createDecisionFromInput({ title: "Existing rule" });
+		const choice = await project.createDecisionFromInput({ title: "UTC", decision: "Follow doc-1." });
+		const doc = await project.createDocumentFromInput({ title: "Export guide", content: "Follow decision-1." });
+		const stored = await project.getDocument(doc.id);
+		if (!stored) throw new Error("Missing export guide");
+		const path = project.fs.contentRecordProjectPath("document", stored);
+		const link = "https://example.org/doc-1";
+		const examples =
+			"`doc-1`, https://example.org/?ref=doc-1, https://example.org/path#doc-1 and https://example.org/?decision=decision-1, doc-1/file.md and mailto:doc-1@example.org";
+		const { task } = await project.createTaskFromInput({
+			title: "Export orders",
+			description: `See #Doc-001 and decision-01. Preserve ${examples}`,
+			documentation: [`./${path}#export`, link],
+			decisions: [choice.id],
+		});
+		const history = await project.createTaskFromInput({ title: "Past exports", documentation: [doc.id] });
+		await project.archiveTask(history.task.id);
+		await run(folder, "--project", "api", "draft", "create", "Future exports");
+		await run(folder, "--project", "api", "draft", "edit", "draft-1", "--doc", doc.id, "--decision", choice.id);
+		const move = await promoteWorkspaceDocument(folder, "api", doc.id);
+		expect((await project.fs.loadTask(task.id))?.documentation).toEqual([`.::${move.id}#export`, link]);
+		expect(move.rawContent).toContain("api::decision-1");
+		const rule = await promoteWorkspaceDecision(folder, "api", choice.id);
+		expect((await shared.getDocument(move.id))?.rawContent).toContain("Follow decision-2.");
+		expect(rule.rawContent).toContain("Follow doc-2.");
+		await project.createDocumentFromInput({ title: "Password guide", content: "Other" });
+		await project.createDecisionFromInput({ title: "Password rule" });
+		const view = async () => JSON.parse(await run(folder, "--project", "api", "task", "view", task.id, "--json")).task;
+		expect(await view()).toMatchObject({
+			decisions: [".::decision-2"],
+			resolvedDecisions: [{ title: "UTC" }],
+			resolvedDocuments: [{ title: "Export guide" }],
+			description: `See #.::doc-2 and .::decision-2. Preserve ${examples}`,
+		});
+		expect((await shared.getDocumentDetail(move.id))?.referencedBy.tasks).toMatchObject([
+			{ id: `api::${task.id}`, relation: "explicit" },
+		]);
+		expect((await shared.getDocument("doc-1"))?.rawContent).toBe("Own doc-1");
+		expect((await project.fs.listDrafts())[0]).toMatchObject({
+			documentation: [".::doc-2"],
+			decisions: [".::decision-2"],
+		});
+		expect((await project.fs.listArchivedTasks())[0]?.documentation).toEqual([".::doc-2"]);
+
+		const sharedTask = await shared.createTaskFromInput({
+			title: "All exports",
+			documentation: [move.id],
+			decisions: [rule.id],
+		});
+		await demoteWorkspaceDecision(folder, rule.id);
+		await demoteWorkspaceDocument(folder, move.id);
+		expect(await view()).toMatchObject({
+			documentation: ["doc-2#export", link],
+			decisions: ["decision-2"],
+			resolvedDecisions: [{ title: "UTC" }],
+			resolvedDocuments: [{ title: "Export guide" }],
+		});
+		expect(await shared.fs.loadTask(sharedTask.task.id)).toMatchObject({
+			documentation: ["api::doc-2"],
+			decisions: ["api::decision-2"],
+		});
+		expect((await project.getDocument("doc-2"))?.rawContent).toContain("Follow decision-2.");
 	});
-	it("refuses a workspace records folder linked into a project", async () => {
-		await mkdir(join(folder, "backlog"));
-		await symlink(project.filesystem.decisionsDir, join(folder, "backlog", "decisions"), "junction");
-		await expect(openWorkspaceRecords(manifest)).rejects.toThrow("overlap");
-		expect(await project.listDecisions()).toHaveLength(0);
+
+	it("distinguishes project file references from documentation paths relative to docs", async () => {
+		const doc = await project.createDocumentFromInput({ title: "Guide", content: "Local" });
+		const source = await project.getDocument(doc.id);
+		if (!source) throw new Error("Missing guide");
+		await rename(project.fs.contentRecordFilePath("document", source), join(project.fs.docsDir, "README.md"));
+		const { task: readme } = await project.createTaskFromInput({ title: "Edit root", references: ["README.md"] });
+		const { task } = await project.createTaskFromInput({
+			title: "Edit guide",
+			references: ["./README.md", "backlog/docs/README.md#api"],
+			documentation: ["README.md"],
+		});
+		const links = (await project.getDocumentDetail(doc.id))?.referencedBy.tasks;
+		expect(links?.map((link) => link.id)).toEqual([task.id]);
+		const moved = await promoteWorkspaceDocument(folder, "api", doc.id);
+		expect((await project.fs.loadTask(readme.id))?.references).toEqual(["README.md"]);
+		expect(await project.fs.loadTask(task.id)).toMatchObject({
+			references: ["./README.md", `.::${moved.id}#api`],
+			documentation: [`.::${moved.id}`],
+		});
 	});
+
+	it("commits the changed links on retry without including unrelated staged edits", async () => {
+		const doc = await project.createDocumentFromInput({ title: "Guide", content: "Local" });
+		const { task } = await project.createTaskFromInput({ title: "Edit guide", documentation: [doc.id] });
+		const config = await project.fs.loadConfig();
+		const path = (await project.fs.loadTask(task.id))?.filePath;
+		if (!config || !path) throw new Error("Missing project or task");
+		await project.fs.saveConfig({ ...config, filesystemOnly: false, autoCommit: true });
+		const cwd = project.fs.rootDir;
+		await $`git init -q`.cwd(cwd).quiet();
+		await $`git config user.name test`.cwd(cwd).quiet();
+		await $`git config user.email test@example.com`.cwd(cwd).quiet();
+		await $`git add backlog`.cwd(cwd).quiet();
+		await $`git -c commit.gpgsign=false commit -qm initial`.cwd(cwd).quiet();
+		await writeFile(join(cwd, "unrelated.md"), "Unrelated");
+		await $`git add unrelated.md`.cwd(cwd).quiet();
+		const fail = spyOn(GitOperations.prototype, "commitFiles").mockRejectedValueOnce(new Error("Cannot commit"));
+		try {
+			await expect(promoteWorkspaceDocument(folder, "api", doc.id)).rejects.toThrow("Retry");
+		} finally {
+			fail.mockRestore();
+		}
+		const moved = await promoteWorkspaceDocument(folder, "api", doc.id);
+		const committed = await $`git show ${`HEAD:${relative(cwd, path)}`}`.cwd(cwd).text();
+		expect(committed).toContain(`.::${moved.id}`);
+		expect((await $`git diff --cached --name-only`.cwd(cwd).text()).trim()).toBe("unrelated.md");
+	});
+
+	it("keeps local links separate when the destination is a different project", async () => {
+		const other = new Core(join(root, "store"));
+		await mkdir(other.fs.rootDir);
+		await initializeFilesystemTestProject(other, "Store");
+		await writeFile(join(folder, "backlog.config.yml"), "projects:\n  - ../api\n  - ../store\n");
+		const doc = await project.createDocumentFromInput({ title: "Guide", content: "Use decision-1" });
+		await other.createDocumentFromInput({ title: "A local guide", content: "See doc-1" });
+		const { task } = await other.createTaskFromInput({
+			title: "Deploy",
+			references: ["doc-1", "api::doc-1"],
+			description: "Compare doc-1 and api::doc-1. Keep `api::doc-1` and [doc-1](https://example.org/doc-1).",
+		});
+		const hidden = join(project.fs.docsDir, "instructions.md");
+		const excluded = "---\nexclude-from-backlog: true\n---\nSee doc-1.";
+		await writeFile(hidden, excluded);
+		const workspace = await openWorkspaceRecords(folder);
+		const promoted = await promoteWorkspaceDocument(folder, "api", doc.id);
+		expect((await workspace.getDocumentDetail(promoted.id))?.referencedBy.tasks).toMatchObject([
+			{ id: `store::${task.id}`, relation: "explicit" },
+		]);
+		const result = await demoteWorkspaceDocument(folder, promoted.id, "store");
+		expect(result.document.id).toBe("doc-2");
+		expect(await other.fs.loadTask(task.id)).toMatchObject({
+			references: ["doc-1", "doc-2"],
+			description: "Compare doc-1 and doc-2. Keep `api::doc-1` and [doc-1](https://example.org/doc-1).",
+		});
+		expect((await other.getDocument("doc-2"))?.rawContent).toContain("Use api::decision-1");
+		expect(await readFile(hidden, "utf8")).toBe(excluded);
+	});
+
+	it("removes a deleted project decision from the other projects that name it with its project", async () => {
+		const other = new Core(join(root, "store"));
+		await mkdir(other.fs.rootDir);
+		await initializeFilesystemTestProject(other, "Store");
+		await writeFile(join(folder, "backlog.config.yml"), "projects:\n  - ../api\n  - ../store\n");
+		const decision = await project.createDecisionFromInput({ title: "Use UTC" });
+		await other.createDecisionFromInput({ title: "A local rule" });
+		const { task } = await other.createTaskFromInput({
+			title: "Deploy",
+			description: "Follow api::decision-1.",
+			decisions: ["decision-1", "api::decision-1"],
+			references: ["api::decision-1#why"],
+		});
+		const workspace = await openWorkspaceRecords(folder);
+		const { task: plan } = await workspace.createTaskFromInput({ title: "Plan", decisions: ["api::decision-1"] });
+		await run(folder, "--project", "api", "decision", "archive", decision.id);
+
+		const output = await run(folder, "--project", "api", "decision", "delete", decision.id);
+
+		expect(output).toBe(
+			"Deleted decision decision-1\nRemoved references to decision-1 from .::TASK-1, store::TASK-1\n",
+		);
+		expect(await other.fs.loadTask(task.id)).toMatchObject({
+			description: "Follow api::decision-1.",
+			decisions: ["decision-1"],
+			references: [],
+		});
+		expect((await workspace.fs.loadTask(plan.id))?.decisions).toEqual([]);
+	});
+
+	it("leaves all records in place if a linked task is being edited", async () => {
+		const doc = await project.createDocumentFromInput({ title: "Guide", content: "Instructions" });
+		const first = await project.createTaskFromInput({ title: "Update", documentation: [doc.id] });
+		const next = await project.createTaskFromInput({ title: "Check", documentation: [doc.id] });
+		const locked = await project.fs.loadTask(next.task.id);
+		if (!locked) throw new Error("Missing task");
+		await project.fs.withTaskLock(locked, async () => {
+			await expect(promoteWorkspaceDocument(folder, "api", doc.id)).rejects.toThrow();
+		});
+		expect((await project.fs.loadTask(first.task.id))?.documentation).toEqual([doc.id]);
+		expect(await project.getDocument(doc.id)).toBeTruthy();
+		expect(await (await openWorkspaceRecords(folder)).listDocuments()).toHaveLength(0);
+	});
+
+	it.each(["before writing", "during rollback", "before source removal"])(
+		"protects concurrent edits %s",
+		async (conflict) => {
+			const doc = await project.createDocumentFromInput({ title: "Guide", content: "Instructions" });
+			const first = await project.createTaskFromInput({ title: "Update", documentation: [doc.id] });
+			const second = await project.createTaskFromInput({ title: "Prepare", documentation: [doc.id] });
+			const last = await project.createTaskFromInput({ title: "Check", documentation: [doc.id] });
+			const secondPath = (await project.fs.loadTask(second.task.id))?.filePath;
+			if (!secondPath) throw new Error("Missing task file");
+			const previous = await readFile(secondPath, "utf8");
+			const original = FileSystem.prototype.writeRecordIfUnchanged;
+			const write = spyOn(FileSystem.prototype, "writeRecordIfUnchanged").mockImplementation(async function (
+				this: FileSystem,
+				path,
+				before,
+				after,
+				id,
+			) {
+				// A text editor can change a file outside Backlog's locks, even after its link was updated.
+				if (id === last.task.id && after.includes(".::doc-1")) {
+					if (conflict === "before source removal") {
+						await writeFile(secondPath, `${previous}\nSeparate edit\n`);
+					} else {
+						await writeFile(path, `${before}\nConcurrent notes\n`);
+						if (conflict === "during rollback") {
+							await writeFile(secondPath, `${await readFile(secondPath, "utf8")}\nSeparate edit\n`);
+						}
+					}
+				}
+				return original.call(this, path, before, after, id);
+			});
+			try {
+				const move = promoteWorkspaceDocument(folder, "api", doc.id);
+				if (conflict !== "before writing") await expect(move).rejects.toThrow("both copies");
+				else await expect(move).rejects.toThrow();
+			} finally {
+				write.mockRestore();
+			}
+			expect((await project.fs.loadTask(first.task.id))?.documentation).toEqual([doc.id]);
+			const lastTask = await project.fs.loadTask(last.task.id);
+			expect(lastTask?.documentation).toEqual([doc.id]);
+			if (conflict !== "before source removal") expect(lastTask?.rawContent).toContain("Concurrent notes");
+			expect(await project.getDocument(doc.id)).toBeTruthy();
+			const destination = await (await openWorkspaceRecords(folder)).listDocuments();
+			if (conflict !== "before writing") {
+				const edited = await project.fs.loadTask(second.task.id);
+				expect(edited?.rawContent).toContain("Separate edit");
+				expect(edited?.documentation).toEqual([conflict === "during rollback" ? ".::doc-1" : doc.id]);
+				expect(destination.map((item) => item.title)).toEqual(["Guide"]);
+			} else {
+				expect((await project.fs.loadTask(second.task.id))?.documentation).toEqual([doc.id]);
+				expect(destination).toHaveLength(0);
+			}
+		},
+	);
+
 	it.each([true, false])(
 		"finishes an interrupted promotion without allocating a second ID (source still present: %s)",
 		async (sourcePresent) => {
-			const workspace = await openWorkspaceRecords(manifest);
+			const workspace = await openWorkspaceRecords(folder);
 			const created = await project.createDecisionFromInput({ title: "Use UTC" });
 			const source = await project.getDecision(created.id);
 			if (!source) throw new Error("Missing decision fixture");
@@ -156,7 +438,7 @@ describe("workspace-owned records", () => {
 				await $`git -c commit.gpgsign=false commit -qm initial`.cwd(cwd).quiet();
 				await unlink(from);
 			}
-			expect(await promoteWorkspaceDecision(manifest, "api", source.id)).toMatchObject({
+			expect(await promoteWorkspaceDecision(folder, "api", source.id)).toMatchObject({
 				id: "decision-7",
 				sourceDecisionId: source.id,
 			});
@@ -167,6 +449,7 @@ describe("workspace-owned records", () => {
 				expect(await $`git status --porcelain -- ${from}`.cwd(project.filesystem.rootDir).text()).toBe("");
 		},
 	);
+
 	it("waits for the project answer to finish linking before moving its decision", async () => {
 		const { task } = await project.createTaskFromInput({ title: "Export dates" });
 		const local = { includeCrossBranch: false };
@@ -190,40 +473,29 @@ describe("workspace-owned records", () => {
 			...linked,
 			questions: [{ ...question, decisionId: undefined, pendingDecisionId: source.id }],
 		});
-		await expect(promoteWorkspaceDecision(manifest, "api", source.id)).rejects.toThrow("Finish promoting");
-		expect(await (await openWorkspaceRecords(manifest)).listDecisions()).toHaveLength(0);
+		await expect(promoteWorkspaceDecision(folder, "api", source.id)).rejects.toThrow("Finish promoting");
+		expect(await (await openWorkspaceRecords(folder)).listDecisions()).toHaveLength(0);
 		await project.promoteTaskAnswer(task.id, 1);
-		expect(await promoteWorkspaceDecision(manifest, "api", source.id)).toMatchObject({
+		expect(await promoteWorkspaceDecision(folder, "api", source.id)).toMatchObject({
 			sourceQuestion: { taskId: task.id, index: 1 },
 			sourceDecisionId: source.id,
 			sourceProject: "api",
 		});
-	});
-	it("keeps incoming project replacements from pointing to a reused ID", async () => {
-		const older = await project.createDecisionFromInput({ title: "Original" });
-		const newer = await project.createDecisionFromInput({ title: "Replacement" });
-		await project.updateDecisionFromInput(older.id, { supersededBy: newer.id });
-		await expect(promoteWorkspaceDecision(manifest, "api", newer.id)).rejects.toThrow(
-			`Project decision ${older.id} names ${newer.id}`,
-		);
-		expect(await project.getDecision(newer.id)).toMatchObject({ title: "Replacement" });
-		const otherFolder = join(root, "client");
-		const otherManifest = join(otherFolder, "backlog-workspace.yml");
-		await mkdir(otherFolder);
-		await writeFile(otherManifest, "projects:\n  api: {path: ../api}\n");
-		await expect(promoteWorkspaceDecision(manifest, "api", older.id)).rejects.toThrow("superseded-by");
-		await project.archiveContentRecord("decision", older.id);
-		await expect(promoteWorkspaceDecision(otherManifest, "api", "DECISION-0002")).rejects.toThrow("Restore");
-		expect(await (await openWorkspaceRecords(manifest)).listDecisions()).toHaveLength(0);
-		expect(await (await openWorkspaceRecords(otherManifest)).listDecisions()).toHaveLength(0);
-
-		await run(project.filesystem.rootDir, "decision", "restore", older.id);
-		await run(project.filesystem.rootDir, "decision", "edit", older.id, "--superseded-by", "");
-		const moved = await promoteWorkspaceDecision(manifest, "api", older.id);
-		const replacement = await promoteWorkspaceDecision(manifest, "api", newer.id);
-		await run(folder, "workspace", "decision", "edit", moved.id, "--superseded-by", replacement.id);
-		expect(await (await openWorkspaceRecords(manifest)).getDecision(moved.id)).toMatchObject({
-			supersededBy: replacement.id,
+		async function linkedTask() {
+			const result = await run(folder, "--project", "api", "task", "view", task.id, "--json");
+			return JSON.parse(result).task;
+		}
+		expect((await linkedTask()).questions[0].decisionId).toBe(".::decision-1");
+		await project.createDecisionFromInput({ title: "A local decision with the old ID" });
+		expect(await run(folder, "--project", "api", "task", "promote-answer", task.id, "1")).toContain(".::decision-1");
+		const shared = await openWorkspaceRecords(folder);
+		expect((await shared.getDecisionForView("decision-1"))?.sourceQuestion).toMatchObject({
+			taskId: task.id,
+			index: 1,
 		});
+		const { decision } = await demoteWorkspaceDecision(folder, "decision-1");
+		expect(decision.id).toBe("decision-2");
+		expect((await linkedTask()).questions[0].decisionId).toBe("decision-2");
+		expect((await project.promoteTaskAnswer(task.id, 1)).title).toBe(source.title);
 	});
 });

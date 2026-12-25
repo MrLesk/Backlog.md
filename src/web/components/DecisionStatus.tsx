@@ -1,22 +1,27 @@
 import { type Ref, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { type TranslateFn, useI18n } from "../contexts/I18nContext";
+import type { TranslationKey } from "../i18n";
+import type { ProjectRecordScope } from "../lib/api";
 import { createRecordUrlPath } from "../utils/urlHelpers";
-import PropertySelect from "./PropertySelect";
+import { RecordIndexLink, RecordLink } from "./RecordProjects";
+import SelectPopover from "./ui/SelectPopover";
 
-const standardStatuses = new Map([
-	["proposed", { label: "Proposed", badge: "border-you/30 bg-you-bg text-you" }],
-	["accepted", { label: "Accepted", badge: "border-line bg-surface-2 text-ink" }],
-	["rejected", { label: "Rejected", badge: "border-transparent bg-blocked-bg text-blocked" }],
-	["superseded", { label: "Superseded", badge: "border-dashed border-line bg-surface text-ink-3" }],
+const standardStatuses = new Map<string, { label: string; labelKey: TranslationKey; badge: string }>([
+	["proposed", { label: "Proposed", labelKey: "decisions.statusProposed", badge: "border-you/30 bg-you-bg text-you" }],
+	["accepted", { label: "Accepted", labelKey: "decisions.statusAccepted", badge: "border-line bg-surface-2 text-ink" }],
+	["rejected", { label: "Rejected", labelKey: "decisions.statusRejected", badge: "border-transparent bg-blocked-bg text-blocked" }],
+	["superseded", { label: "Superseded", labelKey: "decisions.statusSuperseded", badge: "border-dashed border-line bg-surface text-ink-3" }],
 ]);
 
 export function isStandardDecisionStatus(status: string): boolean {
 	return standardStatuses.has(status.toLowerCase());
 }
 
-export function decisionStatusLabel(status: string): string {
-	return standardStatuses.get(status)?.label ?? status;
+export function decisionStatusLabel(status: string, t?: TranslateFn): string {
+	const entry = standardStatuses.get(status.toLowerCase());
+	if (!entry) return status;
+	return t ? t(entry.labelKey) : entry.label;
 }
 
 /**
@@ -67,13 +72,14 @@ interface DecisionStatusSelectProps {
 	saving?: boolean;
 	describedBy?: string;
 	invalid?: boolean;
-	ref?: Ref<HTMLSelectElement>;
+	ref?: Ref<HTMLButtonElement>;
 }
 
-/**
- * The Status control of the decision page, the same while reading and editing: the status's badge over a native select
- * of the configured statuses by label (PropertySelect).
- */
+function statusBadgeClass(status: string): string {
+	const colors = standardStatuses.get(status.toLowerCase())?.badge ?? "border-line text-ink-2";
+	return `inline-flex items-center gap-1.5 rounded-[7px] border px-[9px] text-xs font-medium ${colors}`;
+}
+
 export function DecisionStatusSelect({
 	stored,
 	value = stored,
@@ -86,25 +92,28 @@ export function DecisionStatusSelect({
 	ref,
 }: DecisionStatusSelectProps) {
 	const { workspaceRecords } = useBrowserAccess();
-	const defaultLabel = workspaceRecords ? "Workspace default" : "Project default";
-	const choiceLabel = (status: string) => (status ? decisionStatusLabel(status) : defaultLabel);
+	const { t } = useI18n();
+	const defaultLabel = workspaceRecords ? t("decisions.workspaceDefault") : t("decisions.projectDefault");
+	const choiceLabel = (status: string) => (status ? decisionStatusLabel(status, t) : defaultLabel);
 	// Listed once, in its configured spelling when the configuration has it.
 	const storedChoice = configuredDecisionStatus(stored, statuses);
 	const choices = statuses.includes(storedChoice) ? statuses : [storedChoice, ...statuses];
 	return (
 		<>
-			<PropertySelect
+			<SelectPopover
 				ref={ref}
-				label="Decision status"
+				label={t("decisions.decisionStatus")}
 				value={configuredDecisionStatus(value, statuses)}
 				choices={choices.map((status) => ({ value: status, label: choiceLabel(status) }))}
 				onChange={onChange}
 				saving={saving}
 				describedBy={describedBy}
 				invalid={invalid}
+				showCaret
+				triggerClassName={`${statusBadgeClass(value)} min-h-[26px] min-w-0 text-left hover:border-ink-3 focus-ring aria-disabled:opacity-60 [&>svg]:text-current`}
 			>
-				<DecisionStatusBadge status={value} label={choiceLabel(value)} caret />
-			</PropertySelect>
+				<span className="min-w-0 wrap-anywhere">{choiceLabel(value)}</span>
+			</SelectPopover>
 			{loadError && (
 				<p role="alert" className="basis-full text-xs text-blocked">
 					{loadError}
@@ -114,48 +123,16 @@ export function DecisionStatusSelect({
 	);
 }
 
-/**
- * With a caret, the badge is the face of the Status control that changes the status. It is then as tall as the other
- * faces of property fields (20px), so the field's frame keeps a gap around it on hover and focus. A label replaces the
- * status's own only on the choice that has no status, a new decision's default.
- */
-export function DecisionStatusBadge({
-	status,
-	label = decisionStatusLabel(status),
-	caret = false,
-}: {
-	status: string;
-	label?: string;
-	caret?: boolean;
-}) {
-	const badge = standardStatuses.get(status.toLowerCase())?.badge ?? "border-line text-ink-2";
-	return (
-		<span
-			className={`inline-flex ${caret ? "min-h-5" : "min-h-6"} items-center gap-1.5 rounded-[7px] border px-[9px] text-xs font-medium ${badge}`}
-		>
-			{label}
-			{caret && (
-				<svg
-					viewBox="0 0 16 16"
-					className="size-3.5 shrink-0"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.5"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<path d="m4 6 4 4 4-4" />
-				</svg>
-			)}
-		</span>
-	);
+export function DecisionStatusBadge({ status }: { status: string }) {
+	const { t } = useI18n();
+	return <span className={`${statusBadgeClass(status)} min-h-6`}>{decisionStatusLabel(status, t)}</span>;
 }
 
 /** The small shapes distinguish the four standard decision statuses even when the label column does not fit. */
 export function DecisionStatusMark({ status }: { status: string }) {
+	const { t } = useI18n();
 	const kind = status.toLowerCase();
-	const label = kind === "proposed" ? "Proposed, waiting for a decision" : decisionStatusLabel(status);
+	const label = kind === "proposed" ? t("decisions.proposedWaiting") : decisionStatusLabel(status, t);
 	return (
 		<svg width="12" height="12" viewBox="0 0 12 12" fill="none" role="img" aria-label={label}>
 			<title>{label}</title>
@@ -185,14 +162,31 @@ export function DecisionStatusMark({ status }: { status: string }) {
 }
 
 /** The identity-only URL works for archived replacements that are no longer in the log. */
-export function ReplacementDecisionLink({ id, indexSearch }: { id: string; indexSearch?: string }) {
+export function ReplacementDecisionLink({
+	id,
+	indexSearch,
+	project,
+}: {
+	id: string;
+	indexSearch?: string;
+	project?: ProjectRecordScope;
+}) {
+	const className = "relative font-mono text-xs text-ink-2 underline-offset-2 hover:underline focus-ring";
+	if (!project) {
+		return (
+			<RecordLink base="/decisions" record={{ id, title: "" }} indexSearch={indexSearch} className={className}>
+				{id}
+			</RecordLink>
+		);
+	}
 	return (
-		<Link
-			className="relative font-mono text-xs text-ink-2 underline-offset-2 hover:underline focus-ring"
-			to={createRecordUrlPath("/decisions", { id, title: "" })}
-			state={{ indexSearch }}
+		<RecordIndexLink
+			project={project}
+			className={className}
+			path={createRecordUrlPath("/decisions", { id, title: "" })}
+			indexSearch={indexSearch}
 		>
 			{id}
-		</Link>
+		</RecordIndexLink>
 	);
 }

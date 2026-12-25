@@ -1,9 +1,8 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { basename, join, resolve } from "node:path";
+import { BACKLOG_DATA_VERSION } from "../src/constants/index.ts";
 
 const executablePath = process.argv[2];
 const expectedVersion = process.argv[3];
@@ -14,6 +13,7 @@ if (!executablePath || !expectedVersion) {
 
 const executable = resolve(executablePath);
 const operationTimeout = process.platform === "win32" ? 16000 : 8000;
+const webKitStartTimeout = 60000;
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) {
@@ -69,24 +69,6 @@ async function captureCleanupFailure(
 	} catch (error) {
 		cleanupFailures.push(new Error(label, { cause: error }));
 	}
-}
-
-function waitForTransportClose(transport: StdioClientTransport): Promise<void> {
-	if (transport.pid === null) {
-		return Promise.resolve();
-	}
-
-	const previousOnClose = transport.onclose;
-	return new Promise((resolveClose, reject) => {
-		transport.onclose = () => {
-			try {
-				previousOnClose?.();
-				resolveClose();
-			} catch (error) {
-				reject(error);
-			}
-		};
-	});
 }
 
 function withTimeout<T>(operation: Promise<T>, label: string, timeoutMs: number, details: () => string): Promise<T> {
@@ -217,8 +199,22 @@ function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
 	return fetch(url, { ...init, signal: AbortSignal.timeout(operationTimeout) });
 }
 
+async function assertTaskRendered(view: Bun.WebView, url: string, title: string): Promise<void> {
+	const waitForTitle = async () => {
+		await view.navigate(url);
+		// The static export also contains the title in a script before the app starts.
+		while (!(await view.evaluate<string>("document.body.innerText")).includes(title)) {
+			await sleep(50);
+		}
+	};
+	await withTimeout(waitForTitle(), `Rendering "${title}" at ${url}`, operationTimeout, () => "");
+}
+
 const helpOutput = await run([executable, "--help"]);
-assert(helpOutput.includes("Backlog.md - Project management CLI"), "Compiled CLI help is missing its title.");
+assert(
+	helpOutput.includes("Backlog.md - Markdown-native task and project management CLI"),
+	"Compiled CLI help is missing its title.",
+);
 
 const versionOutput = (await run([executable, "--version"])).trim();
 assert(versionOutput === expectedVersion, `Expected compiled version ${expectedVersion}, received ${versionOutput}.`);
@@ -226,17 +222,36 @@ assert(versionOutput === expectedVersion, `Expected compiled version ${expectedV
 const smokeRoot = await mkdtemp(join(tmpdir(), "backlog-compiled-smoke-"));
 let smokeFailure: CapturedFailure | undefined;
 try {
+	// Exercise the installed entry point, including the Nix wrapper. The first command
+	// must protect finished 1.x work even in an MCP project without AGENTS.md.
+	const oldProject = join(smokeRoot, "upgrade");
+	const oldArchive = join(oldProject, "backlog/archive/tasks");
+	const finished = "---\nid: TASK-1\ntitle: Shipped\nstatus: Done\n---\n";
+	await mkdir(oldArchive, { recursive: true });
+	await writeFile(join(oldProject, "backlog/config.yml"), "project_name: Upgrade\nfilesystem_only: true\n");
+	await writeFile(join(oldArchive, "task-1 - Shipped.md"), finished);
+	await run([executable, "task", "delete", "1"], oldProject, "failure");
+	assert(
+		(await readFile(join(oldProject, "backlog/completed/task-1 - Shipped.md"), "utf8")) === finished,
+		"First run failed to preserve completed 1.x history.",
+	);
+
 	// Bun source strips the first "--"; the packaged executable passes it to Commander.
 	const workspaceRoot = join(smokeRoot, "workspace");
 	await mkdir(join(workspaceRoot, "backlog"), { recursive: true });
 	const legacyConfig = join(workspaceRoot, "backlog/config.yml");
-	const configBefore = 'project_name: Workspace caller\nmilestones: ["Legacy release"]\n';
+	const configBefore = `project_name: Workspace caller\nbacklog_data_version: ${BACKLOG_DATA_VERSION}\nmilestones: ["Legacy release"]\n`;
 	await writeFile(legacyConfig, configBefore);
 	await writeFile(join(workspaceRoot, "backlog-workspace.yml"), "projects: {}\n");
 	await run([executable, "--", "workspace", "list"], workspaceRoot);
 	assert((await readFile(legacyConfig, "utf8")) === configBefore, "Listing the workspace migrated its caller.");
 
-	await run([executable, "init", "Compiled Smoke", "--defaults", "--no-git", "--integration-mode", "none"], smokeRoot);
+	await run([executable, "init", "Compiled Smoke", "--defaults", "--no-git"], smokeRoot);
+	// Bun's native compiler can render imported Markdown as HTML even when the JS bundle keeps it as text.
+	const instructions = await readFile(join(smokeRoot, "AGENTS.md"), "utf8");
+	assert(instructions.includes("`backlog agent-instructions`"), "Init did not install Markdown instructions.");
+	const guide = await run([executable, "agent-instructions", "task-creation"], smokeRoot);
+	assert(/^#+ /.test(guide), "The packaged agent guide is not Markdown.");
 	await run(
 		[executable, "task", "create", "Packaged task", "--description", "Persisted", "--priority", "high"],
 		smokeRoot,
@@ -260,6 +275,10 @@ try {
 		edited.task.title === "Updated packaged task" && edited.task.priority === "medium",
 		"The task edit did not persist its title and metadata.",
 	);
+
+	await run([executable, "browser", "export", "site", "--tasks"], smokeRoot);
+	const snapshot = await readFile(join(smokeRoot, "site", "index.html"), "utf8");
+	assert(snapshot.includes(edited.task.title), "The exported browser is missing the saved task.");
 
 	const port = await findAvailablePort();
 	const browserServer = Bun.spawn([executable, "browser", "--no-open", "--non-interactive", "--port", String(port)], {
@@ -332,6 +351,24 @@ try {
 			faviconResponse.headers.get("content-type")?.includes("image/png"),
 			`Unexpected favicon content type: ${faviconResponse.headers.get("content-type")}`,
 		);
+
+		// WebKit ships with macOS. Other platforms need a separate browser driver.
+		if (process.platform === "darwin") {
+			using view = new Bun.WebView({ width: 1280, height: 800 });
+			// WebKit's first start on a new CI machine can take many seconds. Finish it here, so the limit in
+			// assertTaskRendered covers only the Backlog pages. This longer limit only catches a start that hangs.
+			await withTimeout(view.navigate("about:blank"), "Starting WebKit", webKitStartTimeout, () => "");
+			await assertTaskRendered(view, `${baseUrl}/tasks`, edited.task.title);
+			using site = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch(request) {
+					const file = basename(new URL(request.url).pathname) || "index.html";
+					return new Response(Bun.file(join(smokeRoot, "site", file)));
+				},
+			});
+			await assertTaskRendered(view, new URL("#/tasks", site.url).href, edited.task.title);
+		}
 	} catch (error) {
 		browserFailure = { error };
 	}
@@ -356,59 +393,6 @@ try {
 		browserStderrOutput ? `stderr:\n${browserStderrOutput}` : "",
 	);
 
-	let mcpStderr = "";
-	const transport = new StdioClientTransport({
-		command: executable,
-		args: ["mcp", "start", "--cwd", smokeRoot, "--debug"],
-		cwd: smokeRoot,
-		stderr: "pipe",
-	});
-	transport.stderr?.on("data", (chunk) => {
-		mcpStderr += chunk.toString();
-	});
-
-	const client = new Client({ name: "Compiled MCP Smoke Test", version: "1.0.0" }, { capabilities: {} });
-	let mcpFailure: CapturedFailure | undefined;
-	try {
-		await withTimeout(client.connect(transport), "MCP connect", operationTimeout, () => ` stderr:\n${mcpStderr}`);
-		const tools = await withTimeout(
-			client.listTools(),
-			"MCP listTools",
-			operationTimeout,
-			() => ` stderr:\n${mcpStderr}`,
-		);
-		assert(
-			tools.tools.some((tool) => tool.name === "task_list"),
-			"Compiled MCP server is missing task_list.",
-		);
-		const resources = await withTimeout(
-			client.listResources(),
-			"MCP listResources",
-			operationTimeout,
-			() => ` stderr:\n${mcpStderr}`,
-		);
-		assert(
-			resources.resources.some((resource) => resource.uri === "backlog://workflow/overview"),
-			"Compiled MCP server is missing its workflow overview resource.",
-		);
-	} catch (error) {
-		mcpFailure = { error };
-	}
-
-	const transportClosed = settle(waitForTransportClose(transport));
-	const mcpCleanupFailures: Error[] = [];
-	await captureCleanupFailure(mcpCleanupFailures, "Failed to close compiled MCP client.", async () => {
-		await client.close();
-	});
-	await captureCleanupFailure(mcpCleanupFailures, "Compiled MCP child process did not close.", async () => {
-		await unwrapOutcome(transportClosed, "MCP child close");
-	});
-	throwAfterCleanup(
-		"Compiled MCP smoke check",
-		mcpFailure,
-		mcpCleanupFailures,
-		mcpStderr ? `stderr:\n${mcpStderr}` : "",
-	);
 	// A real filesystem write failure must be reported to callers with a nonzero exit.
 	await rm(tasksDirectory, { recursive: true });
 	await writeFile(tasksDirectory, "This file blocks the task directory.");

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 412 120" role="img" aria-label="Backlog.md lockup">
+  <g transform="translate(14,12) scale(4)">
+    <path d="M5.5 3.5h8.6L18.5 8v11a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19z" fill="none" stroke="#E4EDF3" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M13.8 3.8v4.5h4.5" fill="none" stroke="#E4EDF3" stroke-width="1.8" stroke-linejoin="round"/>
+    <rect fill="#00C0C9" x="8.2" y="10.6" width="1.9" height="7" rx="0.5"/>
+    <rect fill="#00C0C9" x="11.1" y="10.6" width="1.9" height="5.2" rx="0.5"/>
+    <rect fill="#00C0C9" x="14" y="10.6" width="1.9" height="3.4" rx="0.5"/>
+  </g>
+  <text x="112" y="80" fill="#E4EDF3" font-family="system-ui, -apple-system, 'Segoe UI', 'Helvetica Neue', sans-serif" font-size="56" font-weight="600" letter-spacing="-1">Backlog<tspan fill="#2ED3DB">.md</tspan></text>
+</svg>

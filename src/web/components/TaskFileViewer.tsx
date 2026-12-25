@@ -1,9 +1,10 @@
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
 import { type CodeToken, codeLines, type TokenKind } from "../lib/code-tokens";
 import { CopyPathButton, EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { FileIcon } from "./TaskFileList";
-import { SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button } from "./ui";
 
 interface TaskFileViewerProps {
 	/** The file, by its path from the project root, as the task lists it. */
@@ -12,8 +13,8 @@ interface TaskFileViewerProps {
 	onBack: () => void;
 }
 
-/** What the server answered for the file shown: its text, or why the viewer does not show it. */
-type FileRead = { path: string; content: string } | { path: string; error: string };
+/** The URL keeps the task's path. Git may have moved the file since the task was written. */
+type FileRead = { recordedPath: string; file: { path: string; content: string } } | { recordedPath: string; error: string };
 
 const TOKEN_CLASS: Record<TokenKind, string> = {
 	keyword: "text-syntax-keyword",
@@ -30,6 +31,7 @@ const TOKEN_CLASS: Record<TokenKind, string> = {
  */
 export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 	const { apiClient } = useBrowserAccess();
+	const { t, tPlural } = useI18n();
 	const [read, setRead] = useState<FileRead | null>(null);
 	const editor = useOpenInEditor(path);
 
@@ -37,11 +39,11 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 		// The answer for a file that is no longer shown is dropped, so a slow read cannot replace a newer one.
 		let isShown = true;
 		apiClient.fetchProjectFile(path).then(
-			({ content }) => {
-				if (isShown) setRead({ path, content });
+			(file) => {
+				if (isShown) setRead({ recordedPath: path, file });
 			},
 			(error: unknown) => {
-				if (isShown) setRead({ path, error: error instanceof Error ? error.message : String(error) });
+				if (isShown) setRead({ recordedPath: path, error: error instanceof Error ? error.message : String(error) });
 			},
 		);
 		return () => {
@@ -50,43 +52,52 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 	}, [apiClient, path]);
 
 	// Until the answer for this path arrives, the file is loading; an answer for the previous file is not shown.
-	const current = read?.path === path ? read : null;
-	const lines = useMemo(
-		() => (current && "content" in current ? tokenizedLines(current.content, path) : null),
-		[current, path],
-	);
+	const current = read?.recordedPath === path ? read : null;
+	const file = current && "file" in current ? current.file : null;
+	const currentPath = file?.path ?? path;
+	const openInEditor = () => void editor.open(() => apiClient.openProjectFileInEditor(currentPath));
+	const lines = useMemo(() => (file ? tokenizedLines(file.content, file.path) : null), [file]);
 
 	return (
-		<section aria-label="File viewer" className="min-w-0 overflow-hidden rounded-[10px] border border-line">
+		<section aria-label={t("taskDetails.fileViewer")} className="min-w-0 overflow-hidden rounded-[10px] border border-line">
 			<div className="flex min-h-[46px] flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line-soft px-2 py-1.5">
-				<button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
-					<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
-						<path d="M13 8H3.5M7 4 3 8l4 4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-					</svg>
-					Back
-				</button>
+				<Button
+					variant="secondary"
+					size="sm"
+					onClick={onBack}
+					leadingIcon={
+						<svg viewBox="0 0 16 16" className="size-3.5 shrink-0" aria-hidden="true">
+							<path d="M13 8H3.5M7 4 3 8l4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+						</svg>
+					}
+				>
+					{t("common.back")}
+				</Button>
 				<span className="flex min-w-0 items-center gap-[7px] font-mono text-[12.5px] leading-[1.3] font-medium text-ink wrap-anywhere">
 					<span className="flex shrink-0 text-ink-3">
 						<FileIcon />
 					</span>
-					<span className="min-w-0">{path}</span>
+					<span className="min-w-0">
+						{currentPath !== path && <span className="text-ink-3">{path} → </span>}
+						{currentPath}
+					</span>
 				</span>
 				{lines && (
 					<span className="font-mono text-xs whitespace-nowrap text-ink-3">
-						{lines.length} {lines.length === 1 ? "line" : "lines"}
+						{tPlural(lines.length, "taskDetails.lineOne", "taskDetails.lineOther")}
 					</span>
 				)}
 				<span className="ml-auto flex items-center gap-1">
-					<button
-						type="button"
-						onClick={() => void editor.open(() => apiClient.openProjectFileInEditor(path))}
+					<Button
+						variant="secondary"
+						size="sm"
+						leadingIcon={<EditorIcon />}
+						onClick={openInEditor}
 						disabled={editor.pending}
-						className={SECONDARY_BUTTON}
 					>
-						<EditorIcon />
-						Open in editor
-					</button>
-					<CopyPathButton path={path} />
+						{t("taskDetails.openInEditor")}
+					</Button>
+					{current && <CopyPathButton path={currentPath} />}
 				</span>
 			</div>
 			{editor.failure && (
@@ -96,7 +107,7 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 			)}
 			{lines ? (
 				<ol
-					aria-label={path}
+					aria-label={currentPath}
 					// The list scrolls sideways for long lines, so it takes keyboard focus to scroll with the arrow keys.
 					tabIndex={0}
 					// The line numbers' column fits the longest number.
@@ -126,7 +137,7 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 				</ol>
 			) : (
 				<p role="status" className="px-4 py-3 text-sm text-ink-2">
-					{current && "error" in current ? current.error : "Loading…"}
+					{current && "error" in current ? current.error : t("common.loadingEllipsis")}
 				</p>
 			)}
 		</section>

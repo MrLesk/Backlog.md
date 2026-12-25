@@ -27,7 +27,9 @@ export function readTaskQuestions(body: string): TaskQuestion[] {
 		}
 		const link =
 			decisionLink &&
-			/^(Decision|Promoting to): (decision-[a-zA-Z0-9._-]+)(?: <!-- promotion: ([a-z0-9-]+) -->)?$/.exec(decisionLink);
+			/^(Decision|Promoting to): ((?:(?:\.|[a-z0-9][a-z0-9_-]*)::)?decision-[a-zA-Z0-9._-]+)(?: <!-- promotion: ([a-z0-9-]+) -->)?$/.exec(
+				decisionLink,
+			);
 		if (decisionLink && (!link || !answered)) throw new Error(`Invalid decision link for Q${index}.`);
 		seen.add(index);
 		return {

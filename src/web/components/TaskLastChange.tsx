@@ -1,4 +1,5 @@
 import type { Task } from "../../types";
+import { useI18n } from "../contexts/I18nContext";
 import StoredDate from "./StoredDate";
 
 interface TaskLastChangeProps {
@@ -12,9 +13,10 @@ interface TaskLastChangeProps {
  * component, each in its own wrapper.
  */
 export default function TaskLastChange({ task, dateFormat }: TaskLastChangeProps) {
+	const { t } = useI18n();
 	return (
 		<>
-			<span className="sr-only">Updated </span>
+			<span className="sr-only">{t("common.updatedPrefix")}</span>
 			<StoredDate value={task.updatedDate || task.createdDate} dateFormat={dateFormat} compact />
 		</>
 	);

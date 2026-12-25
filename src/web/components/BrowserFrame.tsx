@@ -1,6 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
+import { useI18n } from "../contexts/I18nContext";
 import BrandMark from "./BrandMark";
+import { IconButton, MenuIcon, onExitAnimation, type PresenceState, supportsCssAnimationExit } from "./ui";
 
 const DRAWER_MEDIA_QUERY = "(width < 64rem)";
 
@@ -18,28 +20,49 @@ export default function BrowserFrame({
 }) {
 	// The address bar, not the page on screen: opening a task from the drawer, or another task from an open one, closes it.
 	const addressBarLocation = useAddressBarLocation();
+	const { t } = useI18n();
 	const drawer = useRef<HTMLDialogElement>(null);
 	const [useDrawer, setUseDrawer] = useState(() => window.matchMedia?.(DRAWER_MEDIA_QUERY).matches ?? false);
+	const [drawerState, setDrawerState] = useState<PresenceState>("closed");
 
 	const openDrawer = useCallback(() => {
 		const dialog = drawer.current;
-		if (dialog && !dialog.open) dialog.showModal();
+		if (!dialog) return;
+		setDrawerState("open");
+		if (!dialog.open) dialog.showModal();
 	}, []);
 
-	const closeDrawer = useCallback(() => drawer.current?.close(), []);
+	const closeDrawer = useCallback(() => {
+		const dialog = drawer.current;
+		setDrawerState("closed");
+		if (!dialog?.open) return;
+		if (!supportsCssAnimationExit()) {
+			dialog.close();
+		}
+	}, []);
+
+	useEffect(() => {
+		if (drawerState !== "closed") return;
+		const dialog = drawer.current;
+		if (!dialog?.open) return;
+		return onExitAnimation(dialog, () => dialog.close(), 220);
+	}, [drawerState]);
 
 	useEffect(() => {
 		const query = window.matchMedia?.(DRAWER_MEDIA_QUERY);
 		if (!query) return;
 
 		const update = () => {
-			if (!query.matches) closeDrawer();
+			if (!query.matches) {
+				setDrawerState("closed");
+				drawer.current?.close();
+			}
 			setUseDrawer(query.matches);
 		};
 		update();
 		query.addEventListener("change", update);
 		return () => query.removeEventListener("change", update);
-	}, [closeDrawer]);
+	}, []);
 
 	useEffect(() => {
 		closeDrawer();
@@ -53,28 +76,35 @@ export default function BrowserFrame({
 					<dialog
 						ref={drawer}
 						id="backlog-navigation"
-						aria-label="Navigation menu"
-						className="fixed inset-y-0 left-0 right-auto m-0 h-dvh max-h-none w-80 max-w-full overflow-hidden border-r border-line bg-paper p-0 text-ink backdrop:bg-black/40"
+						data-state={drawerState}
+						aria-label={t("nav.menu")}
+						className="ui-sheet-left fixed inset-y-0 left-0 right-auto m-0 h-dvh max-h-none w-80 max-w-full overflow-hidden border-r border-line bg-paper p-0 text-ink backdrop:bg-black/40 backdrop:transition-opacity backdrop:duration-200"
+						onCancel={(event) => {
+							if (supportsCssAnimationExit()) {
+								event.preventDefault();
+								closeDrawer();
+							} else {
+								setDrawerState("closed");
+							}
+						}}
+						onClose={() => setDrawerState("closed")}
 						onClick={(event) => {
 							if (event.target === event.currentTarget) closeDrawer();
 						}}
 					>
 						{sidebar}
 					</dialog>
-					<header className="flex shrink-0 items-center gap-1">
-						<button
-							type="button"
+					<header className="flex min-h-10 shrink-0 items-center gap-2 px-1">
+						<IconButton
+							label={t("nav.openMenu")}
+							touchTarget
 							onClick={openDrawer}
-							aria-label="Open navigation"
 							aria-haspopup="dialog"
 							aria-controls="backlog-navigation"
-							className="flex size-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-hover hover:text-ink focus-ring"
 						>
-							<svg aria-hidden="true" className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-								<path d="M3 6h18M3 12h18M3 18h18" strokeWidth="2" strokeLinecap="round" />
-							</svg>
-						</button>
-						<BrandMark />
+							<MenuIcon />
+						</IconButton>
+						<BrandMark href="/" label={t("nav.overview")} />
 					</header>
 				</>
 			) : (

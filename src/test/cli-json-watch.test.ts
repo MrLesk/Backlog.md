@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { $ } from "bun";
 import { Core } from "../index.ts";
 import type { Task } from "../types/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
@@ -131,6 +132,61 @@ describe("CLI JSON watch", () => {
 		core.disposeContentStore();
 		core.disposeSearchService();
 		await safeCleanup(directory);
+	});
+
+	it("discovers an untracked sibling task and its removal without activity in this checkout", async () => {
+		await $`git init -b main`.cwd(directory).quiet();
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing test configuration");
+		await core.fs.saveConfig({ ...config, filesystemOnly: false, checkActiveBranches: true, remoteOperations: false });
+		await $`git add .`.cwd(directory).quiet();
+		await $`git commit -m initial`.cwd(directory).quiet();
+		const watch = startWatch();
+		await expectCurrent(watch);
+		const path = `${directory}-sibling`;
+		await $`git worktree add -b working ${path}`.cwd(directory).quiet();
+		try {
+			const other = new Core(path);
+			await other.createTaskFromInput({ title: "Waiting for a commit" }, false);
+			await expectCurrent(watch);
+			const snapshot = JSON.parse(watch.snapshots.at(-1) ?? "");
+			expect(snapshot.tasks[0].title).toBe("Waiting for a commit");
+			await other.archiveTask("TASK-1", false);
+			await expectCurrent(watch);
+			expect(JSON.parse(watch.snapshots.at(-1) ?? "").tasks).toEqual([]);
+		} finally {
+			await $`git worktree remove --force ${path}`.cwd(directory).quiet();
+		}
+	});
+
+	it("follows workspace membership changes and watches newly added folders", async () => {
+		for (const id of ["one", "two"]) {
+			const path = join(directory, id);
+			await mkdir(path);
+			await initializeFilesystemTestProject(new Core(path), id);
+		}
+		const writeConfig = (children: string[]) =>
+			writeFile(
+				core.fs.configFilePath,
+				`project_name: Root\nfilesystem_only: true\nprojects:\n${children.map((id) => `  - ./${id}`).join("\n")}\n`,
+			);
+		await writeConfig(["one"]);
+		const watch = startWatch();
+		await expectCurrent(watch);
+		await writeConfig(["one", "two"]);
+		const second = new Core(join(directory, "two"));
+		await second.createTaskFromInput({ title: "New project" });
+		await expectCurrent(watch);
+		await second.createTaskFromInput({ title: "Second task" });
+		await expectCurrent(watch);
+		expect(JSON.parse(watch.snapshots.at(-1) ?? "").tasks.map((row: { project: string }) => row.project)).toEqual([
+			"two",
+			"two",
+		]);
+		expect(watch.snapshots.at(-1)).not.toContain("rawContent");
+		await writeConfig(["one"]);
+		await expectCurrent(watch);
+		expect(JSON.parse(watch.snapshots.at(-1) ?? "").tasks).toEqual([]);
 	});
 
 	it("preserves exact initial bytes, follows create/atomic edit/removal, and suppresses unchanged results", async () => {
@@ -290,20 +346,47 @@ describe("CLI JSON watch", () => {
 		await expectWatchToEndWithItsStarter(["node", launcher, CLI, ...WATCH]);
 	});
 
-	it("requires JSON and rejects invalid options without writing a snapshot", async () => {
+	it("requires --plain or --json and rejects invalid options without writing a snapshot", async () => {
 		const child = Bun.spawn(["bun", CLI, "task", "list", "--watch"], {
 			cwd: directory,
 			stdout: "pipe",
 			stderr: "pipe",
 		});
 		expect(await new Response(child.stdout).text()).toBe("");
-		expect(await new Response(child.stderr).text()).toContain("--watch requires --json");
+		expect(await new Response(child.stderr).text()).toContain("--watch requires --plain or --json");
 		expect(await child.exited).toBe(1);
 		for (const args of [["--plain"], ["--limit", "0"], ["--sort", "unknown"]]) {
 			const watch = startWatch(args);
 			expect(await watch.process.exited).toBe(1);
 			expect(watch.snapshots).toEqual([]);
 			expect(await watch.stderr).not.toBe("");
+		}
+	});
+
+	it("streams plain text updates for --needs-feedback --plain --watch", async () => {
+		const { task } = await core.createTaskFromInput({ title: "Clarify retry budget", status: "In Progress" });
+		const child = Bun.spawn(["bun", CLI, "task", "list", "--needs-feedback", "--plain", "--watch"], {
+			cwd: directory,
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		let output = "";
+		const reader = (async () => {
+			const decoder = new TextDecoder();
+			for await (const chunk of child.stdout) {
+				output += decoder.decode(chunk, { stream: true });
+			}
+		})();
+		try {
+			await waitUntil(() => output.includes("No tasks found."), "initial empty --needs-feedback --plain --watch");
+			await core.updateTaskFromInput(task.id, { askQuestion: { body: "How many retries?", author: "@agent" } }, false, {
+				includeCrossBranch: false,
+			});
+			await waitUntil(() => output.includes("Clarify retry budget"), "updated --needs-feedback --plain --watch");
+		} finally {
+			child.kill("SIGINT");
+			await withTimeout(Promise.all([child.exited, reader]), "plain watch teardown", getPlatformTimeout());
 		}
 	});
 });

@@ -1,11 +1,33 @@
 import { lookup } from "node:dns/promises";
+import { existsSync } from "node:fs";
 import net from "node:net";
+import { join, resolve } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import pc from "picocolors";
 import { RecordRefusedError } from "../core/backlog.ts";
-import { openWorkspaceRecords, promoteWorkspaceDecision } from "../core/workspace-records.ts";
+import {
+	type ArchivedMilestoneRow,
+	listArchivedMilestones,
+	listMilestones,
+	type MilestoneRow,
+} from "../core/milestone-progress.ts";
+import { parseStatisticsWindowParam } from "../core/statistics.ts";
+import { loadWorkspaceStatistics } from "../core/statistics-loader.ts";
+import { collectSuperprojectDecisions, collectSuperprojectDocuments } from "../core/superproject-queries.ts";
+import { requireWorkspaceProject } from "../core/workspace.ts";
+import {
+	demoteWorkspaceDecision,
+	demoteWorkspaceDocument,
+	openWorkspaceRecords,
+	promoteWorkspaceDecision,
+	promoteWorkspaceDocument,
+} from "../core/workspace-records.ts";
+import { WorkspaceWatch } from "../core/workspace-watch.ts";
 import { isTaskLockError } from "../file-system/operations.ts";
-import type { WorkspaceProject } from "../file-system/workspace.ts";
+import { readWorkspaceProjects, resolveSuperprojectRoot, type WorkspaceProject } from "../file-system/workspace.ts";
+import { backgroundRefresh } from "../git/refresh.ts";
+import { runUiStartup } from "../ui/startup.ts";
+import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import {
 	browserUrl,
 	DEFAULT_BROWSER_HOSTNAME,
@@ -17,10 +39,12 @@ import { launchBrowser } from "../utils/browser-launch.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { getVersion } from "../utils/version.ts";
 import indexHtml from "../web/index.html";
-import type { BrowserWorkspace } from "../web/lib/workspace.ts";
+import { type BrowserWorkspace, projectIdFromPath, workspacePageAddresses } from "../web/lib/workspace.ts";
+import { GROMA_PLUGIN_PREFIX, GROMA_WORK_ROUTE_PREFIX, GromaPluginHost, hasGromaArchitecture } from "./groma-plugin.ts";
 import { BrowserProject, type ProjectSocketData } from "./project.ts";
 import { workspaceRecordEvents } from "./record-events.ts";
 import { BrowserRecords } from "./record-routes.ts";
+import { statisticsWithTaskRows } from "./task-rows.ts";
 
 const NO_STORE_HEADERS = {
 	"Cache-Control": "no-store, max-age=0, must-revalidate",
@@ -67,7 +91,14 @@ export async function isPortAvailable(port: number, hostname = DEFAULT_BROWSER_H
 	return new Promise((resolve, reject) => {
 		const srv = net.createServer();
 		srv.listen(port, hostname, () => srv.close(() => resolve(true)));
-		srv.on("error", (error: NodeJS.ErrnoException) => (error.code === "EADDRINUSE" ? resolve(false) : reject(error)));
+		srv.on("error", (error: NodeJS.ErrnoException) => {
+			// Windows can report EACCES when another process holds the port exclusively.
+			if (error.code === "EADDRINUSE" || (process.platform === "win32" && error.code === "EACCES")) {
+				resolve(false);
+			} else {
+				reject(error);
+			}
+		});
 	});
 }
 
@@ -99,6 +130,54 @@ function directoryConflict(project: BrowserProject): Response | undefined {
 	}
 }
 
+async function buildWorkspaceRecordIndexResponse(targetRoot: string, req: Request): Promise<Response> {
+	const url = new URL(req.url);
+	const archived = url.searchParams.get("archived") === "true";
+	const scope = url.searchParams.get("scope");
+	const core = await openWorkspaceRecords(targetRoot);
+	const statuses = await core.getDecisionStatuses();
+
+	if (scope === "all") {
+		const [scopedDocs, scopedDecisions] = await Promise.all([
+			collectSuperprojectDocuments({ root: targetRoot }, { archived }),
+			collectSuperprojectDecisions({ root: targetRoot }, { archived }),
+		]);
+		return Response.json({
+			docs: scopedDocs.map((entry) => ({
+				...entry.document,
+				projectScope: { id: entry.subproject, treePath: entry.treePath, projectName: entry.projectName },
+			})),
+			decisions: scopedDecisions.map((entry) => ({
+				...entry.decision,
+				projectScope: { id: entry.subproject, treePath: entry.treePath, projectName: entry.projectName },
+			})),
+			statuses,
+		});
+	}
+
+	const [docs, decisions] = await Promise.all([
+		archived ? core.listArchivedDocuments() : core.listDocuments(),
+		archived ? core.listArchivedDecisions() : core.listDecisions(),
+	]);
+	return Response.json({ docs, decisions, statuses });
+}
+
+function workspaceMoveErrorStatus(error: unknown): number {
+	return error instanceof RecordRefusedError || isAmbiguousIdError(error) || isTaskLockError(error) ? 409 : 500;
+}
+
+async function readOptionalProjectId(req: Request): Promise<string | undefined> {
+	const text = await req.text().catch(() => "");
+	if (!text.trim()) return undefined;
+	const parsed = JSON.parse(text) as { projectId?: unknown };
+	return typeof parsed?.projectId === "string" && parsed.projectId.trim() ? parsed.projectId.trim() : undefined;
+}
+
+/** Addresses the browser app reads data from, as opposed to the pages a person opens. */
+function isApiAddress(path: string): boolean {
+	return path.startsWith("/api/") || path.startsWith("/workspace/api/");
+}
+
 async function readProjectName(project: BrowserProject): Promise<string> {
 	project.core.filesystem.assertBacklogDirectoryBinding();
 	const config = await project.core.filesystem.loadConfig({ useCache: false });
@@ -111,6 +190,9 @@ const projectPagePaths = [
 	"/tasks/*",
 	"/board",
 	"/board/*",
+	"/flow",
+	"/flow/*",
+	"/architecture",
 	"/milestones",
 	"/drafts",
 	"/documentation",
@@ -123,37 +205,105 @@ const projectPagePaths = [
 
 export class BacklogServer {
 	readonly standaloneProject?: BrowserProject;
-	private readonly workspace?: { file: string; projects: WorkspaceProject[] };
-	private readonly projects = new Map<string, BrowserProject>();
+	private readonly workspace?: { root: string; file: string; projects: WorkspaceProject[] };
+	private readonly gromaPlugin: GromaPluginHost;
+	private readonly overviewWatch = new WorkspaceWatch();
+	private projects = new Map<string, BrowserProject>();
+	private readonly mountedProject = (id: string) => this.projects.get(id)?.core;
 	private server: Server<ProjectSocketData> | null = null;
+	private loopbackOnly = true;
 	private runtimeWorkingDirectory: string | null = null;
 	private stopping?: Promise<void>;
+	private workspaceRefresh?: Promise<void>;
+	private rebuildRoutes?: () => void;
 	private recordConnections = new AbortController();
 
-	constructor(project: string | { file: string; projects: WorkspaceProject[] }) {
-		if (typeof project === "string") this.standaloneProject = new BrowserProject(project);
-		else this.workspace = { file: project.file, projects: project.projects.map((entry) => ({ ...entry })) };
+	constructor(project: string | { root?: string; file: string; projects: WorkspaceProject[] }) {
+		if (typeof project === "string") {
+			const rootDir = resolve(project);
+			this.standaloneProject = new BrowserProject(rootDir);
+			this.gromaPlugin = new GromaPluginHost(
+				rootDir,
+				() => this.getPort(),
+				() => (this.standaloneProject ? [this.standaloneProject] : []),
+			);
+		} else {
+			const rootDir = project.root ? resolve(project.root) : resolveSuperprojectRoot(project.file);
+			this.workspace = {
+				root: rootDir,
+				file: project.file,
+				projects: project.projects.map((entry) => ({ ...entry })),
+			};
+			this.gromaPlugin = new GromaPluginHost(
+				rootDir,
+				() => this.getPort(),
+				() => [...this.projects.values()],
+			);
+		}
 	}
 
 	getPort(): number | null {
 		return this.server?.port ?? null;
 	}
 
-	private async loadWorkspaceProjects(entries: WorkspaceProject[]): Promise<void> {
+	private async loadWorkspaceProjects(entries: WorkspaceProject[]): Promise<Map<string, BrowserProject>> {
+		const next = new Map<string, BrowserProject>();
+		const root = this.projects.get(".");
+		if (root) next.set(".", root);
 		for (const entry of entries) {
 			if (entry.error) continue;
 			try {
-				const project = new BrowserProject(entry.path, entry.id);
+				let project = this.projects.get(entry.id);
+				if (project?.core.fs.rootDir !== entry.path) {
+					project = new BrowserProject(
+						entry.path,
+						entry.id,
+						this.overviewWatch,
+						this.workspace?.root,
+						this.mountedProject,
+					);
+				}
 				await readProjectName(project);
-				this.projects.set(entry.id, project);
+				next.set(entry.id, project);
 			} catch (error) {
 				entry.error = error instanceof Error ? error.message : String(error);
 			}
 		}
+		return next;
+	}
+
+	private async reconcileWorkspace(): Promise<void> {
+		if (!this.workspace || !this.projects.has(".") || this.stopping) return;
+		if (this.workspaceRefresh) return this.workspaceRefresh;
+		const workspace = this.workspace;
+		this.workspaceRefresh = (async () => {
+			const entries = await readWorkspaceProjects(workspace.root);
+			if (JSON.stringify(entries) === JSON.stringify(workspace.projects)) return;
+			const next = await this.loadWorkspaceProjects(entries);
+			if (this.stopping) return;
+			const retired = [...this.projects].filter(([id, project]) => next.get(id) !== project);
+			this.projects = next;
+			workspace.projects = entries;
+			this.rebuildRoutes?.();
+			for (const [, project] of retired) {
+				project.closeSockets();
+				await project.stop();
+			}
+		})();
+		try {
+			await this.workspaceRefresh;
+		} finally {
+			this.workspaceRefresh = undefined;
+		}
 	}
 
 	private async describeWorkspace(): Promise<BrowserWorkspace> {
-		if (!this.workspace) return { mode: "single" };
+		if (!this.workspace) {
+			const rootDir = this.standaloneProject?.core.filesystem.rootDir;
+			const hasArchitecture = rootDir ? hasGromaArchitecture(rootDir) : false;
+			return hasArchitecture ? { mode: "single", hasArchitecture: true } : { mode: "single" };
+		}
+		await this.reconcileWorkspace();
 		const projects = await Promise.all(
 			this.workspace.projects.map(async (entry) => {
 				const project = this.projects.get(entry.id);
@@ -165,58 +315,209 @@ export class BacklogServer {
 				}
 			}),
 		);
-		return { mode: "workspace", projects };
+		const rootConfig = await this.projects
+			.get(".")
+			?.core.filesystem.loadConfig({ useCache: false })
+			.catch(() => null);
+		const rootName = rootConfig?.projectName || undefined;
+		const hasArchitecture = hasGromaArchitecture(this.workspace.root, this.workspace.projects);
+		return {
+			mode: "workspace",
+			...(rootName ? { rootName } : {}),
+			...(hasArchitecture ? { hasArchitecture: true } : {}),
+			projects,
+		};
 	}
 
+	/**
+	 * The rows of `backlog milestone list`, or with `archived` those of `milestone list --archived`, for the workspace or
+	 * for the nested workspace `scope`, with the projects named as All tasks names them. The page asks for them after it
+	 * has loaded every changed project (BrowserProject.overview), so the open projects have their current tasks and none
+	 * of them is read again here.
+	 */
+	private async listWorkspaceMilestones(
+		workspaceRoot: string,
+		{ scope, archived }: { scope?: string; archived: boolean },
+	): Promise<MilestoneRow[] | ArchivedMilestoneRow[]> {
+		const root = scope
+			? requireWorkspaceProject(await readWorkspaceProjects(workspaceRoot), scope, workspaceRoot).path
+			: workspaceRoot;
+		const listed = { workspace: { root, namedFrom: workspaceRoot }, ownRecordsOnly: false };
+		if (archived) return await listArchivedMilestones(listed);
+		const openProjects = new Map([...this.projects.values()].map(({ core }) => [core.filesystem.rootDir, core]));
+		return await backgroundRefresh.run(true, () => listMilestones(listed, openProjects));
+	}
+
+	/** A tab can outlive its membership. Never send its edit to a replacement checkout. */
+	private async projectWriteConflict(project: BrowserProject): Promise<Response | undefined> {
+		if (!project.id) return;
+		await this.reconcileWorkspace();
+		if (this.projects.get(project.id) === project) return;
+		return Response.json({ error: "Workspace project changed. Reload the workspace." }, { status: 409 });
+	}
+
+	/** A route that answers with several tasks or drafts sends each through `taskRow` (src/server/task-rows.ts). */
 	private routes(rejectUntrustedBrowserRequest: (req: Request) => Response | undefined): Routes {
 		const routes: Routes = { "/": spaIndexHtml };
 		// Bun serves these handlers without going through fetch. Only the static shell contains no project data.
-		function addHandlers(path: string, methods: Record<string, RouteHandler>, project?: BrowserProject) {
+		const addHandlers = (path: string, methods: Record<string, RouteHandler>, project?: BrowserProject) => {
 			for (const [method, handler] of Object.entries(methods)) {
-				methods[method] = (req) =>
-					rejectUntrustedBrowserRequest(req) ?? (project && directoryConflict(project)) ?? handler(req);
+				methods[method] = async (req) => {
+					const rejected = rejectUntrustedBrowserRequest(req) ?? (project && directoryConflict(project));
+					if (rejected) return rejected;
+					if (project && method !== "GET") {
+						const conflict = await this.projectWriteConflict(project);
+						if (conflict) return conflict;
+					}
+					return handler(req);
+				};
 			}
 			routes[path] = methods;
-		}
+		};
+		// The workspace pages of a scope, the workspace root or a parent project (WORKSPACE_PAGE_ROUTERS).
+		const addWorkspacePages = (scopeId?: string) => {
+			for (const { address, router } of workspacePageAddresses(scopeId)) {
+				routes[address] = spaIndexHtml;
+				if (router === "records") routes[`${address}/*`] = spaIndexHtml;
+			}
+		};
 
 		addHandlers("/api/workspace", { GET: async () => Response.json(await this.describeWorkspace()) });
 		addHandlers("/api/version", { GET: async () => Response.json({ version: await getVersion() }) });
-		const workspaceFile = this.workspace?.file;
-		if (workspaceFile) {
-			const getCore = () => openWorkspaceRecords(workspaceFile);
+		addHandlers("/api/groma/status", {
+			GET: async (req) => {
+				const projectId = new URL(req.url).searchParams.get("project")?.trim() || undefined;
+				return Response.json(await this.gromaPlugin.getStatus({ projectId, canInstall: this.loopbackOnly }));
+			},
+		});
+		addHandlers("/api/groma/install", {
+			POST: async (req) => {
+				if (!this.loopbackOnly) {
+					return Response.json(
+						{ error: "Global Groma installation is only available on a local loopback server." },
+						{ status: 403 },
+					);
+				}
+				const projectId = new URL(req.url).searchParams.get("project")?.trim() || undefined;
+				const result = await this.gromaPlugin.installGromaCli({ projectId, canInstall: true });
+				return Response.json(result, { status: result.success ? 200 : 500 });
+			},
+		});
+		const workspaceTarget = this.workspace?.root ?? this.workspace?.file;
+		if (workspaceTarget) {
+			addWorkspacePages();
+			addHandlers("/workspace/api/statistics", {
+				GET: async (req) => {
+					try {
+						const rawDays = new URL(req.url).searchParams.get("days");
+						const windowDays = parseStatisticsWindowParam(rawDays);
+						if (windowDays === "invalid") {
+							return Response.json(
+								{ error: 'Invalid days parameter. Provide a positive integer (1-3650) or "all".' },
+								{ status: 400 },
+							);
+						}
+						const scopeSelector = new URL(req.url).searchParams.get("scope")?.trim() || undefined;
+						const statistics = await loadWorkspaceStatistics(workspaceTarget, { scopeSelector, windowDays });
+						return Response.json(statisticsWithTaskRows(statistics));
+					} catch (error) {
+						console.error("Error getting workspace statistics:", error);
+						return Response.json(
+							{ error: error instanceof Error ? error.message : "Failed to get workspace statistics" },
+							{ status: 500 },
+						);
+					}
+				},
+			});
+			addHandlers("/workspace/api/milestones", {
+				GET: async (req) => {
+					try {
+						const params = new URL(req.url).searchParams;
+						const scope = params.get("scope")?.trim() || undefined;
+						const archived = params.get("archived") === "true";
+						return Response.json(await this.listWorkspaceMilestones(workspaceTarget, { scope, archived }));
+					} catch (error) {
+						console.error("Error getting workspace milestones:", error);
+						return Response.json(
+							{ error: error instanceof Error ? error.message : "Failed to get workspace milestones" },
+							{ status: 500 },
+						);
+					}
+				},
+			});
+			const getCore = async () => this.mountedProject(".") ?? openWorkspaceRecords(workspaceTarget);
 			addHandlers("/workspace/api/record-events", {
 				GET: (req) => {
 					this.server?.timeout(req, 0);
-					return workspaceRecordEvents(workspaceFile, AbortSignal.any([req.signal, this.recordConnections.signal]));
+					return workspaceRecordEvents(workspaceTarget, AbortSignal.any([req.signal, this.recordConnections.signal]));
 				},
 			});
-			for (const path of ["/documentation", "/documentation/*", "/decisions", "/decisions/*"]) {
-				routes[`/workspace${path}`] = spaIndexHtml;
-			}
-			for (const [path, methods] of Object.entries(new BrowserRecords(getCore).routes()))
+			for (const [path, methods] of Object.entries(new BrowserRecords(getCore, undefined, "/workspace").routes()))
 				addHandlers(`/workspace${path}`, methods);
 			addHandlers("/workspace/api/record-index", {
-				GET: async () => {
-					const core = await getCore();
-					const [docs, decisions, statuses] = await Promise.all([
-						core.listDocuments(),
-						core.listDecisions(),
-						core.getDecisionStatuses(),
-					]);
-					return Response.json({ docs, decisions, statuses });
+				GET: async (req) => await buildWorkspaceRecordIndexResponse(workspaceTarget, req),
+			});
+			addHandlers("/workspace/api/docs/:id/demote", {
+				POST: async (req) => {
+					try {
+						return Response.json(
+							await demoteWorkspaceDocument(workspaceTarget, req.params.id, await readOptionalProjectId(req)),
+						);
+					} catch (error) {
+						return Response.json(
+							{ error: error instanceof Error ? error.message : String(error) },
+							{ status: workspaceMoveErrorStatus(error) },
+						);
+					}
+				},
+			});
+			addHandlers("/workspace/api/decisions/:id/demote", {
+				POST: async (req) => {
+					try {
+						return Response.json(
+							await demoteWorkspaceDecision(workspaceTarget, req.params.id, await readOptionalProjectId(req)),
+						);
+					} catch (error) {
+						return Response.json(
+							{ error: error instanceof Error ? error.message : String(error) },
+							{ status: workspaceMoveErrorStatus(error) },
+						);
+					}
 				},
 			});
 		}
+		const entryById = new Map(this.workspace?.projects.map((entry) => [entry.id, entry]) ?? []);
 		const projects = this.standaloneProject ? [this.standaloneProject] : this.projects.values();
 		for (const project of projects) {
 			const base = project.basePath;
+			addHandlers(`${base}/api/overview`, { GET: (req) => project.overview(req) }, project);
 			if (base) {
 				routes[base] = spaIndexHtml;
 				routes[`${base}/`] = spaIndexHtml;
 				addHandlers(`${base}/api/open`, { POST: () => project.open() }, project);
-				addHandlers(`${base}/api/overview`, { GET: (req) => project.overview(req) }, project);
 			}
-			if (workspaceFile && project.id) {
+			if (base && project.id && entryById.get(project.id)?.isSuperproject) {
+				addWorkspacePages(project.id);
+				const subTarget = project.core.filesystem.rootDir;
+				addHandlers(
+					`${base}/api/record-events`,
+					{
+						GET: (req) => {
+							this.server?.timeout(req, 0);
+							return workspaceRecordEvents(subTarget, AbortSignal.any([req.signal, this.recordConnections.signal]));
+						},
+					},
+					project,
+				);
+				addHandlers(
+					`${base}/api/record-index`,
+					{
+						GET: async (req) => await buildWorkspaceRecordIndexResponse(subTarget, req),
+					},
+					project,
+				);
+			}
+			if (workspaceTarget && project.id && project.id !== ".") {
 				const projectId = project.id;
 				addHandlers(
 					`${base}/api/decisions/:id/move-to-workspace`,
@@ -225,7 +526,7 @@ export class BacklogServer {
 							try {
 								return Response.json(
 									await promoteWorkspaceDecision(
-										workspaceFile,
+										workspaceTarget,
 										projectId,
 										req.params.id,
 										project.core.filesystem.rootDir,
@@ -234,12 +535,30 @@ export class BacklogServer {
 							} catch (error) {
 								return Response.json(
 									{ error: error instanceof Error ? error.message : String(error) },
-									{
-										status:
-											error instanceof RecordRefusedError || isAmbiguousIdError(error) || isTaskLockError(error)
-												? 409
-												: 500,
-									},
+									{ status: workspaceMoveErrorStatus(error) },
+								);
+							}
+						},
+					},
+					project,
+				);
+				addHandlers(
+					`${base}/api/docs/:id/move-to-workspace`,
+					{
+						POST: async (req) => {
+							try {
+								return Response.json(
+									await promoteWorkspaceDocument(
+										workspaceTarget,
+										projectId,
+										req.params.id,
+										project.core.filesystem.rootDir,
+									),
+								);
+							} catch (error) {
+								return Response.json(
+									{ error: error instanceof Error ? error.message : String(error) },
+									{ status: workspaceMoveErrorStatus(error) },
 								);
 							}
 						},
@@ -249,6 +568,38 @@ export class BacklogServer {
 			}
 			for (const path of projectPagePaths) routes[base + path] = spaIndexHtml;
 			for (const [path, methods] of Object.entries(project.routes())) addHandlers(base + path, methods, project);
+			if (workspaceTarget && base && project.id && entryById.get(project.id)?.isSuperproject) {
+				const scopeId = project.id;
+				addHandlers(
+					`${base}/api/statistics`,
+					{
+						GET: async (req) => {
+							try {
+								const rawDays = new URL(req.url).searchParams.get("days");
+								const windowDays = parseStatisticsWindowParam(rawDays);
+								if (windowDays === "invalid") {
+									return Response.json(
+										{ error: 'Invalid days parameter. Provide a positive integer (1-3650) or "all".' },
+										{ status: 400 },
+									);
+								}
+								const statistics = await loadWorkspaceStatistics(workspaceTarget, {
+									scopeSelector: scopeId,
+									windowDays,
+								});
+								return Response.json(statisticsWithTaskRows(statistics));
+							} catch (error) {
+								console.error("Error getting scoped workspace statistics:", error);
+								return Response.json(
+									{ error: error instanceof Error ? error.message : "Failed to get statistics" },
+									{ status: 500 },
+								);
+							}
+						},
+					},
+					project,
+				);
+			}
 		}
 		return routes;
 	}
@@ -261,7 +612,12 @@ export class BacklogServer {
 		}
 		// Load config (migration is handled globally by CLI)
 		const config = await this.standaloneProject?.core.filesystem.loadConfig();
-		if (this.workspace) await this.loadWorkspaceProjects(this.workspace.projects);
+		if (this.workspace) {
+			const { root, projects } = this.workspace;
+			if (resolveBacklogDirectory(root).configPath)
+				this.projects.set(".", new BrowserProject(root, ".", this.overviewWatch, root, this.mountedProject));
+			this.projects = await this.loadWorkspaceProjects(projects);
+		}
 
 		// Use config default port if no port specified
 		const finalPort = port ?? config?.defaultPort ?? 6420;
@@ -298,7 +654,8 @@ export class BacklogServer {
 		const shouldOpenBrowser = openBrowser && (config?.autoOpenBrowser ?? true);
 
 		try {
-			if (!isLoopbackBrowserHostname(address)) {
+			this.loopbackOnly = isLoopbackBrowserHostname(address);
+			if (!this.loopbackOnly) {
 				console.warn(
 					pc.bold(
 						pc.red(
@@ -313,8 +670,15 @@ export class BacklogServer {
 				development: process.env.NODE_ENV === "development",
 				routes: this.routes(rejectUntrustedBrowserRequest),
 				fetch: async (req: Request, server: Server<ProjectSocketData>) => {
+					const url = new URL(req.url);
+					if (url.pathname === GROMA_WORK_ROUTE_PREFIX || url.pathname.startsWith(`${GROMA_WORK_ROUTE_PREFIX}/`)) {
+						return await this.gromaPlugin.handleInternalWorkRequest(req, (r) => server.timeout(r, 0));
+					}
 					const rejected = rejectUntrustedBrowserRequest(req);
 					if (rejected) return rejected;
+					if (url.pathname === GROMA_PLUGIN_PREFIX || url.pathname.startsWith(`${GROMA_PLUGIN_PREFIX}/`)) {
+						return await this.gromaPlugin.proxyRequest(req, (r) => server.timeout(r, 0));
+					}
 					const res = this.handleRequest(req, server);
 
 					// Disable caching for GET/HEAD so browser always fetches latest content
@@ -335,7 +699,14 @@ export class BacklogServer {
 				},
 				/* biome-ignore format: keep cast on single line below for type narrowing */
 			};
-			const bundleAssetDirectory = process.env[BUNDLE_ASSET_DIR_ENV]?.trim();
+			const devAssetRoot = resolve(import.meta.dir, "../..");
+			const defaultDevAssetDir =
+				!Bun.isStandaloneExecutable &&
+				!existsSync(join(process.cwd(), "bunfig.toml")) &&
+				existsSync(join(devAssetRoot, "bunfig.toml"))
+					? devAssetRoot
+					: undefined;
+			const bundleAssetDirectory = process.env[BUNDLE_ASSET_DIR_ENV]?.trim() || defaultDevAssetDir;
 			if (bundleAssetDirectory) {
 				this.runtimeWorkingDirectory = process.cwd();
 				process.chdir(bundleAssetDirectory);
@@ -345,10 +716,12 @@ export class BacklogServer {
 				this.server = Bun.serve(
 					serveOptions as unknown as Parameters<typeof Bun.serve>[0],
 				) as Server<ProjectSocketData>;
+				this.rebuildRoutes = () => this.server?.reload({ routes: this.routes(rejectUntrustedBrowserRequest) });
 			} catch (error) {
 				this.restoreRuntimeWorkingDirectory();
 				throw error;
 			}
+			runUiStartup();
 			const url = browserUrl(address, finalPort);
 			console.log(`🚀 Backlog.md browser interface running at ${url}`);
 			console.log(
@@ -356,8 +729,7 @@ export class BacklogServer {
 					? `📊 Workspace: ${this.workspace.projects.length} projects`
 					: `📊 Project: ${config?.projectName ?? "Untitled Project"}`,
 			);
-			const stopKey = process.platform === "darwin" ? "Cmd+C" : "Ctrl+C";
-			console.log(`⏹️  Press ${stopKey} to stop the server`);
+			console.log("⏹️  Press Ctrl+C to stop the server");
 
 			if (shouldOpenBrowser) {
 				console.log("🌐 Opening browser...");
@@ -395,13 +767,15 @@ export class BacklogServer {
 
 	private async stopServer(): Promise<void> {
 		// Stop accepting new requests, then let the accepted handlers finish with their Core.
+		this.rebuildRoutes = undefined;
 		this.recordConnections.abort();
 		this.recordConnections = new AbortController();
 		const drained = this.server?.stop();
-		const projects = this.standaloneProject ? [this.standaloneProject] : Array.from(this.projects.values());
+		const gromaStopped = this.gromaPlugin.stop();
+		const projects = this.standaloneProject ? [this.standaloneProject] : [...this.projects.values()];
 		for (const project of projects) project.closeSockets();
 		try {
-			await drained;
+			await Promise.all([drained, gromaStopped]);
 		} finally {
 			await Promise.all(projects.map((project) => project.stop()));
 			this.projects.clear();
@@ -423,22 +797,24 @@ export class BacklogServer {
 	private handleRequest(req: Request, server: Server<ProjectSocketData>): Response | undefined {
 		const url = new URL(req.url);
 		const path = url.pathname;
+		const opensSocket = req.headers.get("upgrade")?.toLowerCase() === "websocket";
 		let project = this.standaloneProject;
 		if (this.workspace) {
-			const match = /^\/projects\/([^/]+)(?:\/|$)/.exec(path);
-			if (!match) return Response.json({ error: "A workspace project is required for this address." }, { status: 400 });
-			const id = match[1] ?? "";
+			const id = projectIdFromPath(path);
+			if (!id) {
+				// The workspace root has only the pages in WORKSPACE_PAGE_ROUTERS (src/web/lib/workspace.ts), served by
+				// `routes`. Any other page address there opens the Overview. API calls and sockets need a project.
+				const readsPage = (req.method === "GET" || req.method === "HEAD") && !opensSocket && !isApiAddress(path);
+				if (readsPage) return Response.redirect("/", 302);
+				return Response.json({ error: "A workspace project is required for this address." }, { status: 400 });
+			}
 			project = this.projects.get(id);
 			if (!project) {
 				const entry = this.workspace.projects.find((item) => item.id === id);
 				return Response.json({ error: entry?.error ?? `Unknown workspace project: ${id}` }, { status: 404 });
 			}
 		}
-		if (
-			project &&
-			req.headers.get("upgrade")?.toLowerCase() === "websocket" &&
-			(!this.workspace || path === `${project.basePath}/ws`)
-		) {
+		if (project && opensSocket && (!this.workspace || path === `${project.basePath}/ws`)) {
 			const conflict = directoryConflict(project);
 			if (conflict) return conflict;
 			const overview = Boolean(this.workspace) && url.searchParams.get("view") === "overview";

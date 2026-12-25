@@ -1,21 +1,28 @@
-import type { ScreenInterface } from "neo-neo-bblessed";
-import { createPopupChrome, createScrollableViewport } from "./filter-popup.ts";
+import { getTuiTheme, tuiFg } from "../theme.ts";
+import type { ScreenInterface } from "../tui.ts";
+import { openTextPopup } from "./text-popup.ts";
 
-export type HelpPopupContext = "board" | "task-list";
+export type HelpPopupContext = "board" | "workspace-board" | "workspace-milestones" | "task-list" | "shell";
 
 type Shortcut = {
 	key: string;
 	desc: string;
 };
 
-// Letters are uppercase key indicators, matching the footer: `T` means "press the T key",
-// not Shift+T. The bound key is the lowercase letter.
+const TASK_OUTLINE: Shortcut = { key: "O", desc: "Browse parent and subtasks in Tasks or Kanban" };
+const TASK_FLOW: Shortcut = { key: "V", desc: "Open Flow in Tasks or Kanban" };
+const MILESTONE_LANES: Shortcut = { key: "G", desc: "Turn milestone lanes on or off in Kanban" };
+const TASK_ARCHITECTURE: Shortcut = { key: "Ctrl+G", desc: "Read linked architecture in task details" };
+const TASK_YANK_MENU: Shortcut = { key: "Shift+Y", desc: "Copy a task's path or link in Tasks or Kanban" };
+
 const BOARD_SHORTCUTS: Shortcut[] = [
-	{ key: "Tab", desc: "Switch View (Kanban/List)" },
+	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
+	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
+	{ key: "C-p", desc: "Open Command Palette" },
 	{ key: "N", desc: "Create a task" },
 	{ key: "/", desc: "Search tasks" },
 	{ key: "T", desc: "Filter by Type" },
-	{ key: "V", desc: "Filter by Project" },
 	{ key: "P", desc: "Filter by Priority" },
 	{ key: "I", desc: "Filter by Milestone" },
 	{ key: "F", desc: "Filter by Labels" },
@@ -23,21 +30,66 @@ const BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "←→", desc: "Navigate columns" },
 	{ key: "↑↓", desc: "Navigate tasks" },
 	{ key: "Enter", desc: "View task details" },
+	TASK_FLOW,
+	TASK_OUTLINE,
+	TASK_ARCHITECTURE,
 	{ key: "E", desc: "Edit task" },
 	{ key: "M", desc: "Move tasks (Shift+M selects more in move mode)" },
 	{ key: "A", desc: "Archive task" },
 	{ key: "Y", desc: "Yank (Copy) task ID" },
+	TASK_YANK_MENU,
+	MILESTONE_LANES,
 	{ key: "H", desc: "Hide/show empty columns" },
+	{ key: "Mouse", desc: "Click tabs, cards, filters, or footer actions" },
 	{ key: "?", desc: "Show this help menu" },
 	{ key: "q/Esc", desc: "Quit / Close" },
 ];
 
+const WORKSPACE_BOARD_SHORTCUTS: Shortcut[] = [
+	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
+	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
+	{ key: "C-p", desc: "Open Command Palette" },
+	{ key: "R", desc: "Switch Project" },
+	{ key: "/", desc: "Search tasks" },
+	{ key: "I", desc: "Filter by Milestone" },
+	{ key: "U", desc: "Filter by Needs feedback" },
+	{ key: "←→", desc: "Navigate columns" },
+	{ key: "↑↓", desc: "Navigate tasks" },
+	{ key: "Enter", desc: "Open the task in its project to edit it" },
+	MILESTONE_LANES,
+	{ key: "Mouse", desc: "Click tabs, cards, filters, or footer actions" },
+	{ key: "?", desc: "Show this help menu" },
+	{ key: "q", desc: "Quit" },
+];
+
+const WORKSPACE_MILESTONES_SHORTCUTS: Shortcut[] = [
+	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
+	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
+	{ key: "C-p", desc: "Open Command Palette" },
+	{ key: "V", desc: "Show active, completed or archived milestones" },
+	{ key: "↑↓", desc: "Navigate milestones or tasks" },
+	{ key: "←→", desc: "Switch between milestones and tasks" },
+	{ key: "Enter", desc: "Open the task in its project" },
+	{ key: "N", desc: "Create a milestone of the workspace" },
+	{ key: "E", desc: "Edit title, due date and linked projects" },
+	{ key: "A", desc: "Archive milestone" },
+	{ key: "X", desc: "Remove milestone, or delete when archived" },
+	{ key: "R", desc: "Switch Project, or restore when archived" },
+	{ key: "Mouse", desc: "Click tabs, rows, pills or footer actions" },
+	{ key: "?", desc: "Show this help menu" },
+	{ key: "q", desc: "Quit" },
+];
+
 const TASK_LIST_SHORTCUTS: Shortcut[] = [
-	{ key: "Tab", desc: "Switch View (Kanban/List)" },
+	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
+	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
+	{ key: "C-p", desc: "Open Command Palette" },
 	{ key: "/", desc: "Search tasks" },
 	{ key: "S", desc: "Filter by Status" },
 	{ key: "T", desc: "Filter by Type" },
-	{ key: "V", desc: "Filter by Project" },
 	{ key: "P", desc: "Filter by Priority" },
 	{ key: "I", desc: "Filter by Milestone" },
 	{ key: "L", desc: "Filter by Labels" },
@@ -45,117 +97,58 @@ const TASK_LIST_SHORTCUTS: Shortcut[] = [
 	{ key: "↑↓", desc: "Navigate tasks" },
 	{ key: "←→", desc: "Switch between list and details" },
 	{ key: "Enter", desc: "Focus task details" },
+	TASK_FLOW,
+	TASK_OUTLINE,
+	TASK_ARCHITECTURE,
 	{ key: "W", desc: "Ask or answer a task question" },
+	{ key: "C", desc: "Add a comment to the selected task" },
 	{ key: "E", desc: "Edit task" },
 	{ key: "A", desc: "Archive task" },
 	{ key: "Y", desc: "Yank (Copy) task ID" },
+	TASK_YANK_MENU,
+	{ key: "Mouse", desc: "Click tabs, rows, action pills, or footer actions" },
 	{ key: "?", desc: "Show this help menu" },
 	{ key: "q/Esc", desc: "Quit / Close" },
 ];
 
-export function getHelpShortcuts(
-	context: HelpPopupContext = "board",
-	options: { hasProjects?: boolean } = {},
-): Shortcut[] {
-	const shortcuts = context === "task-list" ? TASK_LIST_SHORTCUTS : BOARD_SHORTCUTS;
-	return options.hasProjects ? shortcuts : shortcuts.filter((shortcut) => shortcut.key !== "V");
-}
+const SHELL_SHORTCUTS: Shortcut[] = [
+	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
+	{ key: "Tab", desc: "Next Top Tab (Overview..Settings)" },
+	{ key: "S-Tab", desc: "Previous Top Tab" },
+	{ key: "C-p", desc: "Open Command Palette" },
+	{ key: "/", desc: "Search or filter current tab" },
+	{ key: "↑↓/jk", desc: "Navigate rows or scroll details" },
+	{ key: "Enter", desc: "Open, toggle, or edit selected item" },
+	TASK_FLOW,
+	TASK_OUTLINE,
+	TASK_ARCHITECTURE,
+	{ key: "N", desc: "Create record on active tab" },
+	{ key: "E", desc: "Edit selected record" },
+	{ key: "Y", desc: "Yank selected record ID" },
+	TASK_YANK_MENU,
+	MILESTONE_LANES,
+	{ key: "Mouse", desc: "Click any tab, row, pill, or footer action" },
+	{ key: "?", desc: "Show this help menu" },
+	{ key: "q/Esc", desc: "Quit / Close" },
+];
 
-/** Popup rows spent on borders, the top spacer and the help line, leaving one row per shortcut. */
-const HELP_POPUP_CHROME_ROWS = 4;
-const HELP_POPUP_WIDTH = 60;
+const SHORTCUTS: Record<HelpPopupContext, Shortcut[]> = {
+	board: BOARD_SHORTCUTS,
+	"workspace-board": WORKSPACE_BOARD_SHORTCUTS,
+	"workspace-milestones": WORKSPACE_MILESTONES_SHORTCUTS,
+	"task-list": TASK_LIST_SHORTCUTS,
+	shell: SHELL_SHORTCUTS,
+};
 
-function getHelpText(scrolls: boolean): string {
-	return scrolls ? " {cyan-fg}[↑↓]{/} Scroll | {cyan-fg}[Esc/q]{/} Close Help" : " {cyan-fg}[Esc/q]{/} Close Help";
-}
-
-export function getHelpPopupHeight(shortcutCount: number, screenHeight: number): number {
-	const boundedScreenHeight = Math.max(1, screenHeight);
-	const preferredHeight = Math.max(5, Math.min(shortcutCount + HELP_POPUP_CHROME_ROWS, boundedScreenHeight - 2));
-	return Math.min(boundedScreenHeight, preferredHeight);
-}
-
-export async function openHelpPopup(
-	screen: ScreenInterface,
-	context: HelpPopupContext = "board",
-	options: { hasProjects?: boolean } = {},
-): Promise<void> {
-	return new Promise<void>((resolve) => {
-		let settled = false;
-		const shortcuts = getHelpShortcuts(context, options);
-		let popupHeight = getHelpPopupHeight(shortcuts.length, screen.height);
-		const { popup, close, reflow } = createPopupChrome({
-			screen,
-			title: "Keyboard Shortcuts",
-			helpText: getHelpText(false),
-			width: HELP_POPUP_WIDTH,
-			height: popupHeight,
-		});
-
-		const content = shortcuts.map((s) => `{cyan-fg}[${s.key.padStart(5)}]{/} ${s.desc}`).join("\n");
-
-		// Terminals too short for every shortcut keep the remaining rows reachable by scrolling.
-		const contentBox = createScrollableViewport({
-			parent: popup,
-			top: 1,
-			left: 2,
-			right: 2,
-			bottom: 1,
-			content,
-			tags: true,
-		});
-		const getMaxScrollOffset = () => {
-			const visibleRows =
-				typeof contentBox.height === "number" ? contentBox.height : popupHeight - HELP_POPUP_CHROME_ROWS;
-			return Math.max(0, contentBox.getScrollHeight() - Math.max(1, visibleRows));
-		};
-		const applyLayout = () => {
-			popupHeight = getHelpPopupHeight(shortcuts.length, screen.height);
-			reflow(HELP_POPUP_WIDTH, popupHeight);
-			// Rendering reparses the content at its new width, producing the exact number of
-			// visual rows after tag removal and wrapping.
-			screen.render();
-			const maxOffset = getMaxScrollOffset();
-			contentBox.childBase = Math.min(maxOffset, Math.max(0, contentBox.childBase));
-			reflow(HELP_POPUP_WIDTH, popupHeight, getHelpText(maxOffset > 0));
-			screen.render();
-		};
-		const onResize = () => {
-			if (!settled) applyLayout();
-		};
-
-		const finish = () => {
-			if (settled) return;
-			settled = true;
-			(
-				screen as ScreenInterface & {
-					removeListener(event: string, listener: (...args: unknown[]) => void): void;
-				}
-			).removeListener("resize", onResize);
-			close();
-			screen.render();
-			resolve();
-		};
-
-		popup.key(["escape", "q", "Q", "?"], () => {
-			finish();
-			return false;
-		});
-
-		const scrollBy = (delta: number) => {
-			const maxOffset = getMaxScrollOffset();
-			contentBox.childBase = Math.min(maxOffset, Math.max(0, contentBox.childBase + delta));
-			screen.render();
-			return false;
-		};
-		popup.key(["up"], () => scrollBy(-1));
-		popup.key(["down"], () => scrollBy(1));
-		screen.on("resize", onResize);
-
-		setImmediate(() => {
-			if (settled) return;
-			popup.focus();
-			applyLayout();
-		});
+export async function openHelpPopup(screen: ScreenInterface, context: HelpPopupContext = "board"): Promise<void> {
+	const theme = getTuiTheme();
+	const lines = SHORTCUTS[context].map(({ key, desc }) => `${tuiFg(`[${key.padStart(7)}]`, theme.accentText)} ${desc}`);
+	await openTextPopup({
+		screen,
+		title: "Keyboard Shortcuts",
+		text: lines.join("\n"),
+		closeLabel: "Close Help",
+		closeKeys: ["?"],
 	});
 }

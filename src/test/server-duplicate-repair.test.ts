@@ -42,7 +42,6 @@ beforeEach(async () => {
 		backlogDirectory: "planning/custom-backlog",
 		statuses: ["To Do", "In Progress", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "YYYY-MM-DD",
 		remoteOperations: false,
 		checkActiveBranches: false,
@@ -77,7 +76,7 @@ describe("duplicate repair server boundary", () => {
 		const messages: string[] = [];
 		const socket = new WebSocket(`ws://127.0.0.1:${serverPort}`);
 		const serverCore = standaloneProjectOf(server).core;
-		const originalLoadTasks = serverCore.loadTasks;
+		const originalListTasks = serverCore.filesystem.listTasks.bind(serverCore.filesystem);
 		await withTimeout(
 			new Promise<void>((resolve, reject) => {
 				socket.onopen = () => resolve();
@@ -100,8 +99,8 @@ describe("duplicate repair server boundary", () => {
 				releaseHeldLoad = resolve;
 			});
 			let holdNextLoad = true;
-			serverCore.loadTasks = async () => {
-				const tasks = await originalLoadTasks.call(serverCore);
+			serverCore.filesystem.listTasks = async (...args) => {
+				const tasks = await originalListTasks(...args);
 				if (holdNextLoad) {
 					holdNextLoad = false;
 					markHeldLoadStarted();
@@ -136,7 +135,7 @@ describe("duplicate repair server boundary", () => {
 			await sleep(100);
 			expect(messages.filter((message) => message === "tasks-updated")).toHaveLength(1);
 		} finally {
-			serverCore.loadTasks = originalLoadTasks;
+			serverCore.filesystem.listTasks = originalListTasks;
 			socket.close();
 		}
 	});
@@ -175,6 +174,7 @@ describe("duplicate repair server boundary", () => {
 		const preview = (await previewResponse.json()) as DuplicateRepairPlan;
 		expect(preview.groups).toHaveLength(1);
 		expect(preview.groups[0]?.tasks).toHaveLength(3);
+		expect(preview.groups[0]?.tasks.filter((task) => "rawContent" in task)).toEqual([]);
 		expect(preview.changes).toHaveLength(2);
 		expect(preview.references.length).toBeGreaterThan(0);
 
@@ -193,6 +193,31 @@ describe("duplicate repair server boundary", () => {
 		const activeTasks = (await (await request("/api/tasks")).json()) as Task[];
 		expect(new Set(activeTasks.map((task) => task.id)).size).toBe(activeTasks.length);
 		expect(activeTasks.map((task) => task.title).sort()).toEqual(["Alpha", "Beta"]);
+	});
+
+	it("returns the tasks of remaining duplicate groups without their Markdown source", async () => {
+		// A real repair that leaves duplicates rolls back and fails, so the Core answer is stubbed here.
+		const serverCore = standaloneProjectOf(server).core;
+		const originalRepair = serverCore.repairProjectDuplicateIds;
+		serverCore.repairProjectDuplicateIds = async () => ({
+			repairedFiles: 0,
+			changes: [],
+			references: [],
+			remainingGroups: [{ id: "TASK-1", tasks: [makeTask("TASK-1", "Alpha"), makeTask("TASK-01", "Beta")] }],
+		});
+		try {
+			const response = await request("/api/tasks/duplicates", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fingerprint: "stubbed" }),
+			});
+			expect(response.status).toBe(200);
+			const [group] = ((await response.json()) as DuplicateRepairResult).remainingGroups;
+			expect(group?.tasks.map((task) => task.id)).toEqual(["TASK-1", "TASK-01"]);
+			expect(group?.tasks.filter((task) => "rawContent" in task)).toEqual([]);
+		} finally {
+			serverCore.repairProjectDuplicateIds = originalRepair;
+		}
 	});
 
 	it("returns conflict for a stale preview without renaming files", async () => {
@@ -262,5 +287,49 @@ describe("duplicate repair server boundary", () => {
 		const searchResults = (await searchResponse.json()) as SearchResult[];
 		expect(searchResults.some((result) => result.type === "task" && result.task.title === "Alpha")).toBe(true);
 		expect(((await (await request("/api/tasks/duplicates")).json()) as DuplicateRepairPlan).groups).toEqual([]);
+	});
+
+	it("previews and atomically repairs duplicate doc-N and decision-N IDs via /api/tasks/duplicates", async () => {
+		const docsDir = setupCore.filesystem.docsDir;
+		const decisionsDir = setupCore.filesystem.decisionsDir;
+		await mkdir(docsDir, { recursive: true });
+		await mkdir(decisionsDir, { recursive: true });
+		await Bun.write(
+			join(docsDir, "doc-1 - Spec.md"),
+			"---\nid: doc-1\ntitle: Spec\ncreated_date: '2026-01-01'\n---\nPrimary spec.\n",
+		);
+		await Bun.write(
+			join(docsDir, "doc-01 - Duplicate-spec.md"),
+			"---\nid: doc-01\ntitle: Duplicate spec\ncreated_date: '2026-01-02'\n---\nDuplicate spec.\n",
+		);
+		await Bun.write(
+			join(decisionsDir, "decision-1 - Format.md"),
+			"---\nid: decision-1\ntitle: Format\ndate: '2026-01-01'\nstatus: accepted\n---\n## Decision\nMarkdown.\n",
+		);
+		await Bun.write(
+			join(decisionsDir, "decision-01 - Duplicate-format.md"),
+			"---\nid: decision-01\ntitle: Duplicate format\ndate: '2026-01-02'\nstatus: proposed\n---\n## Decision\nYAML.\n",
+		);
+
+		const preview = (await (await request("/api/tasks/duplicates")).json()) as DuplicateRepairPlan;
+		expect(preview.groups).toHaveLength(1);
+		expect(preview.contentGroups).toHaveLength(2);
+		expect(preview.repairable).toBe(true);
+		expect(preview.changes.map((c) => c.newId)).toEqual(["TASK-2", "TASK-3", "doc-2", "decision-2"]);
+
+		const repairResponse = await request("/api/tasks/duplicates", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ fingerprint: preview.fingerprint }),
+		});
+		expect(repairResponse.status).toBe(200);
+		const repaired = (await repairResponse.json()) as DuplicateRepairResult;
+		expect(repaired.repairedFiles).toBe(4);
+		expect(repaired.remainingGroups).toEqual([]);
+		expect(repaired.remainingContentGroups).toEqual([]);
+
+		const after = (await (await request("/api/tasks/duplicates")).json()) as DuplicateRepairPlan;
+		expect(after.groups).toEqual([]);
+		expect(after.contentGroups).toEqual([]);
 	});
 });

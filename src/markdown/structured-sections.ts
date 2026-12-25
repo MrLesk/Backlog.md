@@ -1,6 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { AcceptanceCriterion, TaskComment } from "../types/index.ts";
 import { normalizeAcceptanceCriterionText } from "../utils/acceptance-criteria.ts";
+import { commentInputError } from "../utils/task-comment.ts";
 import { getStructuredSectionTitles } from "./section-titles.ts";
 
 export type StructuredSectionKey = "description" | "implementationPlan" | "implementationNotes" | "finalSummary";
@@ -57,6 +58,7 @@ const ACCEPTANCE_CRITERIA_END_MARKER = "<!-- AC:END -->";
 const DEFINITION_OF_DONE_BEGIN_MARKER = "<!-- DOD:BEGIN -->";
 const DEFINITION_OF_DONE_END_MARKER = "<!-- DOD:END -->";
 const COMMENTS_BEGIN_MARKER = "<!-- COMMENTS:BEGIN -->";
+const COMMENTS_BEGIN_PATTERN = new RegExp(escapeForRegex(COMMENTS_BEGIN_MARKER), "i");
 const COMMENTS_END_MARKER = "<!-- COMMENTS:END -->";
 const COMMENT_BEGIN_MARKER = "<!-- COMMENT:BEGIN -->";
 const COMMENT_END_MARKER = "<!-- COMMENT:END -->";
@@ -287,11 +289,25 @@ function sectionHeaderRegex(key: StructuredSectionKey): RegExp {
 	return new RegExp(`(?:^|\\n)## ${escapeForRegex(title)}\\s*\\n([\\s\\S]*?)${structuredSectionLookahead(title)}`, "i");
 }
 
-function commentsSentinelRegex(flags = "i"): RegExp {
+function commentSections(content: string): RegExpExecArray[] {
+	if (!COMMENTS_BEGIN_PATTERN.test(content)) return [];
+	const questions = findTaskQuestionSection(content) ?? null;
+	const protectedRanges: TextRange[] = getStructuredSectionRanges(content, questions);
+	if (questions) protectedRanges.push(questions);
+
 	const header = escapeForRegex(COMMENTS_SECTION_HEADER);
 	const begin = escapeForRegex(COMMENTS_BEGIN_MARKER);
 	const end = escapeForRegex(COMMENTS_END_MARKER);
-	return new RegExp(`(\\n|^)${header}\\s*\\n${begin}\\s*\\n([\\s\\S]*?)${end}`, flags);
+	const pattern = new RegExp(`(\\n|^)${header}\\s*\\n${begin}\\s*\\n([\\s\\S]*?)${end}`, "gi");
+	const sections: RegExpExecArray[] = [];
+	for (let match = pattern.exec(content); match; match = pattern.exec(content)) {
+		const start = match.index;
+		const owner = protectedRanges.find((range) => start >= range.start && start < range.end);
+		// An example opening can consume the real closing marker. Resume at the end of its owner.
+		if (owner) pattern.lastIndex = owner.end;
+		else sections.push(match);
+	}
+	return sections;
 }
 
 function commentsLegacyRegex(flags: string): RegExp {
@@ -457,7 +473,7 @@ function findSectionEndIndex(content: string, title: string): number | undefined
 	}
 	const sentinelRanges = resolveKnownSentinelRanges(tokenizeKnownSentinels(content));
 	if (normalizedTitle.toLowerCase() === COMMENTS_TITLE.toLowerCase()) {
-		const sentinelMatch = findMatchOutsideRanges(commentsSentinelRegex(), content, sentinelRanges);
+		const sentinelMatch = commentSections(content)[0];
 		if (sentinelMatch) {
 			return sentinelMatch.index + sentinelMatch[0].length;
 		}
@@ -502,7 +518,7 @@ function findSectionStartIndex(content: string, title: string): number | undefin
 	}
 	const sentinelRanges = resolveKnownSentinelRanges(tokenizeKnownSentinels(content));
 	if (normalizedTitle.toLowerCase() === COMMENTS_TITLE.toLowerCase()) {
-		const sentinelMatch = findMatchOutsideRanges(commentsSentinelRegex(), content, sentinelRanges);
+		const sentinelMatch = commentSections(content)[0];
 		if (sentinelMatch) {
 			return sentinelMatch.index;
 		}
@@ -622,13 +638,13 @@ export function assertSectionInputHasNoMarkerLines(value: string | undefined, ke
 	if (typeof value !== "string" || value.length === 0) return;
 	const begin = getBeginMarker(key);
 	const end = getEndMarker(key);
-	for (const line of value.replace(/\r\n/g, "\n").split("\n")) {
+	for (const line of value.trim().split(/[\n\r\u2028\u2029]/)) {
 		const trimmed = line.trimEnd();
 		const reserved =
 			key in DECISION_SECTION_CONFIG ? SECTION_SENTINEL_LINE_REGEX.test(trimmed) : trimmed === begin || trimmed === end;
 		if (!reserved) continue;
 		throw new Error(
-			`${getConfig(key).title} content cannot contain the reserved marker line "${trimmed}". Indent it with a space to include it as literal text.`,
+			`${getConfig(key).title} content cannot contain the reserved marker line "${trimmed}". Mention it inline to include it as literal text.`,
 		);
 	}
 }
@@ -869,7 +885,9 @@ function appendBlock(content: string, block: string): string {
 }
 
 export function extractStructuredSection(content: string, key: StructuredSectionKey): string | undefined {
-	return getStructuredSections(content)[key];
+	const heading = new RegExp(`## ${escapeForRegex(getConfig(key).title)}`, "i");
+	if (!heading.test(content)) return;
+	return getStructuredSections(content, [key])[key];
 }
 
 export interface StructuredSectionValues {
@@ -991,12 +1009,15 @@ export function updateStructuredSections(content: string, sections: SectionValue
 	return restoreLineEndings(finalOutput, useCRLF);
 }
 
-export function getStructuredSections(content: string): StructuredSectionValues {
+export function getStructuredSections(
+	content: string,
+	keys: readonly StructuredSectionKey[] = SECTION_INSERTION_ORDER,
+): StructuredSectionValues {
 	const source = content.replace(/\r\n/g, "\n");
 	const questions = findTaskQuestionSection(source) ?? null;
 	const ranges = getStructuredSectionRanges(source, questions);
 	const values: StructuredSectionValues = {};
-	for (const key of SECTION_INSERTION_ORDER) {
+	for (const key of keys) {
 		const others = ranges.filter((range) => range.key !== key);
 		const block = findSentinelBlocks(source, key).find((candidate) => !isIndexWithinRanges(candidate.start, others));
 		const body = block
@@ -1233,14 +1254,6 @@ function normalizeCommentMetadata(value: string | undefined): string | undefined
 	return normalized && normalized.length > 0 ? normalized : undefined;
 }
 
-function containsCommentMarker(value: string | undefined): boolean {
-	return /<!--\s*COMMENTS?:/i.test(value ?? "");
-}
-
-function containsCommentDelimiter(value: string | undefined): boolean {
-	return /^\s*---\s*$/m.test((value ?? "").replace(/\r\n/g, "\n"));
-}
-
 function parseCommentMetadata(
 	lines: string[],
 	fallbackIndex: number,
@@ -1337,7 +1350,7 @@ function parseDelimitedComments(sectionBody: string): TaskComment[] {
 
 function parseComments(content: string): TaskComment[] {
 	const src = content.replace(/\r\n/g, "\n");
-	const sentinelMatch = findMatchOutsideRanges(commentsSentinelRegex("i"), src, getStructuredSectionRanges(src));
+	const sentinelMatch = commentSections(src)[0];
 	const sectionBody = sentinelMatch?.[2];
 	if (sectionBody === undefined) {
 		return [];
@@ -1371,30 +1384,12 @@ function formatCommentBlock(comment: TaskComment): string {
 	const body = String(comment.body ?? "")
 		.replace(/\r\n/g, "\n")
 		.trim();
-	if (containsCommentMarker(body)) {
-		throw new Error("Comment body cannot contain Backlog comment markers.");
-	}
-	if (containsCommentDelimiter(body)) {
-		throw new Error("Comment body cannot contain standalone '---' delimiter lines.");
-	}
-	const lines: string[] = [];
 	const author = normalizeCommentMetadata(comment.author);
-	if (author) {
-		if (containsCommentMarker(author)) {
-			throw new Error("Comment author cannot contain Backlog comment markers.");
-		}
-		if (containsCommentDelimiter(author)) {
-			throw new Error("Comment author cannot contain standalone '---' delimiter lines.");
-		}
-		lines.push(`author: ${author}`);
-	}
 	const createdDate = String(comment.createdDate ?? "").trim();
-	if (containsCommentMarker(createdDate)) {
-		throw new Error("Comment created date cannot contain Backlog comment markers.");
-	}
-	if (containsCommentDelimiter(createdDate)) {
-		throw new Error("Comment created date cannot contain standalone '---' delimiter lines.");
-	}
+	const error = commentInputError({ body, author, createdDate });
+	if (error) throw new Error(error);
+	const lines: string[] = [];
+	if (author) lines.push(`author: ${author}`);
 	if (createdDate) {
 		lines.push(`created: ${createdDate}`);
 	}
@@ -1425,27 +1420,10 @@ function formatCommentsSection(comments: TaskComment[]): string {
 	return lines.join("\n");
 }
 
-function findCommentSectionRanges(content: string): Array<{ start: number; end: number }> {
-	const protectedRanges = getStructuredSectionRanges(content);
-	const ranges: Array<{ start: number; end: number }> = [];
-	const collectRanges = (regex: RegExp) => {
-		for (const match of content.matchAll(regex)) {
-			const start = match.index ?? 0;
-			const end = start + match[0].length;
-			if (isIndexWithinRanges(start, protectedRanges)) continue;
-			if (ranges.some((range) => rangesOverlap(range.start, range.end, start, end))) continue;
-			ranges.push({ start, end });
-		}
-	};
-
-	collectRanges(commentsSentinelRegex("gi"));
-	return ranges.sort((a, b) => b.start - a.start);
-}
-
 function stripCommentsSection(content: string): string {
 	let stripped = content;
-	for (const range of findCommentSectionRanges(content)) {
-		stripped = `${stripped.slice(0, range.start)}\n${stripped.slice(range.end)}`;
+	for (const match of commentSections(content).reverse()) {
+		stripped = `${stripped.slice(0, match.index)}\n${stripped.slice(match.index + match[0].length)}`;
 	}
 	return collapseBlankLines(stripped).trimEnd();
 }

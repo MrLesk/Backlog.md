@@ -3,12 +3,17 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import type { TaskDetail } from "../core/task-detail.ts";
+import { toTaskDetail } from "../core/task-detail.ts";
 import type { Task } from "../types/index.ts";
+import type { VacatedIdCleanupReport } from "../utils/task-links.ts";
 import DraftsList from "../web/components/DraftsList.tsx";
 import TaskDetails from "../web/components/TaskDetails.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
+import type { ReportDependencyCleanup } from "../web/hooks/useDependencyCleanupNotice.tsx";
 import { taskRouteOf } from "../web/lib/task-links.ts";
+import { comboboxValue, findCombobox, readComboboxChoices } from "./react-dom-input.ts";
 
 let activeRoot: Root | null = null;
 const originalFetch = globalThis.fetch;
@@ -74,7 +79,10 @@ function LocationProbe() {
 	return null;
 }
 
-async function renderDrafts({ onNewDraft = () => {} }: { onNewDraft?: () => void } = {}): Promise<HTMLElement> {
+async function renderDrafts({
+	onNewDraft = () => {},
+	onDependencyCleanup = () => {},
+}: { onNewDraft?: () => void; onDependencyCleanup?: ReportDependencyCleanup } = {}): Promise<HTMLElement> {
 	const container = setupDom();
 	activeRoot = createRoot(container);
 	await act(async () => {
@@ -82,7 +90,7 @@ async function renderDrafts({ onNewDraft = () => {} }: { onNewDraft?: () => void
 			<MemoryRouter initialEntries={["/drafts"]}>
 				<LocationProbe />
 				<ThemeProvider>
-					<DraftsList onNewDraft={onNewDraft} statuses={STATUSES} />
+					<DraftsList onNewDraft={onNewDraft} statuses={STATUSES} onDependencyCleanup={onDependencyCleanup} />
 				</ThemeProvider>
 			</MemoryRouter>,
 		);
@@ -178,11 +186,12 @@ describe("Web drafts list", () => {
 					answerPromotion = resolve;
 				});
 				drafts = drafts.filter((item) => item.id !== "DRAFT-2");
-				return Response.json({ success: true });
+				return Response.json({ success: true, newId: "TASK-3", cleanedRecordIds: ["TASK-1"], notCleaned: [] });
 			}
 			return Response.json(drafts);
 		}) as unknown as typeof globalThis.fetch;
-		const container = await renderDrafts();
+		const cleanups: Array<{ id: string; report: VacatedIdCleanupReport }> = [];
+		const container = await renderDrafts({ onDependencyCleanup: (id, report) => cleanups.push({ id, report }) });
 
 		// Screen readers hear the label, then the ID of the draft it promotes.
 		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task DRAFT-2"));
@@ -196,6 +205,7 @@ describe("Web drafts list", () => {
 
 		expect(container.textContent).not.toContain("Second draft");
 		expect(container.textContent).toContain("First draft");
+		expect(cleanups).toEqual([{ id: "DRAFT-2", report: expect.objectContaining({ newId: "TASK-3", cleanedRecordIds: ["TASK-1"] }) }]);
 		// The promoted row was the last, so keyboard focus moves to the row before it.
 		expect(document.activeElement).toBe(buttonNamed(draftRow(container, "DRAFT-1"), "Promote to task DRAFT-1") ?? null);
 	});
@@ -269,6 +279,50 @@ describe("Web drafts list", () => {
 		const listedIds = Array.from(container.querySelectorAll("li"), (row) => idCellOf(row as HTMLElement)?.textContent);
 		expect(listedIds).toEqual(["DRAFT-2", "DRAFT-10", "DRAFT-1", "DRAFT-3"]);
 	});
+
+	it("switches between Active and Archived drafts and restores or deletes archived drafts", async () => {
+		let activeDrafts = [draft("DRAFT-1", "Active draft")];
+		let archivedDrafts: Task[] = [{ ...draft("DRAFT-2", "Archived draft"), source: "archived" }];
+		const calls: string[] = [];
+
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			calls.push(`${init?.method ?? "GET"} ${url}`);
+			if (url === "/api/drafts?archived=true") return Response.json(archivedDrafts);
+			if (url === "/api/drafts") return Response.json(activeDrafts);
+			if (url === "/api/drafts/DRAFT-2/restore" && init?.method === "POST") {
+				const moved = archivedDrafts.find((item) => item.id === "DRAFT-2");
+				archivedDrafts = archivedDrafts.filter((item) => item.id !== "DRAFT-2");
+				if (moved) activeDrafts = [...activeDrafts, { ...moved, source: "local" }];
+				return Response.json({ success: true });
+			}
+			if (url === "/api/drafts/DRAFT-3/delete" && init?.method === "POST") {
+				archivedDrafts = archivedDrafts.filter((item) => item.id !== "DRAFT-3");
+				return Response.json({ success: true, cleanedRecordIds: ["TASK-1"], notCleaned: [] });
+			}
+			return Response.json([]);
+		}) as unknown as typeof globalThis.fetch;
+		const cleanups: Array<{ id: string; report: VacatedIdCleanupReport }> = [];
+
+		const container = await renderDrafts({ onDependencyCleanup: (id, report) => cleanups.push({ id, report }) });
+		window.confirm = () => true;
+		expect(container.textContent).toContain("Active draft");
+
+		archivedDrafts.push({ ...draft("DRAFT-3", "Obsolete draft"), source: "archived" });
+		await click(buttonNamed(container, "Archived"));
+		await waitFor(() => container.textContent?.includes("Archived draft") ?? false);
+
+		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Restore DRAFT-2"));
+		await waitFor(() => !container.textContent?.includes("Archived draft"));
+
+		await click(buttonNamed(draftRow(container, "DRAFT-3"), "Delete DRAFT-3"));
+		await waitFor(() => container.textContent?.includes("No archived drafts") ?? false);
+
+		expect(calls).toContain("POST /api/drafts/DRAFT-2/restore");
+		expect(calls).toContain("POST /api/drafts/DRAFT-3/delete");
+		// The page hands the delete's cleanup report to the app's notice, which names the changed records.
+		expect(cleanups).toEqual([{ id: "DRAFT-3", report: expect.objectContaining({ cleanedRecordIds: ["TASK-1"] }) }]);
+	});
 });
 
 describe("Task view status field", () => {
@@ -291,12 +345,11 @@ describe("Task view status field", () => {
 	}
 
 	function statusField(container: HTMLElement): { options: string[]; selected?: string; disabled?: boolean } {
-		const select = container.querySelector("select[aria-label='Task status']") as HTMLSelectElement | null;
-		expect(select).toBeTruthy();
+		const combobox = findCombobox(container, "Task status");
 		return {
-			options: Array.from(select?.options ?? []).map((option) => option.value),
-			selected: select?.value,
-			disabled: select?.disabled,
+			options: readComboboxChoices(combobox).map((option) => option.value),
+			selected: comboboxValue(combobox),
+			disabled: combobox.disabled,
 		};
 	}
 
@@ -305,7 +358,7 @@ describe("Task view status field", () => {
 		const container = await renderPage(draft("DRAFT-1", "Draft under review"));
 
 		// A draft is promoted with Promote to task on the Drafts page, so its status here is shown, not a second way to promote.
-		expect(container.querySelector("select[aria-label='Task status']")).toBeNull();
+		expect(container.querySelector("[role='combobox'][aria-label='Task status']")).toBeNull();
 		const statusRow = Array.from(container.querySelectorAll("dt")).find((term) => term.textContent === "Status");
 		expect(statusRow?.nextElementSibling?.textContent).toBe("Draft");
 	});
@@ -326,5 +379,94 @@ describe("Task view status field", () => {
 		expect(options).toEqual(["To Do", "In Progress", "Done"]);
 		expect(selected).toBe("To Do");
 		expect(disabled).toBe(false);
+	});
+
+	it.each(["completed", "archived"] as const)("uses the %s state for the notice, warning and delete request", async (recordState) => {
+		const requests: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			if (String(input).includes("/delete")) requests.push(String(input));
+			return Response.json({ success: true, cleanedRecordIds: [], notCleaned: [] });
+		}) as unknown as typeof globalThis.fetch;
+
+		const completed = recordState === "completed";
+		const task: Task = {
+			...draft("TASK-6", "Return receipts"),
+			status: "Done",
+			source: "archived",
+			// A checkout may itself live under a directory called completed.
+			filePath: `/work/completed/library/backlog/${completed ? "completed" : "archive/tasks"}/task-6.md`,
+		};
+		const detail = { ...toTaskDetail(task, { tasks: [], archivedTasks: [task], statuses: STATUSES }), recordState };
+		const page = await renderPage(detail);
+		const remove = buttonNamed(page, "Delete");
+		expect(page.textContent?.toLowerCase()).toContain(recordState);
+		expect(buttonNamed(page, "Restore")).toBeDefined();
+		let prompt = "";
+		window.confirm = (message) => {
+			prompt = String(message);
+			return false;
+		};
+		await click(remove);
+		expect(prompt.toLowerCase()).toContain(recordState);
+		expect(prompt).toContain(task.title);
+		expect(requests).toEqual([]);
+
+		window.confirm = () => true;
+		await click(remove);
+		expect(requests).toEqual([`/api/tasks/TASK-6/delete${completed ? "?force=true" : ""}`]);
+	});
+
+	it("renders Restore and Delete for archived tasks and renders resolvedQuestions without N+1 decision fetches", async () => {
+		const decisionFetches: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.includes("/api/decisions")) {
+				decisionFetches.push(url);
+			}
+			return Response.json({ success: true, cleanedRecordIds: [], notCleaned: [] });
+		}) as unknown as typeof globalThis.fetch;
+
+		const baseTask: Task = {
+			id: "TASK-7",
+			title: "Archived task with promoted question",
+			status: "Done",
+			source: "archived",
+			assignee: [],
+			labels: [],
+			dependencies: [],
+			createdDate: "2026-08-15 10:00",
+			questions: [
+				{
+					index: 1,
+					body: "Keep Markdown?",
+					createdDate: "2026-08-15 10:00",
+					answer: { body: "Yes.", createdDate: "2026-08-15 10:05" },
+					decisionId: "decision-4",
+				},
+			],
+		};
+		const detail: TaskDetail = {
+			...toTaskDetail(baseTask, { tasks: [], archivedTasks: [baseTask], statuses: STATUSES }),
+			resolvedQuestions: [
+				{
+					index: 1,
+					status: "promoted",
+					canAnswer: false,
+					canPromote: false,
+					linkedDecision: {
+						id: "decision-4",
+						title: "Keep Markdown files",
+						status: "accepted",
+						archived: false,
+					},
+				},
+			],
+		};
+
+		const container = await renderPage(detail);
+		expect(buttonNamed(container, "Restore")).toBeDefined();
+		expect(buttonNamed(container, "Delete")).toBeDefined();
+		expect(container.textContent).toContain("decision-4 · Keep Markdown files");
+		expect(decisionFetches).toEqual([]);
 	});
 });

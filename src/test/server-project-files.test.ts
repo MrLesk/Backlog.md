@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
+import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
@@ -28,7 +29,9 @@ async function startServer(): Promise<void> {
 	await server.start(port, false);
 }
 
-async function readProjectFile(path: string): Promise<{ status: number; body: { content?: string; error?: string } }> {
+async function readProjectFile(
+	path: string,
+): Promise<{ status: number; body: { path?: string; content?: string; error?: string } }> {
 	const response = await fetch(`http://127.0.0.1:${port}/api/project-file?path=${encodeURIComponent(path)}`);
 	return { status: response.status, body: await response.json() };
 }
@@ -84,7 +87,6 @@ beforeEach(async () => {
 		projectName: "Project Files",
 		statuses: ["To Do", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "yyyy-mm-dd",
 		remoteOperations: false,
 		checkActiveBranches: false,
@@ -112,8 +114,8 @@ describe("Reading a project file for the viewer", () => {
 		const first = new Core(projectRoot);
 		const second = new Core(outsideRoot);
 
-		expect(await first.readProjectFileText("src/app.ts")).toBe("export const answer = 42;\n");
-		expect(await second.readProjectFileText("src/app.ts")).toBe("export const answer = 17;\n");
+		expect((await first.readProjectFile("src/app.ts")).content).toBe("export const answer = 42;\n");
+		expect((await second.readProjectFile("src/app.ts")).content).toBe("export const answer = 17;\n");
 	});
 	it("reads a file by its path from the project root and by its absolute path", async () => {
 		await startServer();
@@ -121,10 +123,34 @@ describe("Reading a project file for the viewer", () => {
 		expect(await readProjectFile("src/app.ts")).toEqual({
 			status: 200,
 			body: { path: "src/app.ts", content: "export const answer = 42;\n" },
-		} as never);
+		});
 		const absolute = await readProjectFile(join(projectRoot, "src", "app.ts"));
 		expect(absolute.status).toBe(200);
 		expect(absolute.body.content).toBe("export const answer = 42;\n");
+	});
+
+	it("opens the current task file after a commit and a staged rename until the recorded path exists again", async () => {
+		await $`git init -b main`.cwd(projectRoot).quiet();
+		await $`git add src`.cwd(projectRoot).quiet();
+		await $`git commit -m initial`.cwd(projectRoot).quiet();
+		await $`git mv src/app.ts src/listing.ts`.cwd(projectRoot).quiet();
+		await $`git commit -m moved`.cwd(projectRoot).quiet();
+		await $`git mv src/listing.ts "src/current app.ts"`.cwd(projectRoot).quiet();
+		const editor = isWindows ? null : await fakeEditor("editor");
+		if (editor) process.env.EDITOR = editor.command;
+		await startServer();
+
+		if (editor) {
+			expect((await openInEditor("src/app.ts")).status).toBe(200);
+			expect(await readFile(editor.log, "utf8")).toContain(await realpath(join(projectRoot, "src/current app.ts")));
+		}
+		expect(await readProjectFile("src/app.ts")).toEqual({
+			status: 200,
+			body: { path: "src/current app.ts", content: "export const answer = 42;\n" },
+		});
+
+		await writeFile(join(projectRoot, "src/app.ts"), "new file");
+		expect((await readProjectFile("src/app.ts")).body).toEqual({ path: "src/app.ts", content: "new file" });
 	});
 
 	it("refuses a path that leads out of the project", async () => {
@@ -164,7 +190,7 @@ describe("Reading a project file for the viewer", () => {
 		const path = "examples/../guide.md";
 
 		const core = new Core(projectRoot);
-		expect(await core.readProjectFileText(path)).toBe(await readFile(`${projectRoot}/${path}`, "utf8"));
+		expect((await core.readProjectFile(path)).content).toBe(await readFile(`${projectRoot}/${path}`, "utf8"));
 	});
 
 	it("follows a linked folder that stays inside the project", async () => {
@@ -245,7 +271,23 @@ describe("Reading a project file for the viewer", () => {
 	});
 });
 
-describe.skipIf(isWindows)("Opening a file in the editor from the browser", () => {
+describe.skipIf(isWindows)("Opening a file in the editor", () => {
+	it("waits for Rider to save a terminal task edit but launches it directly from the browser", async () => {
+		const editor = await fakeEditor("rider", 'if [ "$1" = "--wait" ]; then echo "Saved in Rider" >> "$2"; fi');
+		process.env.EDITOR = editor.command;
+		const core = new Core(projectRoot);
+		const { task, filePath } = await core.createTaskFromInput({ title: "Original" }, false);
+		if (!filePath) throw new Error("Missing task file");
+
+		const result = await core.editTaskInTui(task.id, undefined);
+		expect(result.changed).toBe(true);
+		expect(await readFile(filePath, "utf8")).toContain("Saved in Rider");
+
+		await startServer();
+		expect((await openInEditor("src/app.ts")).status).toBe(200);
+		expect(await readFile(editor.log, "utf8")).toContain(await realpath(join(projectRoot, "src", "app.ts")));
+	});
+
 	it("starts the editor the CLI would use on the file, in the project folder", async () => {
 		const editor = await fakeEditor("editor");
 		process.env.EDITOR = "../editors/editor";

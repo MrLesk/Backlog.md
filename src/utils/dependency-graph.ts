@@ -4,6 +4,16 @@ import { createTaskRecordIndex, type TaskDependencyRecord } from "./task-record-
 import { compareTaskIds } from "./task-sorting.ts";
 import { isTerminalStatus } from "./terminal-status.ts";
 
+/** Collect each reachable task once, even when paths join or lead back to the starting task. */
+export function reachableTaskIds(id: string, edges: ReadonlyMap<string, Iterable<string>>): Set<string> {
+	const result = new Set(edges.get(id));
+	for (const child of result) {
+		for (const next of edges.get(child) ?? []) result.add(next);
+	}
+	result.delete(id);
+	return result;
+}
+
 /** Which way a traversal walks the dependency edges away from the selected task. */
 export type DependencyDirection = "dependencies" | "dependents";
 
@@ -66,10 +76,8 @@ export function nodesInDirection(graph: DependencyGraph, direction: DependencyDi
 /**
  * Resolve the complete dependency context around one task, on demand.
  *
- * The caller supplies the corpus, which is what keeps graph resolution inside the same visibility
- * the surface already uses for task detail: the CLI and TUI pass the current checkout including
- * its archived records, the browser passes its configured cross-branch corpus. An archived record
- * keeps its ID, so a dependency on one keeps resolving to it.
+ * Local detail uses checkout versions. Branch detail supplies records from its
+ * own captured source. Validation can also use the full, resolved project graph.
  *
  * Both traversals are breadth-first over canonical identities, so every reached identity becomes
  * exactly one node carrying its shortest distance from the root, and chains, branches, diamonds,
@@ -85,6 +93,7 @@ export function buildDependencyGraph(
 		archivedTasks?: TaskDependencyRecord[];
 		statuses?: readonly string[];
 		ambiguousIds?: ReadonlySet<string>;
+		checkoutOnly?: boolean;
 	},
 ): DependencyGraph {
 	const index = createTaskRecordIndex(options);
@@ -321,17 +330,4 @@ export function buildDependencyTree(graph: DependencyGraph, direction: Dependenc
 		stack.push({ id: childId, childIds: children.get(childId) ?? [], position: 0, into: treeNode.children });
 	}
 	return roots;
-}
-
-/**
- * One line naming the records that lost a stored reference when a task ID was vacated.
- * Every surface says it in the same words, and says nothing when the operation changed no other
- * record.
- */
-export function formatDependencyCleanupMessage(
-	vacatedTaskId: string,
-	cleanedTaskIds: readonly string[],
-): string | null {
-	if (cleanedTaskIds.length === 0) return null;
-	return `Removed references to ${vacatedTaskId} from ${cleanedTaskIds.join(", ")}`;
 }

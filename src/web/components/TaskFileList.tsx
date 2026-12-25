@@ -1,16 +1,26 @@
-import { type FormEvent, useId } from "react";
-import { Link } from "react-router-dom";
+import type { ComponentType, FormEvent } from "react";
+import { Link, type LinkProps } from "react-router-dom";
+import type { TaskReference } from "../../core/task-references.ts";
+import type { LinkedDocumentSummary } from "../../types";
+import { documentReferenceKey, parseRecordReference } from "../../utils/record-reference";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
+import { useOverviewTaskProject, useWorkspace } from "../contexts/WorkspaceContext";
+import { architectureLink, flowLink } from "../lib/groma-links.ts";
 import { taskFileLinkTarget } from "../lib/task-links.ts";
 import { EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
-import { TaskPanel } from "./TaskPageLayout";
+import { RecordLink } from "./RecordProjects";
+import { TaskSection } from "./TaskPageLayout";
+import { TaskEntryForm } from "./TaskSections";
+import { ArchitectureIcon } from "./ui/icons";
 
 interface TaskFileListProps {
 	/** The panel's caption: "References", "Modified files" or "Documentation". */
 	title: string;
-	/** Paths from the project root and URLs, in the order the task lists them. */
-	items: string[];
+	/** The entries in the order the task lists them, each with what it names. */
+	items: TaskReference[];
+	documents?: LinkedDocumentSummary[];
 	/** What the panel says while the list is empty. */
 	emptyText: string;
 	/** The singular name of an entry, for the remove buttons: "reference", "modified file". */
@@ -25,22 +35,33 @@ interface TaskFileListProps {
 	/**
 	 * Present while the task is being read on a live server. Each path is then a link that shows the file in the
 	 * viewer in place of the task text, the row of `viewedFile` (the file the viewer shows) is marked, and each path
-	 * has an Open in editor button. Without it, paths are plain text: in edit mode, in the dialog that creates a task
-	 * and in a static export, which has no server to read files from.
+	 * has an Open in editor button. Each architecture element and flow links to the map. Without it, paths, elements
+	 * and flows are plain text: while editing or creating a task and in a static export, which has no server to read
+	 * files from.
 	 */
 	fileViewer?: { viewedFile: string | null };
 }
 
-const isUrl = (value: string) => value.startsWith("http://") || value.startsWith("https://");
+function linkedRecord(item: string, documents: LinkedDocumentSummary[] = []) {
+	const parsed = parseRecordReference(item);
+	if (!parsed) return;
+	const { reference, kind, fragment: suffix } = parsed;
+	if (kind === "decision") {
+		return { base: "/decisions" as const, record: { id: reference, title: "" }, suffix };
+	}
+	const key = documentReferenceKey(reference);
+	const record = documents.find((doc) => documentReferenceKey(doc.id) === key);
+	return { base: "/documentation" as const, record: record ?? { id: reference, title: "" }, suffix };
+}
 
 /**
- * A panel beside the task's reading column that lists files and links: each row has a file or link icon and the path
- * in mono, a URL opens in a new tab, a path can open in the file viewer and the editor (fileViewer), and while the
- * task can be changed a row can be removed and a new entry added.
+ * Each entry is displayed by its kind. A record, a URL and, on a live read, a file or an architecture element or flow
+ * are links; text never is. Only files can open in an editor.
  */
 export default function TaskFileList({
 	title,
 	items,
+	documents,
 	emptyText,
 	entryName,
 	onRemove,
@@ -49,8 +70,8 @@ export default function TaskFileList({
 	scrolls = false,
 	fileViewer,
 }: TaskFileListProps) {
-	const { apiClient } = useBrowserAccess();
-	const inputId = useId();
+	const { apiClient, sections } = useBrowserAccess();
+	const { t } = useI18n();
 	const editor = useOpenInEditor();
 
 	const addEntry = (event: FormEvent<HTMLFormElement>) => {
@@ -58,32 +79,47 @@ export default function TaskFileList({
 		const input = event.currentTarget.elements.namedItem("entry") as HTMLInputElement;
 		const value = input.value.trim();
 		// Only a new entry is a change.
-		if (value && !items.includes(value)) {
+		if (value && !items.some((item) => item.value === value)) {
 			onAdd?.(value);
 			input.value = "";
 		}
 	};
 
 	return (
-		<TaskPanel title={title} count={items.length}>
+		<TaskSection title={title} detail={items.length > 0 && <span className="section-caption">{items.length}</span>}>
 			{items.length > 0 ? (
 				<ul role="list" className={`-mx-1.5 flex flex-col gap-px ${scrolls ? "max-h-64 overflow-y-auto overscroll-contain" : ""}`}>
-					{items.map((item, index) => {
-						const opensInViewer = fileViewer !== undefined && !isUrl(item);
-						const isViewed = opensInViewer && fileViewer.viewedFile === item;
+					{items.map((entry, index) => {
+						const item = entry.value;
+						const record = entry.kind === "record" ? linkedRecord(item, documents) : undefined;
+						const file = fileViewer !== undefined && entry.kind === "path";
+						const onMap = fileViewer !== undefined && (entry.kind === "element" || entry.kind === "flow");
+						const isViewed = file && fileViewer.viewedFile === item;
 						return (
 							<li
 								key={`${index}-${item}`}
 								className={`group flex min-h-[30px] items-center gap-0.5 rounded-[7px] pr-0.5 pl-1.5 ${isViewed ? "bg-surface-2 ring-1 ring-line ring-inset" : "hover:bg-hover"}`}
 							>
-								{opensInViewer ? <FileLink path={item} isViewed={isViewed} /> : <EntryText entry={item} />}
-								{opensInViewer && (
+								{record && (record.base === "/documentation" ? sections.docs : sections.decisions) ? (
+									<RecordLink
+										{...record}
+										className="flex min-w-0 flex-1 items-baseline gap-1.5 rounded px-1 py-[5px] text-[12px] text-ink-2 hover:text-ink hover:underline focus-ring"
+									>
+										<span className="font-mono text-[11.5px] wrap-anywhere">{item}</span>
+										{record.record.title && <span className="truncate">{record.record.title}</span>}
+									</RecordLink>
+								) : file || onMap ? (
+									<ReferenceLink entry={entry} isViewed={isViewed} />
+								) : (
+									<EntryText entry={entry} />
+								)}
+								{file && (
 									<button
 										type="button"
 										onClick={() => void editor.open(() => apiClient.openProjectFileInEditor(item))}
 										disabled={editor.pending}
-										aria-label={`Open ${item} in your editor`}
-										title="Open in editor"
+										aria-label={t("taskDetails.openItemInEditor", { item })}
+										title={t("taskDetails.openInEditor")}
 										className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-3 transition-colors duration-200 hover:bg-surface-2 hover:text-ink focus-ring disabled:opacity-50"
 									>
 										<EditorIcon />
@@ -93,8 +129,8 @@ export default function TaskFileList({
 									<button
 										type="button"
 										onClick={() => onRemove(index)}
-										aria-label={`Remove ${entryName} ${item}`}
-										title={`Remove ${entryName}`}
+										aria-label={t("taskDetails.removeEntryItem", { entry: entryName, item })}
+										title={t("taskDetails.removeEntry", { entry: entryName })}
 										className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-3 opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-surface-2 hover:text-blocked focus-visible:opacity-100 focus-ring"
 									>
 										<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
@@ -106,64 +142,64 @@ export default function TaskFileList({
 						);
 					})}
 				</ul>
-			) : (
+			) : emptyText ? (
 				<p className="text-xs text-ink-3">{emptyText}</p>
-			)}
+			) : null}
 			{editor.failure && <EditorFailureNotice failure={editor.failure} onDismiss={editor.dismiss} />}
-			{onAdd && (
-				<form onSubmit={addEntry} className="flex gap-1.5">
-					<label htmlFor={inputId} className="sr-only">
-						{`Add ${entryName}`}
-					</label>
-					<input
-						id={inputId}
-						name="entry"
-						type="text"
-						placeholder={addPlaceholder}
-						className="h-8 min-w-0 flex-1 rounded-control border border-line bg-surface px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-3 focus-ring"
-					/>
-					<button
-						type="submit"
-						className="h-8 shrink-0 rounded-control border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring"
-					>
-						Add
-					</button>
-				</form>
-			)}
-		</TaskPanel>
+			{onAdd && <TaskEntryForm name="entry" entry={entryName} placeholder={addPlaceholder} onSubmit={addEntry} />}
+		</TaskSection>
 	);
 }
 
-/** A file the task names, as a link that shows it in the viewer in place of the task text (taskFileLinkTarget). */
-function FileLink({ path, isViewed }: { path: string; isViewed: boolean }) {
-	const target = taskFileLinkTarget(path, useAddressBarLocation());
+/** A file opens in the viewer; an architecture element or flow opens on the map. */
+function ReferenceLink({ entry, isViewed }: { entry: TaskReference; isViewed: boolean }) {
+	const location = useAddressBarLocation();
+	const project = useOverviewTaskProject();
+	const scopeId = useWorkspace()?.scopeId;
+	const { t } = useI18n();
+	let target: Pick<LinkProps, "to" | "state" | "reloadDocument">;
+	if (entry.kind === "element") target = { to: architectureLink(entry.element, project, scopeId) };
+	else if (entry.kind === "flow") target = flowLink(entry.value, project, scopeId);
+	else target = taskFileLinkTarget(entry.value, location);
+	const Icon = ENTRY_ICONS[entry.kind] ?? FileIcon;
 	return (
 		<Link
-			to={target.to}
-			state={target.state}
-			replace={target.replace}
+			{...target}
+			title={entry.kind === "path" ? undefined : t("nav.architectureMap")}
 			aria-current={isViewed ? "true" : undefined}
 			className={`flex min-w-0 flex-1 items-center gap-[7px] rounded-[4px] py-[5px] font-mono text-[11.5px] leading-[1.35] wrap-anywhere transition-colors duration-200 hover:text-ink focus-ring ${isViewed ? "text-ink" : "text-ink-2"}`}
 		>
 			<span className="flex shrink-0 text-ink-3">
-				<FileIcon />
+				<Icon />
 			</span>
-			<span className="min-w-0">{path}</span>
+			<span className="min-w-0">{entry.value}</span>
 		</Link>
 	);
 }
 
-/** An entry that does not open in the viewer: a URL, which opens in a new tab, or a path shown as text. */
-function EntryText({ entry }: { entry: string }) {
+const ENTRY_ICONS: Partial<Record<TaskReference["kind"], ComponentType>> = {
+	url: LinkIcon,
+	path: FileIcon,
+	element: ArchitectureIcon,
+	flow: ArchitectureIcon,
+};
+
+/** An entry that does not open in place: a URL, which opens in a new tab, or a value shown as text. */
+function EntryText({ entry }: { entry: TaskReference }) {
+	const Icon = ENTRY_ICONS[entry.kind];
 	return (
 		<span className="flex min-w-0 flex-1 items-center gap-[7px] py-[5px] font-mono text-[11.5px] leading-[1.35] text-ink-2 wrap-anywhere">
-			<span className="flex shrink-0 text-ink-3">{isUrl(entry) ? <LinkIcon /> : <FileIcon />}</span>
-			{isUrl(entry) ? (
-				<a href={entry} target="_blank" rel="noopener noreferrer" className="min-w-0 rounded-[4px] text-accent-text hover:underline focus-ring">
-					{entry}
+			{Icon && (
+				<span className="flex shrink-0 text-ink-3">
+					<Icon />
+				</span>
+			)}
+			{entry.kind === "url" ? (
+				<a href={entry.value} target="_blank" rel="noopener noreferrer" className="min-w-0 rounded-[4px] text-accent-text hover:underline focus-ring">
+					{entry.value}
 				</a>
 			) : (
-				<span className="min-w-0">{entry}</span>
+				<span className="min-w-0">{entry.value}</span>
 			)}
 		</span>
 	);
