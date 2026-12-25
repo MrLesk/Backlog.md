@@ -1,6 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { WorkspaceOverviewTask } from "../../core/workspace";
+import { countsTask, hasNoMilestone } from "../../core/workspace-milestone-lanes";
 import { collectDescendantIds, countLeafReposInSubtree, relativeLineageLabel } from "../../utils/subproject-tree";
 import { needsFeedback } from "../../utils/task-questions";
 import { isTerminalStatus } from "../../utils/terminal-status";
@@ -9,13 +10,7 @@ import { NO_MILESTONE, writeTaskFilters } from "../lib/task-filters";
 import type { TaskLayout } from "../lib/task-view";
 import { useLaneMode } from "../lib/use-lane-mode";
 import { useWorkspaceMilestones } from "../lib/use-workspace-milestones";
-import {
-	countsTask,
-	findWorkspaceMilestone,
-	hasNoMilestone,
-	readWorkspaceMilestones,
-	type WorkspaceMilestone,
-} from "../lib/workspace-milestones";
+import { findWorkspaceMilestone, readWorkspaceMilestones, type WorkspaceMilestone } from "../lib/workspace-milestones";
 import type { WorkspaceProjectView, WorkspaceTaskRow } from "../lib/workspace-overview";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
 import { OpenQuestionsIcon } from "./OpenQuestionsMark";

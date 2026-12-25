@@ -478,15 +478,24 @@ export async function openSharedTaskFilterPicker(ctx: SharedFilterPickerContext)
 		return value === null ? { kind: "cancelled" } : { kind: "priority", value };
 	}
 
-	const value = await openSingleSelectFilterPopup({
-		screen: ctx.screen,
+	const value = await openMilestoneFilterPopup(ctx.screen, textChoices(ctx.milestones), ctx.selectedMilestone);
+	return value === null ? { kind: "cancelled" } : { kind: "milestone", value };
+}
+
+/** Resolves to "" for all milestones, NO_MILESTONE_FILTER_VALUE or the value of a milestone, or to null after Esc. */
+export async function openMilestoneFilterPopup(
+	screen: ScreenInterface,
+	milestones: FilterPopupChoice[],
+	selectedValue: string,
+): Promise<string | null> {
+	return await openSingleSelectFilterPopup({
+		screen,
 		title: "Milestone Filter",
-		selectedValue: ctx.selectedMilestone,
+		selectedValue,
 		choices: [
 			{ label: "All", value: "" },
 			{ label: NO_MILESTONE_FILTER_LABEL, value: NO_MILESTONE_FILTER_VALUE },
-			...ctx.milestones.map((milestone) => ({ label: milestone, value: milestone })),
+			...milestones,
 		],
 	});
-	return value === null ? { kind: "cancelled" } : { kind: "milestone", value };
 }

@@ -27,6 +27,7 @@ import { openMultiSelectFilterPopup } from "../components/filter-popup.ts";
 import { createLiveRows, type LiveRow } from "../components/live-rows.ts";
 import { openTextPopup } from "../components/text-popup.ts";
 import { formatShellKeyHints, wrapTaggedLines } from "../footer-content.ts";
+import { fitMilestoneTitle, nameMilestoneProject, type ProjectNames } from "../milestone-title.ts";
 import { getStatusIcon } from "../status-icon.ts";
 import { clipTitle, formatProjectHeading } from "../task-row.ts";
 import { getTuiTheme, tuiFg } from "../theme.ts";
@@ -82,31 +83,15 @@ function filterEntries({ rows, archivedRows }: WorkspaceMilestones, filter: Mile
 	return toEntries(rows.filter((row) => row.isCompleted === (filter === "completed")));
 }
 
-/** How a row names a project, for example `Shop / Storefront`, and `Storefront` where that is too long. */
-interface ProjectNames {
-	full: string;
-	short: string;
-}
-
 /** One column stays empty. Blessed breaks a row that fills the whole list and ends in a color. */
 function rowWidth(list: ListInterface): number {
 	return Number(list.width) - 1;
 }
 
-/** The columns that a title and a project name keep when they share a row. */
-const MIN_TITLE_WIDTH = 5;
-const MIN_PROJECT_WIDTH = 5;
-
-/** The title of a row and its project, if it names one. Without room for both, the title is cut first. */
-function formatTitle(title: string, project: ProjectNames | undefined, width: number): string {
-	const separator = " · ";
-	const projectRoom = width - MIN_TITLE_WIDTH - separator.length;
-	if (!project || projectRoom < MIN_PROJECT_WIDTH) return `{bold}${escapeTags(clipTitle(title, width))}{/bold}`;
-
-	const hasRoomForAll = blessed.unicode.stringDisplayWidth(title + separator + project.full) <= width;
-	const note = separator + (hasRoomForAll ? project.full : clipTitle(project.short, projectRoom));
-	const shownTitle = clipTitle(title, width - blessed.unicode.stringDisplayWidth(note));
-	return `{bold}${escapeTags(shownTitle)}{/bold}${tuiFg(escapeTags(note), getTuiTheme().accentText)}`;
+/** The title of a row and its project, if it names one. */
+function formatTitle(milestoneTitle: string, namedProject: ProjectNames | undefined, width: number): string {
+	const { title, project } = fitMilestoneTitle(milestoneTitle, namedProject, width);
+	return `{bold}${escapeTags(title)}{/bold}${tuiFg(escapeTags(project), getTuiTheme().accentText)}`;
 }
 
 function formatProgressBar(progress: number, width: number, color: string): string {
@@ -144,12 +129,8 @@ export function mountWorkspaceMilestonesTab(ctx: ShellTabContext, workspaceRoot:
 
 	const findProject = ({ treePath }: Pick<MilestoneRow, "treePath">) =>
 		workspace?.projects.find((project) => project.treePath === treePath);
-	/** The names of a row's project. The workspace itself and a project that is not in it any more have only one name. */
-	const nameProject = (row: Pick<MilestoneRow, "treePath" | "projectName">): ProjectNames => {
-		const project = findProject(row);
-		if (!workspace || !project) return { full: row.projectName, short: row.projectName };
-		return { full: workspace.nameOf(project), short: project.name ?? project.id };
-	};
+	const nameProject = (row: Pick<MilestoneRow, "treePath" | "projectName">) =>
+		nameMilestoneProject(row, workspace?.projects ?? []);
 
 	// --- What the panes show ---
 

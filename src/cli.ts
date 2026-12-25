@@ -4058,7 +4058,7 @@ function addBoardOptions(cmd: Command) {
 		)
 		.option("-l, --layout <layout>", "board layout (horizontal|vertical)", "horizontal")
 		.option("--vertical", "use vertical layout (shortcut for --layout vertical)")
-		.option("-m, --milestones", "group the tasks of a project's board by milestone");
+		.option("-m, --milestones", "group the tasks by milestone");
 }
 
 async function handleBoardView(options: { layout?: string; vertical?: boolean; milestones?: boolean }) {

@@ -6,6 +6,7 @@ import {
 	generateMilestoneGroupedBoard,
 } from "../board.ts";
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
+import { buildMilestoneLanes, createLaneKeyResolver } from "../core/milestone-lanes.ts";
 import { needsCompletionOverride, TaskCompletionConflict } from "../core/task-completion.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
@@ -21,7 +22,13 @@ import { sameTaskContent } from "../utils/task-watcher.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { bindClickableFooterBox } from "./components/action-bar.ts";
 import { type BoardColumn, createBoardColumn, orderColumnTasks, selectedRowStyle } from "./components/board-column.ts";
-import { type BoardView, createLaneBoard, type TaskPosition } from "./components/board-lanes.ts";
+import {
+	type BoardView,
+	createLaneBoard,
+	type LaneBoardColumn,
+	type LaneBoardContent,
+	type TaskPosition,
+} from "./components/board-lanes.ts";
 import { openConfirmPopup } from "./components/confirm-popup.ts";
 import { createFilterHeader, type FilterHeader, type FilterState } from "./components/filter-header.ts";
 import {
@@ -115,6 +122,13 @@ export function hasMoveBlockingBoardFilters(filters: BoardSharedFilters): boolea
 }
 
 type ColumnView = BoardColumn & ColumnData;
+
+/** The columns or the lanes of this board. A move starts at the selected position. */
+interface ProjectBoardView extends BoardView<Task> {
+	getSelectedPosition(): TaskPosition | undefined;
+	/** Gives the keys to the board. Selects the task with this ID if the board shows it. */
+	focus(taskId?: string): void;
+}
 
 export function prepareBoardColumns(
 	tasks: Task[],
@@ -378,7 +392,10 @@ export async function renderBoardTui(
 		let configuredLabels = collectAvailableLabels(initialTasks, options?.availableLabels ?? []);
 		const priorityOptions = getPriorityOptions(options?.priorities);
 		let availableMilestones = [...(options?.availableMilestones ?? [])];
-		const resolveMilestoneLabel = createMilestoneFilterValueResolver(options?.milestoneEntities ?? []);
+		const milestones = options?.milestoneEntities ?? [];
+		const archivedMilestones = options?.archivedMilestones ?? [];
+		const laneKeyOf = createLaneKeyResolver(milestones, archivedMilestones);
+		const resolveMilestoneLabel = createMilestoneFilterValueResolver(milestones);
 		availableMilestones = Array.from(
 			new Set([
 				...availableMilestones,
@@ -492,7 +509,7 @@ export async function renderBoardTui(
 		/** The tasks among which a move finds its place: a whole column, or with milestone lanes one lane in the column. */
 		const getTasksAt = (columns: ColumnData[], { status, lane }: TaskPosition): Task[] => {
 			const tasks = columns.find((column) => column.status === status)?.tasks ?? [];
-			return lane ? tasks.filter((task) => laneBoard.laneKeyOf(task) === lane.key) : tasks;
+			return lane ? tasks.filter((task) => laneKeyOf(task) === lane.key) : tasks;
 		};
 
 		/** The real task ids at the target minus `excludeIds`: the base the ghost inserts into. */
@@ -619,15 +636,19 @@ export async function renderBoardTui(
 			if (active && !renderingView) updateFooter();
 		};
 
-		const getFormattedItems = (tasks: Task[], taskList: ListInterface) => {
-			const width = typeof taskList.width === "number" ? taskList.width : getTerminalWidth();
-			const formatRow = createTaskRowFormatter(tasks, {
+		/** `tasks` are all tasks of a column. Their IDs line up. */
+		const createCardFormatter = (tasks: Task[], width: number) =>
+			createTaskRowFormatter(tasks, {
 				view: "board",
 				width,
 				cardHeight,
 				...outline,
 				dateFormat: options?.dateFormat,
 			});
+
+		const getFormattedItems = (tasks: Task[], taskList: ListInterface) => {
+			const width = typeof taskList.width === "number" ? taskList.width : getTerminalWidth();
+			const formatRow = createCardFormatter(tasks, width);
 			const marked = getMarkedIds();
 			return tasks.map((task) => formatRow(task, marked.has(task.id)));
 		};
@@ -781,8 +802,8 @@ export async function renderBoardTui(
 			const column = columns[currentCol];
 			if (column) selectColumnRow(column, index, true);
 		};
-		const columnsView: BoardView = {
-			getSelectedTask() {
+		const columnsView: ProjectBoardView = {
+			getSelectedCard() {
 				const column = columns[currentCol];
 				return column?.tasks[column.list.selected ?? 0];
 			},
@@ -806,21 +827,42 @@ export async function renderBoardTui(
 		};
 		const laneBoard = createLaneBoard({
 			parent: boardArea,
-			milestones: options?.milestoneEntities ?? [],
-			archivedMilestones: options?.archivedMilestones ?? [],
-			dateFormat: options?.dateFormat,
+			idOf: (task: Task) => task.id,
 			canUseMouse: canUseBoardMouse,
 			onSelect: showBoardHasKeys,
-			onTaskClick: (task) => {
+			onCardClick: (task) => {
 				options?.onTaskSelect?.(task);
 				void openTaskPopup(task);
 			},
-			onMoveClick: clickDuringMove,
-			onMoveWheel: stepMove,
 		});
+		/** What the lanes show in place of `data`, the columns of the board without lanes. */
+		const getLaneContent = (data: ColumnData[], filteredTasks: Task[]): LaneBoardContent<Task> => {
+			// The lanes count the tasks where they were before a move, so a move takes no lane off the board.
+			const savedTasks = prepareCurrentColumns(filteredTasks).flatMap((column) => column.tasks);
+			const savedTasksByLane = Map.groupBy(savedTasks, laneKeyOf);
+			const columns = data.map(({ status, tasks }): LaneBoardColumn<Task> => {
+				const tasksByLane = Map.groupBy(tasks, laneKeyOf);
+				return {
+					title: status,
+					completed: isTerminalStatus(status, configuredWorkflowStatuses),
+					cardCount: tasks.length,
+					lanes: new Map([...tasksByLane].map(([laneKey, cards]) => [laneKey, [{ cards }]])),
+					createFormatter: (width) => createCardFormatter(tasks, width),
+				};
+			});
+			return {
+				lanes: buildMilestoneLanes(currentTasks, configuredWorkflowStatuses, milestones, archivedMilestones),
+				countVisible: (laneKey) => savedTasksByLane.get(laneKey)?.length ?? 0,
+				columns,
+				filterKey: hasActiveSharedFilters() ? JSON.stringify(sharedFilters) : "",
+				focusMilestone: Boolean(sharedFilters.milestoneFilter),
+				cardHeight,
+				move: moveOp ? { ids: getMarkedIds(), onClick: clickDuringMove, onWheel: stepMove } : undefined,
+			};
+		};
 		let areLanesOn = options?.milestoneMode ?? false;
-		const currentView = () => (areLanesOn ? laneBoard : columnsView);
-		const getSelectedTask = () => currentView().getSelectedTask();
+		const currentView = (): ProjectBoardView => (areLanesOn ? laneBoard : columnsView);
+		const getSelectedTask = () => currentView().getSelectedCard();
 
 		/** Gives the keys to the board, for example after a popup. Selects the task with this ID if the board shows it. */
 		const focusBoard = (taskId?: string) => {
@@ -1080,21 +1122,7 @@ export async function renderBoardTui(
 				laneBoard.box.hidden = !areLanesOn;
 				if (areLanesOn) {
 					clearColumns();
-					const filterKey = hasActiveSharedFilters() ? JSON.stringify(sharedFilters) : "";
-					const focusMilestone = Boolean(sharedFilters.milestoneFilter);
-					laneBoard.update(
-						{
-							tasks: currentTasks,
-							columns: dataForColumns,
-							savedColumnTasks: prepareCurrentColumns(filteredTasks).flatMap((column) => column.tasks),
-							movingIds: getMarkedIds(),
-							outline,
-							filterKey,
-							focusMilestone,
-							cardHeight,
-						},
-						selectedId,
-					);
+					laneBoard.update(getLaneContent(dataForColumns, filteredTasks), selectedId);
 					if (currentFocus === "board") focusBoard();
 				} else if (heightChanged || shouldRebuildColumns(currentColumnsData, dataForColumns)) {
 					rebuildColumns(dataForColumns, selectedId);
@@ -1333,7 +1361,7 @@ export async function renderBoardTui(
 
 		keys.bind(["g", "G", "S-g"], () => {
 			if (isBoardNavigationBlocked()) return;
-			const taskId = areLanesOn ? laneBoard.getLastSelectedTaskId() : getSelectedTask()?.id;
+			const taskId = areLanesOn ? laneBoard.getLastSelectedCardId() : getSelectedTask()?.id;
 			areLanesOn = !areLanesOn;
 			options?.onMilestoneModeChange?.(areLanesOn);
 			renderView(taskId);

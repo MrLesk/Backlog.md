@@ -32,6 +32,38 @@ export function orderColumnTasks(tasks: Task[], completed: boolean): Task[] {
 	return ordered;
 }
 
+/** The columns on the screen, from left to right. A board can have more columns than fit. */
+export interface ShownColumns {
+	/** The position of the leftmost one among all columns of the board. */
+	first: number;
+	count: number;
+}
+
+/**
+ * The columns that fit, among them the selected one. The board scrolls sideways only as far as needed to show the
+ * selected column, and leaves no empty space on the right.
+ */
+export function fitColumns(
+	shown: ShownColumns,
+	{
+		boardWidth,
+		minColumnWidth,
+		columnCount,
+		selected,
+	}: { boardWidth: number; minColumnWidth: number; columnCount: number; selected: number },
+): ShownColumns {
+	const count = Math.min(columnCount, Math.max(1, Math.floor(boardWidth / minColumnWidth)));
+	const first = Math.max(selected - count + 1, Math.min(shown.first, selected, columnCount - count));
+	return { first, count };
+}
+
+/** Where a column stands on the screen. The last one takes the rest of the width. */
+export function columnBounds(place: number, count: number, boardWidth: number): { left: number; width: number } {
+	const width = Math.floor(boardWidth / count);
+	const left = place * width;
+	return { left, width: place === count - 1 ? boardWidth - left : width };
+}
+
 /** The frame of a column. The keys act on the column with the active frame. */
 export function createColumnFrame(options: {
 	parent: ElementInterface;

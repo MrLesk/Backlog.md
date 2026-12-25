@@ -64,6 +64,8 @@ groma:
     - scanner: typescript
       file: src/ui/components/text-popup.ts
       symbol: openTextPopup
+    - scanner: typescript
+      file: src/ui/milestone-title.ts
   technology: neo-neo-bblessed
 description: Shared screens, lists, popups and formatting for the terminal UI
 ---

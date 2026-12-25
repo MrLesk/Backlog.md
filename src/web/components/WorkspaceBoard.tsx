@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { mergeWorkspaceBoardColumns } from "../../core/workspace-board";
+import { buildWorkspaceMilestoneLanes, groupByMilestoneLane } from "../../core/workspace-milestone-lanes";
 import type { Task } from "../../types";
 import { createTaskHierarchy } from "../../utils/task-subtasks";
 import { BrowserAccessProvider } from "../contexts/BrowserAccessContext";
@@ -7,7 +8,7 @@ import { useI18n } from "../contexts/I18nContext";
 import { DEFAULT_LANE_KEY, type LaneMode, sortTasksForStatus } from "../lib/lanes";
 import { type SubtaskLevels, type TaskNesting, useSubtaskLevelsByProject } from "../lib/task-nesting";
 import { useMilestoneLanes } from "../lib/use-milestone-lanes";
-import { buildWorkspaceMilestoneLanes, groupByMilestoneLane, type WorkspaceMilestone } from "../lib/workspace-milestones";
+import type { WorkspaceMilestone } from "../lib/workspace-milestones";
 import type { WorkspaceProjectView, WorkspaceTaskRow } from "../lib/workspace-overview";
 import { BoardColumnFrame, BoardColumnGrid, EmptyColumnText } from "./BoardColumn";
 import MilestoneLanes from "./MilestoneLanes";
@@ -88,7 +89,10 @@ export default function WorkspaceBoard({
 	};
 
 	const lanes = useMemo(
-		() => (laneMode === "milestone" ? buildWorkspaceMilestoneLanes(rows, milestones) : []),
+		() =>
+			laneMode === "milestone"
+				? buildWorkspaceMilestoneLanes(rows, milestones, ({ stage }) => stage === "completed")
+				: [],
 		[laneMode, rows, milestones],
 	);
 	/** The visible tasks of each lane by project. */

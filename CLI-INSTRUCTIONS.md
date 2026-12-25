@@ -424,7 +424,7 @@ Active milestones (2):
 - `milestone unlink` and archiving, restoring or deleting a workspace milestone change nothing in the projects.
 - In a workspace, `task list -m` and `task flow -m` also read the tasks of the milestones that are linked to the one they find. They use the closest title only when no project has a milestone with exactly this ID or title.
 - In the statistics of a workspace, the row of a milestone counts the tasks of its linked milestones too. Its forecast uses the pace of the projects these tasks are in.
-- The links are stored only in the workspace milestone, as `project_milestones`. The Milestones tab of a workspace in the terminal UI shows the same list, and there you can also change the workspace's own milestones and their links. Some commands, such as `backlog board`, do not show the links yet and count only the tasks of the milestone's own project. A rename in the browser or the terminal UI also changes linked milestones.
+- The links are stored only in the workspace milestone, as `project_milestones`. The Milestones tab of a workspace in the terminal UI shows the same list, and there you can also change the workspace's own milestones and their links. The Kanban of a workspace in the terminal UI (`backlog board`) and the page All tasks in the browser can filter and group tasks by these milestones. The board of one project counts only the tasks of that project. A rename in the browser or the terminal UI also changes linked milestones.
 
 ## Search
 
