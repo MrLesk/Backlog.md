@@ -16,12 +16,12 @@ import { readMutationDemotionCause } from "../core/mutation-state.ts";
 import {
 	findParentTask,
 	parentNotFoundMessage,
-	parseSearchQuery,
 	parseSearchTypes,
 	parseTaskListQuery,
 	readTaskList,
 	runSearchQuery,
 } from "../core/project-list-queries.ts";
+import { searchQueryForBrowser } from "../core/search-filters.ts";
 import { parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadSingleProjectStatistics } from "../core/statistics-loader.ts";
 import { TaskCompletionConflict } from "../core/task-completion.ts";
@@ -497,7 +497,7 @@ export class BrowserProject {
 			};
 			const types = parseSearchTypes(options);
 			if (!types.length) return Response.json({ error: "type must be task, document, or decision" }, { status: 400 });
-			const query = await parseSearchQuery(this.core, options, types);
+			const query = searchQueryForBrowser(options, await this.core.filesystem.loadConfig(), types);
 			const results = await runSearchQuery(this.core, params.get("query") ?? undefined, query, {
 				includeReadiness: params.get("includeReadiness") === "true",
 				refreshCrossBranch: true,

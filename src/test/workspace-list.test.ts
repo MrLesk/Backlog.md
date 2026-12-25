@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { BACKLOG_DATA_VERSION } from "../constants/index.ts";
@@ -915,16 +915,12 @@ describe("lists scoped to a parent project with --project", () => {
 describe("workspace filters", () => {
 	/**
 	 * A workspace root with two projects, api and web, that both number their tasks WK-1, WK-2, ... and
-	 * differ in statuses: only api (and the root) has "In Review".
+	 * differ in statuses: only api has "In Review", and web writes "Todo" for "To Do".
 	 */
 	async function createFilterWorkspace() {
-		const platform = new Core(root);
-		await initializeFilesystemTestProject(platform, "Platform");
-		const platformConfig = await platform.filesystem.loadConfig();
-		if (!platformConfig) throw new Error("Expected initialized workspace");
-		await platform.filesystem.saveConfig({ ...platformConfig, statuses: ["To Do", "In Review", "Done"] });
+		await initializeFilesystemTestProject(new Core(root), "Platform");
 		const api = await createProject("api", ["To Do", "In Review", "Done"]);
-		const web = await createProject("web", ["To Do", "Done"]);
+		const web = await createProject("web", ["Todo", "Done"]);
 		await addConfiguredSubprojects(root, ["./api", "./web"]);
 
 		const apiSpring = await api.createMilestone("Spring refresh");
@@ -955,6 +951,7 @@ describe("workspace filters", () => {
 		const webSpring = await web.createMilestone("Spring refresh");
 		await web.createTaskFromInput({
 			title: "Cart badge",
+			status: "Todo",
 			priority: "medium",
 			assignee: ["@sam"],
 			milestone: webSpring.id,
@@ -1001,7 +998,7 @@ describe("workspace filters", () => {
 			["-m", "spring"],
 			["--priority", "high"],
 			["--type", "bug"],
-			["-s", "In Review"],
+			["-s", "To Do"],
 		]) {
 			await expectRootMatchesProjects(["task", "list", ...filter], "tasks");
 		}
@@ -1023,7 +1020,7 @@ describe("workspace filters", () => {
 			["--priority", "high"],
 			["--task-type", "bug"],
 			["--assignee", "@sam"],
-			["--status", "In Review"],
+			["--status", "To Do"],
 		]) {
 			await expectRootMatchesProjects(["search", "cart", ...filter], "results");
 		}
@@ -1049,12 +1046,43 @@ describe("workspace filters", () => {
 		}
 
 		// A value only some projects accept names the first project that refuses it, so the reader knows where.
-		const web = await cli(root, "--project", "web", "task", "list", "--plain", "--exclude-status", "In Review");
-		const workspace = await cli(root, "task", "list", "--plain", "--exclude-status", "In Review");
+		await appendFile(join(root, "web/backlog/config.yml"), 'priorities: ["High", "Medium"]\n');
+		const web = await cli(root, "--project", "web", "task", "list", "--plain", "--priority", "low");
+		const workspace = await cli(root, "task", "list", "--plain", "--priority", "low");
 		expect(web.exitCode).toBe(1);
 		expect(workspace.exitCode).toBe(1);
 		expect(workspace.stderr.toString()).toBe(`[web] ${web.stderr.toString()}`);
 		expect(workspace.text()).toBe("");
+	});
+
+	it("accepts a status that at least one project has and refuses one that no project has", async () => {
+		await createFilterWorkspace();
+		for (const command of [
+			["task", "list"],
+			["search", "cart"],
+		]) {
+			// Only api has "In Review". web has no task to list with it and none to leave out.
+			const inReview = await cli(root, ...command, "--plain", "--status", "In Review");
+			expect(inReview.text(), command.join(" ")).toContain("Cart drawer");
+			expect(inReview.text()).not.toContain("[web]");
+			const others = await cli(root, ...command, "--plain", "--exclude-status", "In Review");
+			expect(others.text(), command.join(" ")).toContain("Cart badge");
+			expect(others.text()).not.toContain("Cart drawer");
+
+			for (const flag of ["status", "exclude-status"]) {
+				const refused = await cli(root, ...command, "--json", `--${flag}`, "Bogus");
+				expect({ exitCode: refused.exitCode, stderr: refused.stderr.toString(), stdout: refused.text() }).toEqual({
+					exitCode: 1,
+					stderr: `Invalid ${flag}: Bogus. Valid statuses are: To Do, In Progress, Done, In Review\n`,
+					stdout: "",
+				});
+			}
+		}
+
+		// The project switch of the terminal view narrows the rows. The status of another project stays valid there.
+		const inWeb = { subprojectFilter: "web" };
+		expect(await collectSuperprojectTasks({ root }, { status: "In Review" }, inWeb)).toEqual([]);
+		expect(await collectSuperprojectTasks({ root }, { excludeStatus: "In Review" }, inWeb)).toHaveLength(2);
 	});
 
 	it("lists a --parent task's children from the one project that has it and refuses an ID several projects share", async () => {

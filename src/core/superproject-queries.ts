@@ -11,6 +11,7 @@ import type {
 } from "../types/index.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import { matchesLabelFilter } from "../utils/label-filter.ts";
+import { getValidStatuses } from "../utils/status.ts";
 import { collectDescendantIds } from "../utils/subproject-tree.ts";
 import { sortTasks } from "../utils/task-sorting.ts";
 import { Core, RecordRefusedError } from "./backlog.ts";
@@ -323,6 +324,21 @@ async function prepareEachProject<P>(
 }
 
 /**
+ * The statuses that `--status` and `--exclude-status` can name at a workspace root: those of all projects, also when
+ * the terminal view shows only some of them. Every project checks the two filters against this list, so a status is
+ * refused only when no project has it. Undefined when neither filter is given, because then there is nothing to check.
+ * A project that cannot be read is skipped without a warning, because the list or search itself prints that warning.
+ */
+async function readWorkspaceStatuses(
+	workspace: WorkspaceRead,
+	{ status, excludeStatus }: Pick<TaskListOptions, "status" | "excludeStatus">,
+): Promise<string[] | undefined> {
+	if (!status && !excludeStatus) return undefined;
+	const scopes = await loadReadableScopes(workspace, { unreadable: "skip" });
+	return collectRows(scopes, ({ root }) => getValidStatuses(new Core(root, { workspaceRoot: workspace.root })), "skip");
+}
+
+/**
  * The `-m` filter of `task list`. The milestone is looked up in the whole workspace, also when the terminal view shows
  * only some of its projects. The Core of a listed project keeps its tasks, so the list does not read them again.
  */
@@ -359,9 +375,10 @@ export async function collectSuperprojectTasks(
 ): Promise<ScopedTask[]> {
 	const scopes = await loadReadableScopes(workspace, { subprojectFilter, unreadable });
 	const milestone = options.milestone?.trim();
+	const workspaceStatuses = await readWorkspaceStatuses(workspace, options);
 	const prepare = async (core: Core) => {
 		// A project does not know the milestones of the others, so `readMilestoneFilter` filters by milestone below.
-		const query = await parseTaskListQuery(core, { ...options, milestone: undefined });
+		const query = await parseTaskListQuery(core, { ...options, milestone: undefined }, workspaceStatuses);
 		const parentTaskId = query.parent ? await findParentTask(core, query.parent) : undefined;
 		return { query, parentTaskId };
 	};
@@ -443,7 +460,10 @@ export async function collectSuperprojectSearchHits(
 	subprojectFilter?: string,
 ): Promise<ScopedSearchHit[]> {
 	const scopes = await loadReadableScopes(workspace, { subprojectFilter });
-	const projects = await prepareEachProject(workspace.root, scopes, (core) => parseSearchQuery(core, options, types));
+	const workspaceStatuses = await readWorkspaceStatuses(workspace, options);
+	const projects = await prepareEachProject(workspace.root, scopes, (core) =>
+		parseSearchQuery(core, options, types, workspaceStatuses),
+	);
 	const collected = await collectRows(projects, async (project) => {
 		const config = await project.core.fs.loadConfig();
 		const projectName = project.name ?? config?.projectName ?? project.id;

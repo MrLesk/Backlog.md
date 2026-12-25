@@ -255,6 +255,44 @@ describe("CLI Integration", () => {
 			expect(outShort).not.toContain("TASK-1");
 		});
 
+		it("should find a task whose file writes the configured status with other spaces", async () => {
+			const core = new Core(TEST_DIR);
+			const config = await core.filesystem.loadConfig();
+			if (!config) throw new Error("Expected test config to exist");
+			await core.filesystem.saveConfig({ ...config, statuses: ["Todo", "Done"] });
+			await core.createTask(
+				{
+					id: "task-1",
+					title: "First Task",
+					status: "To Do",
+					assignee: [],
+					createdDate: "2025-06-08",
+					labels: [],
+					dependencies: [],
+				},
+				false,
+			);
+
+			for (const status of ["Todo", "to do"]) {
+				const result = await $`bun ${CLI_PATH} task list --plain --status ${status}`.cwd(TEST_DIR).quiet();
+				expect(result.stdout.toString(), status).toContain("TASK-1 - First Task");
+			}
+		});
+
+		it("should reject a status that the project does not have", async () => {
+			for (const args of [
+				["--plain", "--status", "Bogus"],
+				["--json", "--status", "Done,Bogus"],
+			]) {
+				const result = await $`bun ${CLI_PATH} task list ${args}`.cwd(TEST_DIR).nothrow().quiet();
+				expect(result.exitCode, args.join(" ")).toBe(1);
+				expect(result.stdout.toString()).toBe("");
+				expect(result.stderr.toString()).toContain(
+					"Invalid status: Bogus. Valid statuses are: To Do, In Progress, Done",
+				);
+			}
+		});
+
 		it("should filter tasks by assignee", async () => {
 			const core = new Core(TEST_DIR);
 

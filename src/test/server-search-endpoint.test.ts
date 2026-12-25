@@ -335,6 +335,12 @@ describe("BacklogServer search endpoint", () => {
 		await expect(fetchJson<Array<{ type: string }>>("/api/search?type=task&excludeStatus=Blocked")).rejects.toThrow();
 	});
 
+	it("finds nothing for an unknown status, because the search dialog searches while a person types", async () => {
+		const response = await fetch(`http://127.0.0.1:${serverPort}/api/search?type=task&query=search&status=In%20Prog`);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual([]);
+	});
+
 	it("returns default statuses from the statuses endpoint when configured statuses are empty", async () => {
 		if (server) {
 			await server.stop();

@@ -2,7 +2,8 @@
  * The filters of `task list`, `draft list` and `search`, checked against one project and run in it.
  * A project command runs them in its own project. At a workspace root the same functions run in every
  * project and the rows are merged (src/core/superproject-queries.ts), so a filter selects the same
- * records at both levels. A value the project refuses throws RecordRefusedError with the message the
+ * records at both levels. At a workspace root a status filter can name a status of any project
+ * (`readWorkspaceStatuses`). A value the project refuses throws RecordRefusedError with the message the
  * command prints.
  */
 import type { SearchResult, SearchResultType, Task, TaskListFilter } from "../types/index.ts";
@@ -19,8 +20,8 @@ import {
 import { sortTasks, TASK_SORT_FIELDS } from "../utils/task-sorting.ts";
 import type { Core } from "./backlog.ts";
 import {
-	canonicalStatusFilter,
 	canonicalTaskTypes,
+	parseStatusFilters,
 	type SearchCommandOptions,
 	type SearchQuery,
 	searchQueryForConfig,
@@ -79,28 +80,24 @@ export interface TaskListQuery {
 /**
  * Checks the `task list` options against this project's configuration, in the order the command
  * reports them, and returns the query. Sorting and the limit are left to the caller, because a
- * workspace applies them to the merged rows of all its projects.
+ * workspace applies them to the merged rows of all its projects. `workspaceStatuses` is for a
+ * workspace root: see `parseStatusFilters`.
  */
-export async function parseTaskListQuery(core: Core, options: TaskListOptions): Promise<TaskListQuery> {
+export async function parseTaskListQuery(
+	core: Core,
+	options: TaskListOptions,
+	workspaceStatuses?: string[],
+): Promise<TaskListQuery> {
 	if (options.assignee && options.unassigned) refuse("--unassigned cannot be combined with --assignee.");
 	if (options.completed && options.archived) refuse("--completed cannot be combined with --archived.");
-	const filters: TaskListFilter = {};
+	const config = await core.filesystem.loadConfig();
+	const filters: TaskListFilter = parseStatusFilters(options, config, workspaceStatuses);
 	if (options.needsFeedback) filters.needsFeedback = true;
-	const statuses = parseDelimitedStringList(options.status);
-	if (statuses) filters.status = statuses;
-	const excludeStatuses = parseDelimitedStringList(options.excludeStatus) ?? [];
-	const taskTypes = parseDelimitedStringList(options.type) ?? [];
-	const config =
-		excludeStatuses.length || taskTypes.length || options.priority?.length || options.parent !== undefined
-			? await core.filesystem.loadConfig()
-			: null;
-	if (excludeStatuses.length > 0) {
-		filters.excludeStatus = canonicalStatusFilter(config, excludeStatuses);
-	}
 	if (options.assignee) filters.assignee = options.assignee;
 	if (options.unassigned) filters.unassigned = true;
 	if (options.milestone) filters.milestone = options.milestone;
 	if (options.priority?.length) filters.priority = singlePriority(options.priority, config);
+	const taskTypes = parseDelimitedStringList(options.type) ?? [];
 	if (taskTypes.length > 0) filters.type = canonicalTaskTypes(config, taskTypes, "type");
 	const labels = parseDelimitedStringList(options.labels) ?? [];
 	if (labels.length > 0) {
@@ -223,12 +220,9 @@ export async function parseSearchQuery(
 	core: Core,
 	options: SearchCommandOptions,
 	types: SearchResultType[],
+	workspaceStatuses?: string[],
 ): Promise<SearchQuery> {
-	const config =
-		options.excludeStatus?.length || options.taskType?.length || options.priority?.length
-			? await core.filesystem.loadConfig()
-			: null;
-	return searchQueryForConfig(options, config, types);
+	return searchQueryForConfig(options, await core.filesystem.loadConfig(), types, workspaceStatuses);
 }
 
 /** The records a search query finds in this project, best match first. */
