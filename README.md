@@ -127,7 +127,7 @@ Every interactive action maps directly to simple CLI commands with clean `--json
 
 ```bash
 # Create tasks and ask clarifying questions
-backlog task create "Add coupon preview" -p high --ac "Validates code live" --ac "Shows discount breakdown"
+backlog task create "Add coupon preview" --priority high --ac "Validates code live" --ac "Shows discount breakdown"
 backlog task ask BACK-42 "Should invalid promo codes clear when cart quantity changes?"
 backlog task answer BACK-42 1 "Keep code visible with an inline warning."
 backlog task promote-answer BACK-42 1
