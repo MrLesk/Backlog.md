@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { readFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { mkdir, readFile, rename, symlink, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { $ } from "bun";
+import { upgradeV1Project } from "../core/upgrade-v1.ts";
+import { FileSystem } from "../file-system/operations.ts";
 import { CLI_AGENT_NUDGE_VERSION } from "../guidelines/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
-import { createTestDirOutsideRepository, safeCleanup } from "./test-utils.ts";
+import { createTestDirOutsideRepository, isWindows, safeCleanup } from "./test-utils.ts";
 
 const oldBlock =
 	"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 1.57.4 -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n";
@@ -267,5 +269,165 @@ Keep our rules.
 		await cli("--project", ".", "task", "list");
 		expect(await read(archived)).toBe(finished);
 		expect(await read("AGENTS.md")).toBe(oldBlock);
+	});
+
+	/** Runs the upgrade while another program works: `change` runs once, right after this step of the upgrade. */
+	async function upgradeDuring(
+		step: "taskFilesForRecordMove" | "listStoredDocuments" | "checkoutGuard",
+		change: () => Promise<unknown>,
+	) {
+		// Only `listStoredDocuments` has a parameter: the list that it fills with unreadable documents.
+		const original: (this: FileSystem, unreadable?: string[]) => Promise<unknown> = FileSystem.prototype[step];
+		const spy = spyOn(FileSystem.prototype, step).mockImplementationOnce(async function (
+			this: FileSystem,
+			unreadable?: string[],
+		) {
+			const result = await original.call(this, unreadable);
+			// The change needs a new folder time, and some file systems store times in steps of several milliseconds.
+			await Bun.sleep(20);
+			await change();
+			return result as never;
+		});
+		try {
+			await upgradeV1Project(root);
+		} finally {
+			spy.mockRestore();
+		}
+	}
+
+	for (const { record, listing, fields, from, to } of [
+		{
+			record: "a moved task",
+			listing: "taskFilesForRecordMove",
+			fields: "id: TASK-1\nproject: Storefront",
+			from: "backlog/tasks/task-1 - Receipt.md",
+			to: "backlog/completed/task-1 - Receipt.md",
+		},
+		{
+			// The folders are listed one after the other. A task that moves in between is in no list, like this file.
+			record: "a moved task that the list missed",
+			listing: "taskFilesForRecordMove",
+			fields: "id: TASK-1\nproject: Storefront",
+			from: "backlog/task-1 - Receipt.md",
+			to: "backlog/tasks/task-1 - Receipt.md",
+		},
+		{
+			record: "a moved draft",
+			listing: "taskFilesForRecordMove",
+			fields: "id: DRAFT-1\nproject: Storefront",
+			from: "backlog/drafts/draft-1 - Receipt.md",
+			to: "backlog/archive/drafts/draft-1 - Receipt.md",
+		},
+		{
+			record: "a moved document from a subfolder",
+			listing: "listStoredDocuments",
+			fields: "id: doc-1\ntags: [Storefront]",
+			from: "backlog/docs/finance/doc-1 - Receipt.md",
+			to: "backlog/archive/docs/finance/doc-1 - Receipt.md",
+		},
+	] as const) {
+		it(`upgrades ${record} at its new place`, async () => {
+			await Bun.write(file("backlog/config.yml"), config);
+			await Bun.write(file(from), `---\n${fields}\ntitle: Receipt\n---\n`);
+			await mkdir(file(dirname(to)), { recursive: true });
+			await upgradeDuring(listing, () => rename(file(from), file(to)));
+			expect(await read(to)).toContain("labels:\n  - Storefront\n");
+			expect(await read(to)).not.toMatch(/project:|tags:/);
+			expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
+		});
+	}
+
+	it("upgrades tasks that move while it writes", async () => {
+		await Bun.write(file("backlog/config.yml"), config);
+		const names = ["task-1 - Receipt.md", "task-2 - Refund.md"];
+		for (const [index, name] of names.entries()) {
+			await Bun.write(file(`backlog/tasks/${name}`), `---\nid: TASK-${index + 1}\nproject: Storefront\n---\n`);
+		}
+		await mkdir(file("backlog/completed"));
+		// `checkoutGuard` returns the last check before a write. When both tasks move at the first check, the first write
+		// creates its old file again and the second write finds no file.
+		const guard = spyOn(FileSystem.prototype, "checkoutGuard").mockResolvedValueOnce(async () => {
+			for (const name of names) await rename(file(`backlog/tasks/${name}`), file(`backlog/completed/${name}`));
+		});
+		try {
+			await upgradeV1Project(root);
+		} finally {
+			guard.mockRestore();
+		}
+		for (const name of names) expect(await read(`backlog/completed/${name}`)).toContain("labels:\n  - Storefront\n");
+		const records = await Array.fromAsync(new Bun.Glob("backlog/**/*.md").scan(root), read);
+		expect(records.filter((text) => text.includes("project:"))).toEqual([]);
+		expect(await read("backlog/config.yml")).toContain("backlog_data_version");
+	});
+
+	it("stops when a task never stops moving", async () => {
+		await Bun.write(file("backlog/config.yml"), config);
+		let from = file("backlog/tasks/task-1 - Receipt.md");
+		let to = file("backlog/completed/task-1 - Receipt.md");
+		await Bun.write(from, "---\nid: TASK-1\nproject: Storefront\n---\n");
+		await mkdir(dirname(to));
+		const guard = spyOn(FileSystem.prototype, "checkoutGuard").mockImplementation(async () => {
+			await rename(from, to);
+			[from, to] = [to, from];
+			return async () => {};
+		});
+		try {
+			await expect(upgradeV1Project(root)).rejects.toThrow("Record files kept changing during the upgrade.");
+		} finally {
+			guard.mockRestore();
+		}
+		expect(await read("backlog/config.yml")).toBe(config);
+	});
+
+	it("stops when a write fails and the record has not moved", async () => {
+		await Bun.write(file("backlog/config.yml"), config);
+		await Bun.write(file("backlog/tasks/task-1 - Receipt.md"), "---\nid: TASK-1\nproject: Storefront\n---\n");
+		const upgrade = upgradeDuring("checkoutGuard", () => Promise.reject(new Error("The disk is full")));
+		await expect(upgrade).rejects.toThrow("The disk is full");
+	});
+
+	it("finishes when Git switches the branch during a write", async () => {
+		await Bun.write(file("backlog/config.yml"), config.replace("filesystem_only: true\n", ""));
+		const task = "backlog/tasks/task-1 - Receipt.md";
+		await Bun.write(file(task), "---\nid: TASK-1\nproject: Storefront\n---\n");
+		await $`git init`.cwd(root).quiet();
+		await upgradeDuring("checkoutGuard", () => $`git switch -c other`.cwd(root).quiet());
+		expect(await read(task)).toContain("labels:\n  - Storefront\n");
+		expect(await read("backlog/config.yml")).toContain("backlog_data_version");
+	});
+
+	it("waits while Git moves a task to another folder", async () => {
+		await Bun.write(file("backlog/config.yml"), config.replace("filesystem_only: true\n", ""));
+		await $`git init`.cwd(root).quiet();
+		// Git holds this lock while it switches branches. It removes all old files before it writes the new ones.
+		const lock = file(".git/index.lock");
+		await Bun.write(lock, "");
+		const upgrade = upgradeV1Project(root);
+		await Bun.sleep(200);
+		const task = "backlog/completed/task-1 - Receipt.md";
+		await Bun.write(file(task), "---\nid: TASK-1\ntitle: Receipt\nproject: Storefront\n---\n");
+		await unlink(lock);
+		await upgrade;
+		expect(await read(task)).toContain("labels:\n  - Storefront\n");
+	});
+
+	it("stops at a task with invalid text", async () => {
+		await Bun.write(file("backlog/config.yml"), config);
+		const task = file("backlog/tasks/task-1 - Receipt.md");
+		const text = new TextEncoder().encode("---\nid: TASK-1\nproject: Storefront\n---\n");
+		await Bun.write(task, new Uint8Array([...text, 0xff]));
+		await expect(upgradeV1Project(root)).rejects.toThrow(`Cannot upgrade ${task}`);
+		expect(await read("backlog/config.yml")).toBe(config);
+	});
+
+	it.skipIf(isWindows())("stops at a link that breaks while no record moves", async () => {
+		await Bun.write(file("backlog/config.yml"), config);
+		await Bun.write(file("shared.md"), "---\nid: TASK-1\ntitle: Receipt\nproject: Storefront\n---\n");
+		const link = file("backlog/tasks/task-1 - Receipt.md");
+		await mkdir(dirname(link));
+		await symlink(file("shared.md"), link);
+		const upgrade = upgradeDuring("taskFilesForRecordMove", () => unlink(file("shared.md")));
+		await expect(upgrade).rejects.toThrow(`Cannot upgrade ${link}: ENOENT`);
+		expect(await read("backlog/config.yml")).toBe(config);
 	});
 });
