@@ -30,26 +30,11 @@ const EMPTY_TASK_SEARCH_FIELDS: Omit<TaskSearchFields, "title" | "bodyText" | "i
 	modifiedFiles: [],
 };
 
-interface BaseSearchEntity extends TaskSearchFields {
-	readonly type: SearchResultType;
-}
-
-interface TaskSearchEntity extends BaseSearchEntity {
-	readonly type: "task";
-	readonly task: Task;
-}
-
-interface DocumentSearchEntity extends BaseSearchEntity {
-	readonly type: "document";
-	readonly document: Document;
-}
-
-interface DecisionSearchEntity extends BaseSearchEntity {
-	readonly type: "decision";
-	readonly decision: Decision;
-}
-
-type SearchEntity = TaskSearchEntity | DocumentSearchEntity | DecisionSearchEntity;
+/** A record with its type. search() returns these fields and adds the score and the matches. */
+type SearchEntity =
+	| { readonly type: "task"; readonly task: Task }
+	| { readonly type: "document"; readonly document: Document }
+	| { readonly type: "decision"; readonly decision: Decision };
 
 interface SearchContent {
 	tasks: readonly Task[];
@@ -57,45 +42,46 @@ interface SearchContent {
 	decisions: readonly Decision[];
 }
 
-type SearchHit = Pick<FuseResult<SearchEntity>, "item" | "score" | "matches">;
+type SearchHit = Pick<FuseResult<{ entity: SearchEntity }>, "item" | "score" | "matches">;
 
+/** Build the fields a text query is compared with. This reads the whole body of the record. */
+function buildSearchFields(entity: SearchEntity): TaskSearchFields {
+	if (entity.type === "task") return buildTaskSearchFields(entity.task);
+
+	if (entity.type === "document") {
+		const { document } = entity;
+		return {
+			...EMPTY_TASK_SEARCH_FIELDS,
+			id: documentKey(document),
+			title: document.title,
+			bodyText: [document.rawContent ?? "", ...(document.labels ?? [])].filter(Boolean).join("\n\n"),
+		};
+	}
+
+	const { decision } = entity;
+	return {
+		...EMPTY_TASK_SEARCH_FIELDS,
+		id: decision.id,
+		title: decision.title,
+		bodyText: decision.rawContent ?? "",
+	};
+}
+
+/**
+ * Searches tasks, documents and decisions by text, type and filters. Core.searchRecords creates an
+ * index for every page load and refresh of the browser, and these requests have no search text.
+ * So the constructor only keeps the records, and the first text query reads their bodies.
+ */
 export class SearchIndex {
 	private readonly entities: SearchEntity[];
-	private readonly fuse: Fuse<SearchEntity>;
+	private fuse?: Fuse<TaskSearchFields & { entity: SearchEntity }>;
 
 	constructor({ tasks, documents, decisions }: SearchContent) {
 		this.entities = [
-			...tasks.map(
-				(task): TaskSearchEntity => ({
-					...buildTaskSearchFields(task),
-					type: "task",
-					task,
-				}),
-			),
-			...documents.map(
-				(document): DocumentSearchEntity => ({
-					...EMPTY_TASK_SEARCH_FIELDS,
-					id: documentKey(document),
-					type: "document",
-					title: document.title,
-					bodyText: [document.rawContent ?? "", ...(document.labels ?? [])].filter(Boolean).join("\n\n"),
-					document,
-				}),
-			),
-			...decisions.map(
-				(decision): DecisionSearchEntity => ({
-					...EMPTY_TASK_SEARCH_FIELDS,
-					id: decision.id,
-					type: "decision",
-					title: decision.title,
-					bodyText: decision.rawContent ?? "",
-					decision,
-				}),
-			),
+			...tasks.map((task): SearchEntity => ({ type: "task", task })),
+			...documents.map((document): SearchEntity => ({ type: "document", document })),
+			...decisions.map((decision): SearchEntity => ({ type: "decision", decision })),
 		];
-
-		// Use the shared task-search weights and return match ranges for the browser.
-		this.fuse = new Fuse(this.entities, { ...TASK_SEARCH_FUSE_OPTIONS, includeMatches: true });
 	}
 
 	search({ query = "", limit, types, filters }: SearchOptions = {}): SearchResult[] {
@@ -111,7 +97,7 @@ export class SearchIndex {
 		const results: SearchResult[] = [];
 
 		for (const hit of this.getHits(query.trim())) {
-			const entity = hit.item;
+			const { entity } = hit.item;
 			if (!allowedTypes.has(entity.type)) continue;
 			if (entity.type === "task" && !matchesTaskFilters(entity.task)) continue;
 			if (
@@ -122,7 +108,7 @@ export class SearchIndex {
 				continue;
 			}
 
-			results.push(this.mapEntityToResult(entity, hit));
+			results.push({ ...entity, score: hit.score ?? null, matches: this.mapMatches(hit.matches) });
 			if (limit && results.length >= limit) break;
 		}
 
@@ -131,42 +117,17 @@ export class SearchIndex {
 
 	private *getHits(query: string): Iterable<SearchHit> {
 		if (query) {
+			// Use the shared task-search weights and return match ranges for the browser.
+			this.fuse ??= new Fuse(
+				this.entities.map((entity) => ({ ...buildSearchFields(entity), entity })),
+				{ ...TASK_SEARCH_FUSE_OPTIONS, includeMatches: true },
+			);
 			yield* this.fuse.search(query);
 			return;
 		}
-		for (const item of this.entities) {
-			yield { item };
+		for (const entity of this.entities) {
+			yield { item: { entity } };
 		}
-	}
-
-	private mapEntityToResult(entity: SearchEntity, result: SearchHit): SearchResult {
-		const score = result.score ?? null;
-		const matches = this.mapMatches(result.matches);
-
-		if (entity.type === "task") {
-			return {
-				type: "task",
-				score,
-				task: entity.task,
-				matches,
-			};
-		}
-
-		if (entity.type === "document") {
-			return {
-				type: "document",
-				score,
-				document: entity.document,
-				matches,
-			};
-		}
-
-		return {
-			type: "decision",
-			score,
-			decision: entity.decision,
-			matches,
-		};
 	}
 
 	private mapMatches(matches?: readonly FuseResultMatch[]): SearchMatch[] | undefined {

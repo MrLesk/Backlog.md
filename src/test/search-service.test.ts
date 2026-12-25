@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { ContentStore } from "../core/content-store.ts";
-import { SearchService } from "../core/search-service.ts";
+import { SearchIndex, SearchService } from "../core/search-service.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import type {
 	Decision,
@@ -87,6 +87,28 @@ describe("SearchService", () => {
 		expect(docResult?.document.id).toBe("doc-1");
 		const decisionResult = results.find(isDecisionResult);
 		expect(decisionResult?.decision.id).toBe("decision-1");
+	});
+
+	it("reads the bodies of records only when there is a text to search for", () => {
+		let bodyReads = 0;
+		const withBody = <T extends object>(record: T, body: string): T => ({
+			...record,
+			get rawContent() {
+				bodyReads++;
+				return body;
+			},
+		});
+		const index = new SearchIndex({
+			tasks: [withBody({ ...baseTask, bodyDeferred: true }, "## Description\n\nZanzibar")],
+			documents: [withBody(baseDoc, "Zanzibar")],
+			decisions: [withBody(baseDecision, "Zanzibar")],
+		});
+
+		expect(index.search().map((result) => result.type)).toEqual(["task", "document", "decision"]);
+		expect(bodyReads).toBe(0);
+
+		const matches = index.search({ query: "zanzibar" });
+		expect(matches.map((result) => result.type).sort()).toEqual(["decision", "document", "task"]);
 	});
 
 	it("applies status and priority filters without running a text query", async () => {
