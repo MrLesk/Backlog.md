@@ -1043,8 +1043,14 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			const factories: Record<TuiTabId, () => Promise<MountedTabController>> = {
 				overview: () => mountOverviewTab(ctx),
 				kanban: async () => {
+					const lanes = {
+						milestoneMode,
+						onMilestoneModeChange: (isOn: boolean) => {
+							milestoneMode = isOn;
+						},
+					};
 					const workspace = getOpenWorkspaceRoot();
-					if (workspace) return mountWorkspaceBoardTab(ctx, workspace);
+					if (workspace) return mountWorkspaceBoardTab(ctx, workspace, lanes);
 					return mountEmbeddedKanban({
 						session: await ensureTaskSession(),
 						core: activeCore,
@@ -1054,10 +1060,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 						projectBadge,
 						switcher,
 						sort: options.filter?.sort,
-						milestoneMode,
-						onMilestoneModeChange: (isOn) => {
-							milestoneMode = isOn;
-						},
+						...lanes,
 						isOverlayOpen,
 						onSwitchSubproject,
 						onOpenStats: () => switchToTab("statistics"),

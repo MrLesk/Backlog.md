@@ -23,6 +23,8 @@ groma:
       file: src/core/workspace-milestone-filter.ts
     - scanner: typescript
       file: src/utils/milestone-projects.ts
+    - scanner: typescript
+      file: src/core/workspace-milestone-lanes.ts
 description: Milestone records, and grouping tasks by milestone
 ---
 

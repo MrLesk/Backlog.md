@@ -203,6 +203,37 @@ const isSelected = (harness: HeadlessHarness, title: string) => {
 	return y !== -1 && harness.hasCellPillBg(x, y);
 };
 
+const createProjectWithStatuses = async (root: string, name: string, statuses: string[]) => {
+	await mkdir(root, { recursive: true });
+	const core = new Core(root);
+	await initializeFilesystemTestProject(core, name);
+	const config = await core.fs.loadConfig();
+	if (!config) throw new Error("Missing test config");
+	await core.fs.saveConfig({ ...config, statuses });
+	return core;
+};
+
+/** The lane lines of a Kanban and, between them, the cards and project names of each line of the screen. */
+const readLanes = (harness: HeadlessHarness): string[] => {
+	const lines = harness.getLines();
+	const board = lines.slice(lines.findIndex((line) => line.includes("To Do (")) + 1);
+	return board
+		.filter((line) => /^[├│]/.test(line))
+		.map((line) =>
+			line
+				.replace(/TASK-\d+ (- )?/g, "")
+				.replace(/[├┤│─━╌]+/g, " ")
+				.replace(/\s+/g, " ")
+				.trim(),
+		)
+		.filter(Boolean);
+};
+
+const waitForLanes = async (harness: HeadlessHarness, lanes: string[]) => {
+	await harness.waitFor(() => Bun.deepEquals(readLanes(harness), lanes)).catch(() => {});
+	expect(readLanes(harness)).toEqual(lanes);
+};
+
 describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme", () => {
 	let testDir: string;
 	let core: Core;
@@ -1925,22 +1956,6 @@ describe("The Kanban of a project with milestone lanes", () => {
 		}
 	};
 
-	/** The lane lines and, between them, the tasks of each line of the screen. */
-	const readLanes = (harness: HeadlessHarness): string[] => {
-		const lines = harness.getLines();
-		const board = lines.slice(lines.findIndex((line) => line.includes("To Do (")) + 1);
-		return board
-			.filter((line) => /^[├│]/.test(line))
-			.map((line) =>
-				line
-					.replace(/TASK-\d+ - /g, "")
-					.replace(/[├┤│─━╌]+/g, " ")
-					.replace(/\s+/g, " ")
-					.trim(),
-			)
-			.filter(Boolean);
-	};
-
 	it("shows the lanes with G, folds them, and has them again after a visit to another tab", async () => {
 		await withBoard(false, async (harness) => {
 			harness.typeText(DOWN);
@@ -2060,10 +2075,6 @@ describe("The Kanban of a project with milestone lanes", () => {
 	const confirmMove = async (harness: HeadlessHarness) => {
 		harness.press("enter");
 		await harness.waitFor(() => !harness.getText().includes("MOVE MODE"));
-	};
-	const waitForLanes = async (harness: HeadlessHarness, lanes: string[]) => {
-		await harness.waitFor(() => Bun.deepEquals(readLanes(harness), lanes)).catch(() => {});
-		expect(readLanes(harness)).toEqual(lanes);
 	};
 	const loadTasks = async () => {
 		const tasks = await core.filesystem.listTasks();
@@ -2312,22 +2323,17 @@ describe("The Kanban of a workspace shows the tasks of all projects on one board
 	let shop: Core;
 	let billing: Core;
 
-	const createProject = async (root: string, name: string, statuses: string[]) => {
-		await mkdir(root, { recursive: true });
-		const core = new Core(root);
-		await initializeFilesystemTestProject(core, name);
-		const config = await core.fs.loadConfig();
-		if (!config) throw new Error("Missing test config");
-		await core.fs.saveConfig({ ...config, statuses });
-		return core;
-	};
-
 	beforeEach(async () => {
 		testDir = await mkdtemp(join(tmpdir(), "tui-app-shell-workspace-board-"));
 		// The workspace has no tasks of its own, so its status "Frozen" must not become a column.
-		await createProject(testDir, "Apollo Studio", ["To Do", "Frozen", "Done"]);
-		shop = await createProject(join(testDir, "shop"), "Shop Web", ["To Do", "In Progress", "Review", "Done"]);
-		billing = await createProject(join(testDir, "billing"), "Billing", [
+		await createProjectWithStatuses(testDir, "Apollo Studio", ["To Do", "Frozen", "Done"]);
+		shop = await createProjectWithStatuses(join(testDir, "shop"), "Shop Web", [
+			"To Do",
+			"In Progress",
+			"Review",
+			"Done",
+		]);
+		billing = await createProjectWithStatuses(join(testDir, "billing"), "Billing", [
 			"Backlog",
 			"To Do",
 			"In Progress",
@@ -2585,6 +2591,238 @@ describe("The Kanban of a workspace shows the tasks of all projects on one board
 			await shell;
 			harness.destroy();
 		}
+	});
+});
+
+describe("The Kanban of a workspace groups and filters the tasks of all projects by milestone", () => {
+	/**
+	 * The milestone Launch of the workspace is linked to Shop Web and Billing. Both projects also have a milestone
+	 * Redesign, and these two are not linked.
+	 */
+	let testDir: string;
+	let studio: Core;
+	let shop: Core;
+	let billing: Core;
+
+	beforeEach(async () => {
+		testDir = await mkdtemp(join(tmpdir(), "tui-app-shell-workspace-lanes-"));
+		studio = await createProjectWithStatuses(testDir, "Apollo Studio", ["To Do", "In Progress", "Done"]);
+		shop = await createProjectWithStatuses(join(testDir, "shop"), "Shop Web", ["To Do", "In Progress", "Done"]);
+		billing = await createProjectWithStatuses(join(testDir, "billing"), "Billing", [
+			"To Do",
+			"In Progress",
+			"Published",
+		]);
+		await addConfiguredSubprojects(testDir, ["./shop", "./billing"]);
+		await new MilestoneHandlers(studio).addMilestone({ name: "Launch", linkProjects: ["shop", "billing"] });
+		await shop.createMilestone("Redesign");
+		await billing.createMilestone("Redesign");
+		await billing.createMilestone("Old {fast} invoices");
+		// Both projects have a TASK-1, TASK-2 and TASK-3.
+		await shop.createTaskFromInput({ title: "Show discount", status: "In Progress", milestone: "Launch" });
+		await shop.createTaskFromInput({ title: "Draw icons", status: "To Do", milestone: "Redesign" });
+		await shop.createTaskFromInput({ title: "Clean up logs", status: "To Do" });
+		await billing.createTaskFromInput({ title: "Refund order", status: "To Do", milestone: "Launch" });
+		await billing.createTaskFromInput({ title: "Send invoice", status: "Published", milestone: "Launch" });
+		await billing.createTaskFromInput({ title: "Restyle invoice", status: "To Do", milestone: "Redesign" });
+		await billing.createTaskFromInput({
+			title: "Print receipts",
+			status: "Published",
+			milestone: "Old {fast} invoices",
+		});
+	});
+
+	afterEach(async () => {
+		setTuiColorMode("auto");
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	const withBoard = async (milestoneMode: boolean, run: (harness: HeadlessHarness) => Promise<void>, cols = 148) => {
+		const harness = createHeadlessHarness(cols, 38);
+		const shell = runBacklogTuiShell({
+			core: new Core(testDir),
+			workspaceRoot: testDir,
+			initialTab: "kanban",
+			milestoneMode,
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		try {
+			await harness.waitFor(() => harness.getText().includes("Clean up logs"));
+			await run(harness);
+			// Not in finally: Ctrl+C does not quit while a popup is open, so after a failed step the shell would never end.
+			harness.typeText(CTRL_C);
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	};
+
+	/** The choices of the open list, each with the line of the screen where it stands. */
+	const readMilestoneList = (harness: HeadlessHarness) => {
+		// The title of the popup starts one column to the right of the choices.
+		const { x, y } = findText(harness, " Milestone Filter");
+		return harness.getLines().flatMap((line, row) => {
+			const label = line.slice(x).split("│")[0]?.trim() ?? "";
+			return row > y && label && !/[─\]]/.test(label) ? [{ label, x, y: row }] : [];
+		});
+	};
+	const waitForMilestoneList = (harness: HeadlessHarness) =>
+		harness.waitFor(() => harness.getText().includes("Milestone Filter"));
+	const chooseMilestone = async (harness: HeadlessHarness, label: string) => {
+		const choice = readMilestoneList(harness).find((candidate) => candidate.label === label);
+		if (!choice) throw new Error(`The list has no ${label}`);
+		harness.click(choice.x, choice.y);
+		await harness.waitFor(() => !harness.getText().includes("Milestone Filter"));
+	};
+
+	it("shows with G a lane for every milestone that is not linked to another one, also on the next Kanban", async () => {
+		await withBoard(false, async (harness) => {
+			harness.typeText(RIGHT);
+			await harness.waitFor(() => isSelected(harness, "Show discount"));
+			harness.typeText("g");
+			await waitForLanes(harness, [
+				"▾ No milestone 1 0%",
+				"Shop Web",
+				"Clean up logs",
+				"▾ Launch 3 33%",
+				"Billing Shop Web Billing",
+				"Refund order Show discount Send invoice",
+				"▾ Redesign · Shop Web 1 0%",
+				"Shop Web",
+				"Draw icons",
+				"▾ Redesign · Billing 1 0%",
+				"Billing",
+				"Restyle invoice",
+				"▸ Completed milestones 1",
+			]);
+			expect(isSelected(harness, "Show discount")).toBe(true);
+
+			// Down passes the name of the project. The next lane has nothing in the middle column.
+			harness.typeText(DOWN + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Draw icons"));
+			harness.typeText(UP);
+			await harness.waitFor(() => isSelected(harness, "Redesign · Shop Web"));
+			harness.press("enter");
+			await harness.waitFor(() => !harness.getText().includes("Draw icons"));
+			expect(isSelected(harness, "Redesign · Shop Web")).toBe(true);
+			clickText(harness, "Completed milestones");
+			await harness.waitFor(() => harness.getText().includes("▸ Old {fast} invoices · Billing"));
+
+			clickText(harness, "Refund order");
+			await harness.waitFor(() => harness.isTopTabActive("[3]Tasks") && harness.getText().includes("[E]Edit"));
+			expect(harness.getText()).toContain("TASK-1 - Refund order");
+			harness.typeText("2");
+			await harness.waitFor(() => harness.getText().includes("▾ Launch  2"));
+		});
+	});
+
+	it("shows only the tasks that the chosen milestone counts, with and without lanes", async () => {
+		await withBoard(false, async (harness) => {
+			harness.typeText("i");
+			await waitForMilestoneList(harness);
+			expect(readMilestoneList(harness).map(({ label }) => label)).toEqual([
+				"All",
+				"No milestone",
+				"Launch",
+				"Redesign · Shop Web",
+				"Redesign · Billing",
+				"Old {fast} invoices · Billing",
+			]);
+			await chooseMilestone(harness, "Redesign · Billing");
+			// The columns stay, also those without a match.
+			await harness.waitFor(() => /To Do \(1\).*In Progress \(0\).*Done\/Published \(0\)/.test(harness.getText()));
+			expect(harness.getText()).toContain("Milestone: Redesign ▼");
+			expect(harness.getText()).toContain("Restyle invoice");
+
+			harness.press("escape");
+			await harness.waitFor(() => isSelected(harness, "Restyle invoice"));
+			harness.typeText("g");
+			await waitForLanes(harness, ["▾ Redesign · Billing 1 0%", "Billing", "Restyle invoice"]);
+
+			// The lane of a completed milestone opens directly.
+			clickText(harness, "Milestone:");
+			await waitForMilestoneList(harness);
+			await chooseMilestone(harness, "Old {fast} invoices · Billing");
+			await waitForLanes(harness, ["▾ Old {fast} invoices · Billing 1 100%", "Billing", "Print receipts"]);
+			expect(harness.getText()).toContain("Milestone: Old {fast}… ▼");
+
+			// The filter works together with the search.
+			harness.typeText("i");
+			await waitForMilestoneList(harness);
+			await chooseMilestone(harness, "Launch");
+			harness.typeText("/invoice");
+			await waitForLanes(harness, ["▾ Launch 1 33%", "Billing", "Send invoice"]);
+			harness.typeText("\x7f".repeat("invoice".length));
+			await harness.waitFor(() => harness.getText().includes("▾ Launch  3"));
+			harness.press("escape");
+			harness.typeText("i");
+			await waitForMilestoneList(harness);
+			await chooseMilestone(harness, "No milestone");
+			await waitForLanes(harness, ["▾ No milestone 1 0%", "Shop Web", "Clean up logs"]);
+		});
+	});
+
+	it("shows the columns around the selected task when not all of them fit", async () => {
+		await shop.updateTaskFromInput("TASK-3", { status: "In Progress" }, false);
+		const showTwoColumns = async (harness: HeadlessHarness) => {
+			// The first task is in the second column, and the first column fits beside it.
+			await harness.waitFor(() => isSelected(harness, "Clean up logs"));
+			expect(harness.getText()).toContain("Columns 1-2 of 3");
+
+			harness.typeText(RIGHT);
+			await harness.waitFor(() => isSelected(harness, "Send invoice"));
+			expect(harness.getText()).toContain("Columns 2-3 of 3");
+
+			clickText(harness, "Show discount");
+			await harness.waitFor(() => harness.getText().includes("TASK-1 - Show discount"));
+		};
+		await withBoard(true, showTwoColumns, 70);
+	});
+
+	it("keeps the selected task in its lane, the folds and the open list while files change", async () => {
+		// With colors, the board stays visible behind the open list.
+		setTuiColorMode("dark");
+		// Two milestones of the workspace count this task of the shop now, so it is in two lanes.
+		const season = await studio.createMilestone("Season", undefined, undefined, ["shop::m-0"]);
+		await withBoard(true, async (harness) => {
+			clickText(harness, "No milestone");
+			await harness.waitFor(() => harness.getText().includes("▸ No milestone"));
+			clickText(harness, "Season");
+			await harness.waitFor(() => harness.getText().includes("▸ Season"));
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("▾ Season"));
+			harness.typeText(DOWN);
+			const isSelectedInSeason = () => {
+				const row = findText(harness, "▾ Season").y + 2;
+				const column = harness.getLine(row).indexOf("Show discount");
+				return column !== -1 && harness.hasCellPillBg(column, row);
+			};
+			await harness.waitFor(isSelectedInSeason);
+
+			await shop.updateTaskFromInput("TASK-1", { status: "Done" }, false);
+			await harness.waitFor(() => harness.getText().includes("In Progress (0)"));
+			expect(isSelectedInSeason()).toBe(true);
+			expect(harness.getText()).toContain("▸ No milestone");
+
+			harness.typeText("i");
+			await waitForMilestoneList(harness);
+			await new MilestoneHandlers(studio).unlinkMilestone({ name: "Launch", projects: ["billing"] });
+			await harness.waitFor(() => harness.getText().includes("▾ Launch · Billing"));
+			expect(readMilestoneList(harness).map(({ label }) => label)).not.toContain("Launch · Billing");
+			await chooseMilestone(harness, "Season");
+			await waitForLanes(harness, [
+				"▾ Launch 1 100%",
+				"Shop Web",
+				"Show discount",
+				"▾ Season 1 100%",
+				"Shop Web",
+				"Show discount",
+			]);
+
+			await studio.archiveMilestone(season.id, false);
+			await harness.waitFor(() => harness.getText().includes("Milestone: All ▼"));
+		});
 	});
 });
 

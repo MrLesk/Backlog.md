@@ -1,174 +1,104 @@
 /**
  * The Kanban of a workspace: one board with the tasks of all its projects. The board only reads. A task is changed in
  * its own project, which Enter or a click opens. The Kanban of one project is board.ts.
+ *
+ * This file reads the workspace, filters its tasks and binds the keys. workspace-board-cards.ts puts the tasks into
+ * status columns. They are drawn by workspace-board-columns.ts, or with milestone lanes by components/board-lanes.ts.
  */
 
 import blessed, { box } from "neo-neo-bblessed";
-import { collectSuperprojectTasks, type ScopedTask } from "../../core/superproject-queries.ts";
-import { mergeWorkspaceBoardColumns } from "../../core/workspace-board.ts";
-import { watchTerminalWorkspace } from "../../core/workspace-watch.ts";
-import type { Task } from "../../types/index.ts";
+import { listMilestones } from "../../core/milestone-progress.ts";
+import { collectSuperprojectTasks, openWorkspaceProjects } from "../../core/superproject-queries.ts";
 import {
-	applyTaskFilters,
-	createTaskSearchIndex,
-	type TaskFilterOptions,
-	type TaskSearchIndex,
-} from "../../utils/task-search.ts";
-import { createTaskHierarchy, type TaskHierarchy } from "../../utils/task-subtasks.ts";
+	type BoardMilestone,
+	buildWorkspaceMilestoneLanes,
+	countsTask,
+	groupByMilestoneLane,
+	hasNoMilestone,
+	toBoardMilestone,
+} from "../../core/workspace-milestone-lanes.ts";
+import { watchTerminalWorkspace } from "../../core/workspace-watch.ts";
+import { readWorkspaceProjects } from "../../file-system/workspace.ts";
+import { NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
+import { projectReference } from "../../utils/record-reference.ts";
+import { applyTaskFilters } from "../../utils/task-search.ts";
+import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { ActionBar } from "../components/action-bar.ts";
-import { type BoardColumn, createBoardColumn, orderColumnTasks } from "../components/board-column.ts";
+import type { ShownColumns } from "../components/board-column.ts";
+import { type BoardView, createLaneBoard, type LaneBoardContent } from "../components/board-lanes.ts";
 import { createFilterHeader } from "../components/filter-header.ts";
+import { openMilestoneFilterPopup } from "../components/filter-popup.ts";
 import type { BoundaryNavigationKey } from "../components/generic-list.ts";
 import { formatShellKeyHints } from "../footer-content.ts";
-import { createTaskRowFormatter, formatProjectHeading } from "../task-row.ts";
+import { nameMilestoneProject, type ProjectNames } from "../milestone-title.ts";
 import {
 	type PendingSearchWrap,
 	resolveListBoundaryNavigation,
 	resolveSearchExitTargetIndex,
 } from "../task-viewer-with-search.ts";
 import { getTuiTheme, tuiFg } from "../theme.ts";
-import type { BoxInterface, ElementInterface } from "../tui.ts";
+import type { BoxInterface } from "../tui.ts";
 import { createScopedKeyBinder, type MountedTabController, type ShellTabContext } from "./view-types.ts";
+import {
+	type BoardProject,
+	buildColumns,
+	CARD_HEIGHT,
+	type Card,
+	type CardColumn,
+	cardId,
+	createCardFormatter,
+	groupByProject,
+	MIN_COLUMN_WIDTH,
+	toBoardProjects,
+} from "./workspace-board-cards.ts";
+import { createCardColumnsView } from "./workspace-board-columns.ts";
 
-/** Below this width most titles are cut. When not all columns fit, the board shows as many as do. */
-const MIN_COLUMN_WIDTH = 24;
-
-/** The columns are narrow, so the title of a task gets two lines. A project name takes the same height. */
-const ROW_HEIGHT = 2;
-
-/** A project that has tasks. Its statuses and task IDs only have a meaning inside this project. */
-interface BoardProject {
-	/** The key that opens the project from the workspace. */
-	id: string;
-	name: string;
-	statuses: string[];
-	dateFormat?: string;
-	tasks: Task[];
-	hierarchy: TaskHierarchy;
-	searchIndex: TaskSearchIndex;
+/** A milestone that the filter offers and that has a lane. */
+interface ListedMilestone extends BoardMilestone {
+	/** The project to name after the title. A milestone of the open workspace itself needs none. */
+	project?: ProjectNames;
 }
 
-/** A task on the board. */
-interface Card {
-	project: BoardProject;
-	task: Task;
+/** The columns or the lanes of this board. */
+interface WorkspaceBoardView extends BoardView<Card> {
+	getShownColumns(): ShownColumns;
 }
 
-/** What one column shows. */
-interface ColumnContent {
-	title: string;
-	completed: boolean;
-	/** From top to bottom. The cards of one project stand together, below its name. */
-	cards: Card[];
-}
-
-/** The rows of a column: the name of each project and below it the cards of that project. */
-interface ColumnRows {
-	/** The text of every row. */
-	texts: string[];
-	/** The rows that are project names. */
-	headingRows: Set<number>;
-	/** The row of every card, in the order of the cards. */
-	cardRows: number[];
-}
-
-/** A column on the screen. */
-interface ShownColumn {
-	column: BoardColumn;
-	cardRows: number[];
-}
-
-function groupByProject(rows: ScopedTask[]): BoardProject[] {
-	const projects: BoardProject[] = [];
-	for (const [id, projectRows] of Map.groupBy(rows, (row) => row.subproject)) {
-		const [first] = projectRows;
-		if (!first) continue;
-		const tasks = projectRows.map((row) => row.task);
-		projects.push({
-			id,
-			name: first.projectName,
-			statuses: first.statuses,
-			dateFormat: first.dateFormat,
-			tasks,
-			hierarchy: createTaskHierarchy(tasks),
-			searchIndex: createTaskSearchIndex(tasks),
-		});
-	}
-	return projects;
-}
-
-/** The columns come from all tasks and the cards from the tasks that match, so a search never changes the columns. */
-function buildColumns(projects: BoardProject[], filters: TaskFilterOptions): ColumnContent[] {
-	const { titles, columnOf } = mergeWorkspaceBoardColumns(projects.map((project) => project.statuses));
-	const matches = projects.map((project) => applyTaskFilters(project.tasks, filters, project.searchIndex));
-	return titles.map((title, column) => {
-		const completed = column === titles.length - 1;
-		const cards = projects.flatMap((project, index): Card[] => {
-			const tasks = (matches[index] ?? []).filter((task) => columnOf(task.status, project.statuses) === column);
-			return orderColumnTasks(tasks, completed).map((task) => ({ project, task }));
-		});
-		return { title, completed, cards };
+/** Reads the tasks and the milestones of all projects. */
+async function readWorkspace(root: string): Promise<{ projects: BoardProject[]; milestones: ListedMilestone[] }> {
+	// A printed warning would be written over the board, so a project that cannot be read is only left out.
+	const unreadable = "skip";
+	const openProjects = await openWorkspaceProjects(root, unreadable);
+	const [taskRows, milestoneRows, workspaceProjects] = await Promise.all([
+		collectSuperprojectTasks({ root }, {}, { unreadable, openProjects }),
+		listMilestones({ workspace: { root }, ownRecordsOnly: false, unreadable }, openProjects),
+		readWorkspaceProjects(root),
+	]);
+	const milestones = milestoneRows.map((row): ListedMilestone => {
+		if (row.treePath === ".") return toBoardMilestone(row, row.id);
+		const reference = projectReference(row.treePath, row.id);
+		return { ...toBoardMilestone(row, reference), project: nameMilestoneProject(row, workspaceProjects) };
 	});
+	return { projects: toBoardProjects(taskRows), milestones };
 }
 
-/** The one place that decides which row a card has. Clicks, the wheel and the selection use its `cardRows`. */
-function formatRows(cards: Card[], width: number): ColumnRows {
-	const texts: string[] = [];
-	const headingRows = new Set<number>();
-	const cardRows: number[] = [];
-	for (const [project, projectCards] of Map.groupBy(cards, (card) => card.project)) {
-		headingRows.add(texts.length);
-		texts.push(`\n${formatProjectHeading(project.name, width)}`);
-
-		const tasks = projectCards.map((card) => card.task);
-		const formatTask = createTaskRowFormatter(tasks, {
-			view: "board",
-			width,
-			cardHeight: ROW_HEIGHT,
-			hierarchy: project.hierarchy,
-			statuses: project.statuses,
-			dateFormat: project.dateFormat,
-		});
-		for (const card of projectCards) {
-			cardRows[cards.indexOf(card)] = texts.length;
-			texts.push(formatTask(card.task));
-		}
-	}
-	return { texts, headingRows, cardRows };
-}
-
-/** The place of a card in new columns, after its task moved or other tasks came and went. */
-function findCard(columns: ColumnContent[], { project, task }: Card): { column: number; card: number } | undefined {
-	for (const [column, { cards }] of columns.entries()) {
-		// Two projects can use the same task ID.
-		const card = cards.findIndex((other) => other.project.id === project.id && other.task.id === task.id);
-		if (card !== -1) return { column, card };
-	}
-	return undefined;
-}
-
-/** The column with tasks that is closest to a column, or that column itself when no column has tasks. */
-function closestColumnWithCards(columns: ColumnContent[], from: number): number {
-	const candidates = [...columns.keys()].filter((column) => columns[column]?.cards.length);
-	return candidates.sort((a, b) => Math.abs(a - from) - Math.abs(b - from))[0] ?? from;
-}
-
-export function mountWorkspaceBoardTab(ctx: ShellTabContext, workspaceRoot: string): MountedTabController {
+export function mountWorkspaceBoardTab(
+	ctx: ShellTabContext,
+	workspaceRoot: string,
+	options: { milestoneMode: boolean; onMilestoneModeChange: (isOn: boolean) => void },
+): MountedTabController {
 	const theme = getTuiTheme();
-	const isOverlayOpen = () => Boolean(ctx.isOverlayOpen?.());
 
 	let projects: BoardProject[] = [];
-	let columns: ColumnContent[] = [];
-	const filters = { query: "", needsFeedback: false };
+	let milestones: ListedMilestone[] = [];
+	const findMilestone = (reference: string) => milestones.find((milestone) => milestone.reference === reference);
+	let columns: CardColumn[] = [];
+	/** `milestone` is a reference, NO_MILESTONE_FILTER_VALUE, or "" for all milestones. */
+	const filters = { query: "", needsFeedback: false, milestone: "" };
+	let areLanesOn = options.milestoneMode;
 
-	// The selection is a column and a place in its cards, so a project name can never be selected.
-	let selectedColumn = 0;
-	let selectedCard = 0;
-	const getSelectedCard = () => columns[selectedColumn]?.cards[selectedCard];
-
-	// The columns on the screen: `shown[0]` is `columns[firstShown]`.
-	let firstShown = 0;
-	let shown: ShownColumn[] = [];
+	let isMilestoneListOpen = false;
+	const isPopupOpen = () => isMilestoneListOpen || Boolean(ctx.isOverlayOpen?.());
 
 	// Set when an arrow key at the end of a column moved the focus to the search. The next arrow key goes on from there.
 	let pendingSearchWrap: PendingSearchWrap = null;
@@ -179,12 +109,13 @@ export function mountWorkspaceBoardTab(ctx: ShellTabContext, workspaceRoot: stri
 		statuses: [],
 		availableLabels: [],
 		availableMilestones: [],
-		visibleFilters: ["search"],
+		visibleFilters: ["search", "milestone"],
+		titleOfMilestone: (reference) => findMilestone(reference)?.title,
 		onFilterChange: ({ search }) => {
 			filters.query = search;
-			showMatches();
+			showBoard();
 		},
-		onFilterPickerOpen: () => {},
+		onFilterPickerOpen: () => void openMilestoneFilter(),
 	});
 	const boardArea = box({
 		parent: container,
@@ -201,202 +132,218 @@ export function mountWorkspaceBoardTab(ctx: ShellTabContext, workspaceRoot: stri
 		boardArea.height = `100%-${filterHeader.getHeight() + actionBar.getHeight()}`;
 	};
 
-	const focusBoard = () => {
-		pendingSearchWrap = null;
-		boardArea.focus();
-		filterHeader.setBorderColor(theme.borderMuted);
-	};
-
 	const openCard = ({ project, task }: Card) => {
 		ctx.navigate({ tab: "workspace-project", projectId: project.id, targetTab: "tasks", selectedTask: task });
 	};
 
-	const setSelection = (column: number, card: number) => {
-		selectedColumn = Math.max(0, Math.min(column, columns.length - 1));
-		selectedCard = Math.max(0, Math.min(card, (columns[selectedColumn]?.cards.length ?? 0) - 1));
-	};
+	// --- What the board shows ---
 
-	const select = (column: number, card: number) => {
-		setSelection(column, card);
-		if (selectedColumn < firstShown || selectedColumn >= firstShown + shown.length) drawColumns();
-		showSelection();
-	};
-
-	/** Builds the columns again and selects the same task in them. Returns false when that task is not there any more. */
-	const rebuildColumns = (): boolean => {
-		const card = getSelectedCard();
-		columns = buildColumns(projects, filters);
-		const found = card && findCard(columns, card);
-		if (found) setSelection(found.column, found.card);
-		return Boolean(found);
-	};
-
-	/** Shows the tasks after they changed. Every column stays scrolled where it was. */
-	const showTasks = (rows: ScopedTask[]) => {
-		const wasInEmptyColumn = columns.length > 0 && !getSelectedCard();
-		projects = groupByProject(rows);
-		// When the selected task is gone, the one that takes its place is selected.
-		if (!rebuildColumns()) {
-			setSelection(wasInEmptyColumn ? selectedColumn : closestColumnWithCards(columns, selectedColumn), selectedCard);
-		}
-		boardArea.setContent(columns.length === 0 ? " No tasks in this workspace yet" : "");
-		drawColumns();
-		showSelection();
-	};
-
-	/** Shows the tasks that match after the filters changed. Every column starts at its first match. */
-	const showMatches = () => {
-		if (!rebuildColumns()) setSelection(closestColumnWithCards(columns, selectedColumn), 0);
-		removeColumns();
-		drawColumns();
-		showSelection();
-	};
-
-	/** Draws the columns that fit, among them the selected one. */
-	const drawColumns = () => {
-		const boardWidth = Number(boardArea.width);
-		const count = Math.min(columns.length, Math.max(1, Math.floor(boardWidth / MIN_COLUMN_WIDTH)));
-		// Scroll only as far as needed to show the selected column, and leave no empty space on the right.
-		const first = Math.max(selectedColumn - count + 1, Math.min(firstShown, selectedColumn, columns.length - count));
-		// The same columns stay in place, so a live update does not scroll them.
-		if (first !== firstShown || count !== shown.length) {
-			removeColumns();
-			firstShown = first;
-			const width = Math.floor(boardWidth / count);
-			for (let place = 0; place < count; place++) {
-				const left = place * width;
-				const isLast = place === count - 1;
-				shown.push(createColumn(first + place, left, isLast ? boardWidth - left : width));
-			}
-		}
-		for (const [place, shownColumn] of shown.entries()) {
-			const content = columns[firstShown + place];
-			if (!content) continue;
-			const { column } = shownColumn;
-			const { texts, headingRows, cardRows } = formatRows(content.cards, Number(column.list.width));
-			column.setRows(texts, headingRows);
-			column.setTitle(content.title, content.cards.length, content.completed);
-			shownColumn.cardRows = cardRows;
-		}
-	};
-
-	const removeColumns = () => {
-		for (const { column } of shown) column.box.destroy();
-		shown = [];
-	};
-
-	const createColumn = (index: number, left: number, width: number): ShownColumn => {
-		// The first row is the name of a project, which starts with a blank line.
-		const column = createBoardColumn({ parent: boardArea, left, width, rowHeight: ROW_HEIGHT, topPadding: 0 });
-		const shownColumn: ShownColumn = { column, cardRows: [] };
-
-		column.box.on("element click", (element: ElementInterface) => {
-			if (isOverlayOpen()) return;
-			const clicked = shownColumn.cardRows.findIndex((row) => column.list.items[row] === element);
-			focusBoard();
-			select(index, clicked === -1 ? selectedCard : clicked);
-			const card = columns[index]?.cards[clicked];
-			if (card) openCard(card);
-		});
-
-		// The list has already moved its own selection, maybe to the name of a project. Go on to the next card.
-		const listRow = () => column.list.selected ?? 0;
-		column.box.on("element wheelup", () => {
-			if (isOverlayOpen()) return;
-			const previous = shownColumn.cardRows.findLastIndex((row) => row <= listRow());
-			select(index, previous);
-		});
-		column.box.on("element wheeldown", () => {
-			if (isOverlayOpen()) return;
-			const next = shownColumn.cardRows.findIndex((row) => row >= listRow());
-			select(index, next === -1 ? shownColumn.cardRows.length - 1 : next);
-		});
-		return shownColumn;
-	};
-
+	/** Call it after the selection changed or the board got the keys. */
 	const showSelection = () => {
-		for (const [place, { column, cardRows }] of shown.entries()) {
-			const isSelected = firstShown + place === selectedColumn;
-			const row = isSelected ? cardRows[selectedCard] : undefined;
-			if (row !== undefined) column.list.select(row);
-			column.setActive(isSelected && !filterHeader.isSearching());
+		if (!filterHeader.hasFocus()) {
+			pendingSearchWrap = null;
+			filterHeader.setBorderColor(theme.borderMuted);
 		}
 		showFooter();
 		ctx.screen.render();
 	};
 
+	const viewOptions = {
+		parent: boardArea,
+		canUseMouse: () => !isPopupOpen(),
+		onSelect: showSelection,
+		onCardClick: openCard,
+	};
+	const columnsView = createCardColumnsView(viewOptions);
+	const laneBoard = createLaneBoard({ ...viewOptions, idOf: cardId, minColumnWidth: MIN_COLUMN_WIDTH });
+	const currentView = (): WorkspaceBoardView => (areLanesOn ? laneBoard : columnsView);
+
+	const matchesMilestoneFilter = (card: Card): boolean => {
+		if (!filters.milestone) return true;
+		if (filters.milestone === NO_MILESTONE_FILTER_VALUE) return hasNoMilestone(milestones, card);
+		const milestone = findMilestone(filters.milestone);
+		return milestone !== undefined && countsTask(milestone, card);
+	};
+
+	const findMatches = (): Card[] => {
+		const { query, needsFeedback } = filters;
+		return projects
+			.flatMap((project) => {
+				const tasks = applyTaskFilters(project.tasks, { query, needsFeedback }, project.searchIndex);
+				return tasks.map((task) => ({ project, task }));
+			})
+			.filter(matchesMilestoneFilter);
+	};
+
+	/** What the lanes show in place of the columns. */
+	const getLaneContent = (matches: Card[], filterKey: string): LaneBoardContent<Card> => {
+		const allCards = projects.flatMap((project) => project.tasks.map((task) => ({ project, task })));
+		const isCompleted = ({ project, task }: Card) => isTerminalStatus(task.status, project.statuses);
+		const matchesOfLane = groupByMilestoneLane(matches, milestones);
+		return {
+			lanes: buildWorkspaceMilestoneLanes(allCards, milestones, isCompleted),
+			countVisible: (laneKey) => matchesOfLane.get(laneKey)?.length ?? 0,
+			projectOf: (reference) => findMilestone(reference)?.project,
+			columns: columns.map(({ title, completed, cards }) => {
+				const cardsOfLane = groupByMilestoneLane(cards, milestones);
+				return {
+					title,
+					completed,
+					cardCount: cards.length,
+					lanes: new Map([...cardsOfLane].map(([laneKey, laneCards]) => [laneKey, groupByProject(laneCards)])),
+					createFormatter: (width) => createCardFormatter(cards, width),
+				};
+			}),
+			filterKey,
+			focusMilestone: filters.milestone !== "",
+			cardHeight: CARD_HEIGHT,
+		};
+	};
+
+	/** Shows the tasks that match. Selects the card with this ID, or keeps the selection. */
+	const showBoard = (selectedId?: string) => {
+		const isFiltering = filters.query.trim() !== "" || filters.needsFeedback || filters.milestone !== "";
+		const filterKey = isFiltering ? JSON.stringify(filters) : "";
+		const matches = findMatches();
+		columns = buildColumns(projects, matches);
+		if (areLanesOn) {
+			columnsView.clear();
+			laneBoard.update(getLaneContent(matches, filterKey), selectedId);
+		} else {
+			columnsView.update({ columns, filterKey }, selectedId);
+		}
+		// Without columns, the message of the board area stands here.
+		laneBoard.box.hidden = !areLanesOn || columns.length === 0;
+		showSelection();
+	};
+
 	const showFooter = () => {
 		const key = (keys: string, label: string) => `${tuiFg(`[${keys}]`, theme.accentText)}${label}`;
 		const parts: string[] = [];
-		if (shown.length < columns.length) {
-			const range = `Columns ${firstShown + 1}-${firstShown + shown.length} of ${columns.length}`;
-			parts.push(tuiFg(range, theme.waiting));
+		const { first, count } = currentView().getShownColumns();
+		if (count < columns.length) {
+			parts.push(tuiFg(`Columns ${first + 1}-${first + count} of ${columns.length}`, theme.waiting));
 		}
 		if (filters.needsFeedback) parts.push(tuiFg("Needs feedback", theme.waiting));
 		if (filterHeader.isSearching()) {
 			parts.push(key("↑/↓/Esc", "Back to Board"), tuiFg("(Live search)", theme.muted));
+		} else if (filterHeader.hasFocus()) {
+			parts.push(key("Enter/Space", "Open Picker"), key("←/→", "Prev/Next"), key("Esc", "Back"));
 		} else {
-			parts.push(key("Tab", "Next Tab"), key("R", "Project"), key("/", "Search"), key("U", "Needs feedback"));
-			parts.push(key("←→/↑↓", "Nav"));
-			if (getSelectedCard()) parts.push(key("Enter/Click", "Open"));
+			parts.push(key("Tab", "Next Tab"), key("R", "Project"), key("G", "Lanes"));
+			parts.push(key("/", "Search"), key("I/U", "Filter"), key("←→/↑↓", "Nav"));
+			if (currentView().getSelectedCard()) parts.push(key("Enter/Click", "Open"));
+			if (areLanesOn && laneBoard.getSelectedLine()) parts.push(key("Enter", "Open/Fold"));
 			parts.push(formatShellKeyHints(theme));
 		}
 		actionBar.setContent(` ${parts.join(" | ")}`);
 	};
 
+	// --- The filters ---
+
+	/** A milestone that is not in the list any more cannot be chosen, so the board shows all milestones again. */
+	const setMilestoneFilter = (value: string) => {
+		const isListed = value === NO_MILESTONE_FILTER_VALUE || findMilestone(value) !== undefined;
+		filters.milestone = isListed ? value : "";
+		filterHeader.setFilters({ milestone: filters.milestone });
+	};
+
+	const openMilestoneFilter = async () => {
+		if (isPopupOpen()) return;
+		isMilestoneListOpen = true;
+		const activeFirst = [
+			...milestones.filter((milestone) => !milestone.isCompleted),
+			...milestones.filter((milestone) => milestone.isCompleted),
+		];
+		const choices = activeFirst.map(({ reference, title, project }) => ({
+			value: reference,
+			label: blessed.helpers.escape(project ? `${title} · ${project.full}` : title),
+		}));
+		const chosen = await openMilestoneFilterPopup(ctx.screen, choices, filters.milestone);
+		isMilestoneListOpen = false;
+		if (container.detached) return;
+		filterHeader.focus("milestone");
+		if (chosen === null) return;
+		setMilestoneFilter(chosen);
+		showBoard();
+	};
+
 	filterHeader.setFocusChangeHandler((focus) => {
-		if (focus) showSelection();
+		if (!focus) return;
+		currentView().blur();
+		showFooter();
+		ctx.screen.render();
 	});
 	filterHeader.setExitRequestHandler((direction) => {
-		const cardCount = columns[selectedColumn]?.cards.length ?? 0;
-		const card = resolveSearchExitTargetIndex(direction, pendingSearchWrap, cardCount, selectedCard);
-		focusBoard();
-		select(selectedColumn, card ?? 0);
+		const { selected, total } = currentView().getStops();
+		const target = resolveSearchExitTargetIndex(direction, pendingSearchWrap, total, selected);
+		currentView().focus();
+		if (target !== undefined) currentView().selectStop(target);
 	});
 
-	const keys = createScopedKeyBinder(ctx.screen, () => isOverlayOpen() || filterHeader.isSearching());
+	// --- The keys ---
+
+	const keys = createScopedKeyBinder(ctx.screen, () => isPopupOpen() || filterHeader.isSearching());
+	keys.bind(["/", "C-f"], () => filterHeader.focus("search"));
+	keys.bind(["i", "I"], () => void openMilestoneFilter());
+	keys.bind(["r", "R"], () => ctx.onOpenProjectSwitcher?.());
+
+	// These keys act on the board, so they do nothing while the search or the milestone filter has the focus.
+	const boardKeys = createScopedKeyBinder(ctx.screen, () => isPopupOpen() || filterHeader.hasFocus());
 
 	const moveUpOrDown = (direction: "up" | "down", key: BoundaryNavigationKey) => {
-		const cardCount = columns[selectedColumn]?.cards.length ?? 0;
-		const navigation = resolveListBoundaryNavigation(direction, selectedCard, cardCount, key);
-		if (navigation === "move") select(selectedColumn, selectedCard + (direction === "up" ? -1 : 1));
+		const { selected, total } = currentView().getStops();
+		const navigation = resolveListBoundaryNavigation(direction, selected, total, key);
+		if (navigation === "move") currentView().selectStop(selected + (direction === "up" ? -1 : 1));
 		if (navigation !== "search") return;
 		pendingSearchWrap = direction === "up" ? "to-last" : "to-first";
 		filterHeader.focus("search");
 	};
-	const pageSize = () => shown[selectedColumn - firstShown]?.column.pageSize() ?? 0;
 
-	keys.bind(["left", "h"], () => select(selectedColumn - 1, selectedCard));
-	keys.bind(["right", "l"], () => select(selectedColumn + 1, selectedCard));
-	keys.bind(["up"], () => moveUpOrDown("up", "arrow"));
-	keys.bind(["k"], () => moveUpOrDown("up", "vim"));
-	keys.bind(["down"], () => moveUpOrDown("down", "arrow"));
-	keys.bind(["j"], () => moveUpOrDown("down", "vim"));
-	keys.bind(["pageup", "C-u"], () => select(selectedColumn, selectedCard - pageSize()));
-	keys.bind(["pagedown", "C-d"], () => select(selectedColumn, selectedCard + pageSize()));
-	keys.bind(["home"], () => select(selectedColumn, 0));
-	keys.bind(["end"], () => select(selectedColumn, Number.POSITIVE_INFINITY));
-	keys.bind(["enter", "linefeed"], () => {
-		const card = getSelectedCard();
+	boardKeys.bind(["left", "h"], () => currentView().selectBeside(-1));
+	boardKeys.bind(["right", "l"], () => currentView().selectBeside(1));
+	boardKeys.bind(["up"], () => moveUpOrDown("up", "arrow"));
+	boardKeys.bind(["k"], () => moveUpOrDown("up", "vim"));
+	boardKeys.bind(["down"], () => moveUpOrDown("down", "arrow"));
+	boardKeys.bind(["j"], () => moveUpOrDown("down", "vim"));
+	boardKeys.bind(["pageup", "C-u"], () => currentView().selectPage(-1));
+	boardKeys.bind(["pagedown", "C-d"], () => currentView().selectPage(1));
+	boardKeys.bind(["home"], () => currentView().selectStop(0));
+	boardKeys.bind(["end"], () => {
+		const view = currentView();
+		view.selectStop(view.getStops().total - 1);
+	});
+	boardKeys.bind(["enter", "linefeed"], () => {
+		if (areLanesOn && laneBoard.toggleSelectedLine()) return;
+		const card = currentView().getSelectedCard();
 		if (card) openCard(card);
 	});
-	keys.bind(["/", "C-f"], () => filterHeader.focus("search"));
-	keys.bind(["u", "U"], () => {
+	boardKeys.bind(["u", "U"], () => {
 		filters.needsFeedback = !filters.needsFeedback;
-		showMatches();
+		showBoard();
 	});
-	keys.bind(["r", "R"], () => ctx.onOpenProjectSwitcher?.());
+	boardKeys.bind(["g", "G", "S-g"], () => {
+		const card = columnsView.getSelectedCard();
+		const selectedId = areLanesOn ? laneBoard.getLastSelectedCardId() : card && cardId(card);
+		areLanesOn = !areLanesOn;
+		options.onMilestoneModeChange(areLanesOn);
+		showBoard(selectedId);
+		currentView().focus();
+	});
 
 	fitBoardArea();
-	showFooter();
-	focusBoard();
+	currentView().focus();
 
 	// The first load is the first refresh.
 	const stopWatching = watchTerminalWorkspace(
 		workspaceRoot,
 		async () => {
-			const rows = await collectSuperprojectTasks({ root: workspaceRoot }, {}, { unreadable: "skip" });
-			if (!container.detached) showTasks(rows);
+			const workspace = await readWorkspace(workspaceRoot);
+			if (container.detached) return;
+			({ projects, milestones } = workspace);
+			boardArea.setContent(projects.length === 0 ? " No tasks in this workspace yet" : "");
+			setMilestoneFilter(filters.milestone);
+			showBoard();
 		},
 		(message) => {
 			const text = ` ${tuiFg(blessed.helpers.escape(message), theme.danger)}`;
@@ -407,19 +354,20 @@ export function mountWorkspaceBoardTab(ctx: ShellTabContext, workspaceRoot: stri
 
 	return {
 		helpContext: "workspace-board",
-		isModalActive: () => filterHeader.isSearching(),
-		focus: focusBoard,
+		isModalActive: () => isMilestoneListOpen || filterHeader.isSearching(),
+		focus: () => currentView().focus(),
 		onResize: () => {
 			filterHeader.rebuild();
 			actionBar.refresh();
 			fitBoardArea();
-			removeColumns();
-			drawColumns();
-			showSelection();
+			// The columns on the screen still have the old width.
+			columnsView.clear();
+			showBoard();
 		},
 		destroy: () => {
 			stopWatching();
 			keys.unbindAll();
+			boardKeys.unbindAll();
 			actionBar.destroy();
 			filterHeader.destroy();
 			container.destroy();

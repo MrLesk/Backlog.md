@@ -3,9 +3,10 @@
  * Filter items flow left-to-right and wrap to new rows when they don't fit.
  */
 
-import blessed, { box, textinput, truncateTaggedText } from "neo-neo-bblessed";
+import blessed, { box, textinput } from "neo-neo-bblessed";
 import { formatLabelSummary } from "../../utils/label-filter.ts";
 import { NO_MILESTONE_FILTER_LABEL, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
+import { clipTitle } from "../task-row.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
 import type { BoxInterface, ListSelectedStyle, ScreenInterface, TextInputInterface } from "../tui.ts";
 
@@ -28,6 +29,8 @@ export interface FilterHeaderOptions {
 	projectBadge?: string;
 	initialFilters?: Partial<FilterState>;
 	visibleFilters?: FilterControlId[];
+	/** The title of a chosen milestone. Without it, the milestone filter holds the title itself. */
+	titleOfMilestone?: (value: string) => string | undefined;
 	onFilterChange: (filters: FilterState) => void;
 	onFilterPickerOpen: (filterId: Exclude<FilterControlId, "search">) => void;
 }
@@ -217,6 +220,11 @@ export class FilterHeader {
 
 	isSearching(): boolean {
 		return this.searchInput !== null && this.searchInput.screen?.focused === this.searchInput;
+	}
+
+	/** Whether the search or a filter has the keys. */
+	hasFocus(): boolean {
+		return [...this.widgets.values()].some(({ control }) => control.screen?.focused === control);
 	}
 
 	setFocusChangeHandler(handler: (focus: FilterControlId | null) => void): void {
@@ -453,17 +461,19 @@ export class FilterHeader {
 			}
 			case "priority":
 				return this.state.priority || "All";
-			case "milestone":
-				return this.state.milestone === NO_MILESTONE_FILTER_VALUE
-					? NO_MILESTONE_FILTER_LABEL
-					: this.state.milestone || "All";
+			case "milestone": {
+				const { milestone } = this.state;
+				if (!milestone) return "All";
+				if (milestone === NO_MILESTONE_FILTER_VALUE) return NO_MILESTONE_FILTER_LABEL;
+				return this.options.titleOfMilestone?.(milestone) ?? milestone;
+			}
 			case "labels":
 				return formatLabelSummary(this.state.labels).replace(/^Labels:\s*/, "");
 		}
 	}
 
 	private getPopupButtonContent(field: Exclude<FilterControlId, "search">, width: number): string {
-		const label = truncateTaggedText(this.getPopupButtonLabel(field), width - 2);
+		const label = clipTitle(this.getPopupButtonLabel(field), width - 2);
 		return `${label} ▼`;
 	}
 

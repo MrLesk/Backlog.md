@@ -1,18 +1,17 @@
 /**
  * The milestones of the pages All tasks and All milestones, which are the rows of `backlog milestone list` for the open
- * workspace. The core decides which tasks belong to a milestone (src/core/milestone-progress.ts). This file finds the
- * tasks and projects of the page that the rows name: for the milestone filter, its value in the address and the
- * milestone lanes of All tasks, and for the project names and the projects to link of All milestones.
+ * workspace. This file names them and finds the projects of the page that the rows name: for the milestone filter and
+ * its value in the address of All tasks, and for the project names and the projects to link of All milestones. Which
+ * tasks the filter keeps and which lanes All tasks has is decided in src/core/workspace-milestone-lanes.ts.
  */
 
-import { laneKeyFromMilestone, type MilestoneLane } from "../../core/milestone-lanes.ts";
-import { milestoneProgress } from "../../core/milestone-lifecycle.ts";
 import type { LinkedMilestoneRow, MilestoneRow } from "../../core/milestone-progress.ts";
+import { type BoardMilestone, toBoardMilestone } from "../../core/workspace-milestone-lanes.ts";
 import { milestoneProjectField, type ProjectField } from "../../utils/milestone-projects.ts";
 import { projectReference, splitProjectReference } from "../../utils/record-reference.ts";
 import { relativeLineageLabel } from "../../utils/subproject-tree.ts";
 import { milestoneKey } from "../utils/milestones.ts";
-import type { WorkspaceProjectView, WorkspaceTaskRow } from "./workspace-overview.ts";
+import type { WorkspaceProjectView } from "./workspace-overview.ts";
 
 /** How the pages of the workspace name a milestone, next to its title. */
 export interface MilestoneName {
@@ -22,24 +21,13 @@ export interface MilestoneName {
 	project?: { id: string; name: string };
 }
 
-export interface WorkspaceMilestone extends MilestoneName {
-	title: string;
-	progress: number;
-	isCompleted: boolean;
-	/** The tasks it counts, also those of its linked milestones; see workspaceTaskKey. */
-	taskKeys: ReadonlySet<string>;
-}
+export interface WorkspaceMilestone extends BoardMilestone, MilestoneName {}
 
 export interface WorkspaceMilestones {
 	/** The milestones to choose from. Each of them has its own lane. */
 	listed: WorkspaceMilestone[];
 	/** The milestones linked to a listed one. They belong to its lane, but an address can name them. */
 	linked: WorkspaceMilestone[];
-}
-
-/** Two projects can use the same task ID. */
-function workspaceTaskKey(projectId: string, taskId: string): string {
-	return `${projectId}:${taskId}`;
 }
 
 /** Names a project of the page as the project filter of All tasks does. */
@@ -80,12 +68,8 @@ export function readWorkspaceMilestones(
 	const toMilestone = (row: MilestoneRow): WorkspaceMilestone[] => {
 		const name = nameOf(row);
 		if (!name) return [];
-		const taskKeys = row.tasks.flatMap(({ treePath, ids }) => {
-			const taskProject = projectAt.get(treePath);
-			return taskProject ? ids.map((id) => workspaceTaskKey(taskProject.id, id)) : [];
-		});
-		const { title, progress, isCompleted } = row;
-		return [{ ...name, title, progress, isCompleted, taskKeys: new Set(taskKeys) }];
+		const tasks = row.tasks.filter(({ treePath }) => projectAt.has(treePath));
+		return [{ ...toBoardMilestone({ ...row, tasks }, name.reference), project: name.project }];
 	};
 	return { listed: rows.flatMap(toMilestone), linked: rows.flatMap(linkedRows).flatMap(toMilestone) };
 }
@@ -105,49 +89,6 @@ export function findWorkspaceMilestone(
 		return projectReference(project, milestoneKey(id));
 	};
 	return [...listed, ...linked].find((milestone) => keyOf(milestone.reference) === keyOf(reference));
-}
-
-export function countsTask(milestone: WorkspaceMilestone, { project, task }: WorkspaceTaskRow): boolean {
-	return milestone.taskKeys.has(workspaceTaskKey(project.id, task.id));
-}
-
-/** Whether no milestone counts the task, so it is in the filter and the lane "No milestone". */
-export function hasNoMilestone(listed: WorkspaceMilestone[], row: WorkspaceTaskRow): boolean {
-	return !listed.some((milestone) => countsTask(milestone, row));
-}
-
-/** The rows of each lane by lane key. A task that two listed milestones count is in both lanes. */
-export function groupByMilestoneLane(
-	rows: WorkspaceTaskRow[],
-	listed: WorkspaceMilestone[],
-): Map<string, WorkspaceTaskRow[]> {
-	const lanes = new Map([[laneKeyFromMilestone(), rows.filter((row) => hasNoMilestone(listed, row))]]);
-	for (const milestone of listed) {
-		const laneKey = laneKeyFromMilestone(milestone.reference);
-		lanes.set(
-			laneKey,
-			rows.filter((row) => countsTask(milestone, row)),
-		);
-	}
-	return lanes;
-}
-
-/** The lanes that have tasks, from top to bottom: first the tasks without a milestone, then the listed milestones. */
-export function buildWorkspaceMilestoneLanes(rows: WorkspaceTaskRow[], listed: WorkspaceMilestone[]): MilestoneLane[] {
-	const milestoneOfLane = new Map(listed.map((milestone) => [laneKeyFromMilestone(milestone.reference), milestone]));
-	return [...groupByMilestoneLane(rows, listed)]
-		.filter(([, laneRows]) => laneRows.length > 0)
-		.map(([key, laneRows]) => {
-			const tasks = laneRows.map(({ task }) => task);
-			const milestone = milestoneOfLane.get(key);
-			if (!milestone) {
-				const doneCount = laneRows.filter((row) => row.stage === "completed").length;
-				return { key, tasks, progress: milestoneProgress(doneCount, tasks.length), isCompleted: false };
-			}
-			const { reference, title, progress, isCompleted } = milestone;
-			// Two projects can use the same milestone ID, so the lanes of a workspace use the reference as ID.
-			return { key, milestone: { id: reference, title }, tasks, progress, isCompleted };
-		});
 }
 
 /** The field "Projects" of the milestone dialog. `links` are the linked milestones of the milestone's row. */
