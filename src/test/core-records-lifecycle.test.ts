@@ -368,6 +368,22 @@ describe("Task governing decisions and AST-aware dynamic backlinks", () => {
 		const cleanTaskDetail = await loadTaskDetail(core, updatedTask);
 		expect(cleanTaskDetail.decisionNotices).toBeUndefined();
 	});
+
+	it("finds the records that mention a document or decision, also when they write the ID with leading zeros", async () => {
+		const guide = await core.createDocumentFromInput({ title: "Guide", content: "Follows decision-01." });
+		const rule = await core.createDecisionFromInput({ title: "Rule", decision: "Explained in DOC-001." });
+		const { task } = await core.createTaskFromInput({ title: "Both", description: "Read _doc-01_ and #decision-1." });
+		await core.createTaskFromInput({ title: "Neither", description: "Read doc-10, decision-11 and `doc-1`." });
+
+		expect((await core.getDocumentDetail(guide.id))?.referencedBy).toMatchObject({
+			tasks: [{ id: task.id, relation: "mention" }],
+			decisions: [{ id: rule.id }],
+		});
+		expect((await core.getDecisionDetail(rule.id))?.referencedBy).toMatchObject({
+			tasks: [{ id: task.id, relation: "mention" }],
+			documents: [{ id: guide.id }],
+		});
+	});
 });
 
 describe("Core.saveAsset", () => {

@@ -32,3 +32,10 @@ export function decisionReferenceKey(reference: string): string | null {
 export function documentReferenceKey(reference: string): string | null {
 	return referenceKey(reference, documentIdKey);
 }
+
+/** The key of a document or decision ID, or null for any other text, such as a file. The ID itself says its kind. */
+export function recordReferenceKey(input: string): string | null {
+	const record = parseRecordReference(input);
+	if (!record) return null;
+	return record.kind === "decision" ? decisionReferenceKey(record.reference) : documentReferenceKey(record.reference);
+}

@@ -8,7 +8,12 @@ import type {
 	TaskDecisionNotice,
 } from "../types/index.ts";
 import { documentSelector } from "../utils/document-id.ts";
-import { decisionReferenceKey, documentReferenceKey, splitProjectReference } from "../utils/record-reference.ts";
+import {
+	decisionReferenceKey,
+	documentReferenceKey,
+	recordReferenceKey,
+	splitProjectReference,
+} from "../utils/record-reference.ts";
 import { documentationEntryNamesFile } from "../utils/task-links.ts";
 import type { Core } from "./backlog.ts";
 import { buildDecisionLineage } from "./record-lifecycle.ts";
@@ -17,11 +22,6 @@ import { buildDecisionLineage } from "./record-lifecycle.ts";
 // Use original source ranges, including CRLFs, to leave the surrounding Markdown untouched.
 const RECORD_ID_TOKEN =
 	/(?:[a-z][\w+.-]*:\/\/|www\.)[^\s<>]+|(^|[^\p{L}\p{N}\p{M}_\-/\\.@])#?((?:(?:\.|[a-z0-9][a-z0-9_-]*)::)?(?:doc|decision)-\d+)(?![\p{L}\p{N}\p{M}_/\\@-]|\.[A-Za-z0-9])/giu;
-
-export interface ExtractedRecordMentions {
-	docKeys: Set<string>;
-	decisionKeys: Set<string>;
-}
 
 /** Only visible prose represents an automatic link. Code and explicit Markdown links have their own meaning. */
 export function visitRecordMentions(markdown: string, visit: (id: string, offset: number) => void): void {
@@ -46,14 +46,23 @@ export function visitRecordMentions(markdown: string, visit: (id: string, offset
 	walk(tree);
 }
 
-export function extractMarkdownRecordMentions(markdown: string): ExtractedRecordMentions {
-	const out: ExtractedRecordMentions = { docKeys: new Set(), decisionKeys: new Set() };
+/**
+ * Whether the text mentions the document or decision with this key. A key is an ID in lower case without leading zeros,
+ * such as `doc-12`. For a record of another project it starts with that project, such as `api::decision-3`.
+ */
+export function mentionsRecord(markdown: string, key: string): boolean {
+	const { project, id } = splitProjectReference(key);
+	if (project && !markdown.includes("::")) return false;
+	// Parsing Markdown is slow, and most texts do not contain the ID. So look for it in the plain text first.
+	// RECORD_ID_TOKEN is too strict for this search: it does not find the ID in `_doc-12_`.
+	const idsInText = markdown.match(/(?:doc|decision)-\d+/gi) ?? [];
+	if (!idsInText.some((idInText) => recordReferenceKey(idInText) === id)) return false;
+
+	let mentioned = false;
 	visitRecordMentions(markdown, (token) => {
-		const doc = splitProjectReference(token).id.toLowerCase().startsWith("doc-");
-		const key = doc ? documentReferenceKey(token) : decisionReferenceKey(token);
-		if (key) (doc ? out.docKeys : out.decisionKeys).add(key);
+		if (recordReferenceKey(token) === key) mentioned = true;
 	});
-	return out;
+	return mentioned;
 }
 
 export function normalizeDecisionReferenceInput(raw: string): string {

@@ -6,14 +6,14 @@ import { documentIdKey } from "../utils/document-id.ts";
 import {
 	decisionReferenceKey,
 	documentReferenceKey,
-	parseRecordReference,
 	projectReference,
+	recordReferenceKey,
 } from "../utils/record-reference.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import { documentationEntryNamesFile } from "../utils/task-links.ts";
 import type { Core } from "./backlog.ts";
 import type { RelatedRecords } from "./content-reader.ts";
-import { extractMarkdownRecordMentions, toLinkedDecisionSummary, toLinkedDocSummary } from "./record-links.ts";
+import { mentionsRecord, toLinkedDecisionSummary, toLinkedDocSummary } from "./record-links.ts";
 
 /** A backlink names the owner of the referring record. Its text, in turn, names the owner of the target. */
 async function* backlinkSources(core: Core, local: RelatedRecords, target: Decision | Document) {
@@ -53,18 +53,12 @@ function taskRelation(
 		if (explicit?.some((entry) => keyOf(entry) === key)) return "explicit";
 	}
 	for (const entry of [...(task.documentation ?? []), ...(task.references ?? [])]) {
-		const record = parseRecordReference(entry);
-		if (record && key) {
-			const keyOf = record.kind === "decision" ? decisionReferenceKey : documentReferenceKey;
-			if (keyOf(record.reference) === key) return "explicit";
-		}
+		if (key && recordReferenceKey(entry) === key) return "explicit";
 		if (!owner && documentationEntryNamesFile(entry, projectPath)) return "explicit";
 	}
 	const docsPath = !owner && !decision && target.path;
 	if (docsPath && task.documentation?.some((entry) => documentationEntryNamesFile(entry, docsPath))) return "explicit";
-	if (!key || !task.rawContent || (owner && !task.rawContent.includes("::"))) return null;
-	const mentions = extractMarkdownRecordMentions(task.rawContent);
-	return (decision ? mentions.decisionKeys : mentions.docKeys).has(key) ? "mention" : null;
+	return key && task.rawContent && mentionsRecord(task.rawContent, key) ? "mention" : null;
 }
 
 export async function computeRecordBacklinks(
@@ -87,14 +81,9 @@ export async function computeRecordBacklinks(
 			result.tasks.push({ id, title: task.title, status: task.status, relation });
 		}
 		if (!key) continue;
-		const mentions = (body: string) => {
-			if (owner && !body.includes("::")) return false;
-			const ids = extractMarkdownRecordMentions(body);
-			return (decision ? ids.decisionKeys : ids.docKeys).has(key);
-		};
 		for (const doc of records.documents) {
 			if (doc.archived || (!decision && !owner && documentIdKey(doc.id) === key)) continue;
-			if (!mentions(doc.rawContent)) continue;
+			if (!mentionsRecord(doc.rawContent, key)) continue;
 			const summary = toLinkedDocSummary(doc);
 			if (owner) {
 				summary.selector = projectReference(owner, summary.selector);
@@ -105,7 +94,7 @@ export async function computeRecordBacklinks(
 		for (const other of records.decisions) {
 			if (other.archived || (decision && !owner && decisionIdKey(other.id) === key)) continue;
 			const replacement = decision && !owner && other.supersededBy && decisionIdKey(other.supersededBy) === key;
-			if (replacement || mentions(other.rawContent)) {
+			if (replacement || mentionsRecord(other.rawContent, key)) {
 				result.decisions.push({ ...toLinkedDecisionSummary(other), id: projectReference(owner, other.id) });
 			}
 		}
