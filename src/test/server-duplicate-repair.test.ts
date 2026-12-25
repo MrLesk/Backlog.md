@@ -76,7 +76,7 @@ describe("duplicate repair server boundary", () => {
 		const messages: string[] = [];
 		const socket = new WebSocket(`ws://127.0.0.1:${serverPort}`);
 		const serverCore = standaloneProjectOf(server).core;
-		const originalLoadTasks = serverCore.loadTasks;
+		const originalListTasks = serverCore.filesystem.listTasks.bind(serverCore.filesystem);
 		await withTimeout(
 			new Promise<void>((resolve, reject) => {
 				socket.onopen = () => resolve();
@@ -99,8 +99,8 @@ describe("duplicate repair server boundary", () => {
 				releaseHeldLoad = resolve;
 			});
 			let holdNextLoad = true;
-			serverCore.loadTasks = async () => {
-				const tasks = await originalLoadTasks.call(serverCore);
+			serverCore.filesystem.listTasks = async (...args) => {
+				const tasks = await originalListTasks(...args);
 				if (holdNextLoad) {
 					holdNextLoad = false;
 					markHeldLoadStarted();
@@ -135,7 +135,7 @@ describe("duplicate repair server boundary", () => {
 			await sleep(100);
 			expect(messages.filter((message) => message === "tasks-updated")).toHaveLength(1);
 		} finally {
-			serverCore.loadTasks = originalLoadTasks;
+			serverCore.filesystem.listTasks = originalListTasks;
 			socket.close();
 		}
 	});
