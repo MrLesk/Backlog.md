@@ -281,7 +281,7 @@ describe("workspace-owned records", () => {
 		await initializeFilesystemTestProject(other, "Store");
 		await writeFile(join(folder, "backlog.config.yml"), "projects:\n  - ../api\n  - ../store\n");
 		const doc = await project.createDocumentFromInput({ title: "Guide", content: "Use decision-1" });
-		await other.createDocumentFromInput({ title: "A local guide", content: "See doc-1" });
+		await other.createDocumentFromInput({ title: "A local guide", content: "See doc-1 and api::doc-1" });
 		const { task } = await other.createTaskFromInput({
 			title: "Deploy",
 			references: ["doc-1", "api::doc-1"],
@@ -292,9 +292,10 @@ describe("workspace-owned records", () => {
 		await writeFile(hidden, excluded);
 		const workspace = await openWorkspaceRecords(folder);
 		const promoted = await promoteWorkspaceDocument(folder, "api", doc.id);
-		expect((await workspace.getDocumentDetail(promoted.id))?.referencedBy.tasks).toMatchObject([
-			{ id: `store::${task.id}`, relation: "explicit" },
-		]);
+		expect((await workspace.getDocumentDetail(promoted.id))?.referencedBy).toMatchObject({
+			tasks: [{ id: `store::${task.id}`, relation: "explicit" }],
+			documents: [{ id: "store::doc-1" }],
+		});
 		const result = await demoteWorkspaceDocument(folder, promoted.id, "store");
 		expect(result.document.id).toBe("doc-2");
 		expect(await other.fs.loadTask(task.id)).toMatchObject({
