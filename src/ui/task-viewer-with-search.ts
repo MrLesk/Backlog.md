@@ -173,7 +173,7 @@ export function buildTaskViewerMilestoneFilterModel(
 } {
 	return {
 		availableMilestoneTitles: activeMilestones.map((milestone) => milestone.title),
-		resolveMilestoneLabel: createMilestoneFilterValueResolver([...activeMilestones, ...archivedMilestones]),
+		resolveMilestoneLabel: createMilestoneFilterValueResolver(activeMilestones, archivedMilestones),
 	};
 }
 

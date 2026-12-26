@@ -1975,7 +1975,7 @@ export class Core {
 				rows = archived.filter((task) => this.taskRecordState(task) === state);
 			}
 			const resolveMilestoneLabel = filters?.milestone
-				? createMilestoneFilterValueResolver([...(await fs.listMilestones()), ...(await fs.listArchivedMilestones())])
+				? createMilestoneFilterValueResolver(await fs.listMilestones(), await fs.listArchivedMilestones())
 				: undefined;
 			if (fs !== this.fs || root !== fs.backlogDir) continue;
 			const filtered =

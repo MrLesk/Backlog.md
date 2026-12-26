@@ -9,7 +9,7 @@ import { mapWorkspaceProjects } from "../file-system/workspace.ts";
 import type { Task } from "../types/index.ts";
 import { createMilestoneFilterMatcher, createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import type { Core } from "./backlog.ts";
-import { milestoneKey, milestoneLinkKey, resolveMilestoneId } from "./milestone-lifecycle.ts";
+import { milestoneKey, milestoneLinkKey } from "./milestone-lifecycle.ts";
 import { countedMilestones, readMilestoneLinks } from "./milestone-links.ts";
 
 /** A project the command reads, with its tasks before any other filter. */
@@ -58,18 +58,18 @@ async function lookUpMilestone(value: string, { root, core, tasks }: MilestoneFi
 	]);
 	const milestones = [...active, ...archived];
 	const milestonesWithLinks = milestones.filter((milestone) => milestone.projectMilestones?.length);
-	const resolver = createMilestoneFilterValueResolver(milestones);
+	const resolver = createMilestoneFilterValueResolver(active, archived);
 	const taskValues = tasks.map((task) => task.milestone ?? "");
 	return {
 		root,
 		milestonesWithLinks,
 		/** The project has a milestone with exactly this ID or title, as a file or only as a value in its tasks. */
 		hasMilestone:
-			resolver.resolveExactId(value) !== undefined ||
+			resolver.resolveId(value) !== undefined ||
 			resolver.resolveExactTitle(value) !== undefined ||
 			taskValues.some((taskValue) => milestoneKey(taskValue) === milestoneKey(value)),
 		/** Falls back to the closest title among the milestones that have tasks, their own or those of linked ones. */
 		matches: createMilestoneFilterMatcher(value, [...taskValues, ...milestonesWithLinks.map(({ id }) => id)], resolver),
-		resolveId: (taskValue: string) => resolveMilestoneId(taskValue, active, archived),
+		resolveId: (taskValue: string) => resolver.resolveId(taskValue) ?? taskValue,
 	};
 }

@@ -395,7 +395,7 @@ export async function renderBoardTui(
 		const milestones = options?.milestoneEntities ?? [];
 		const archivedMilestones = options?.archivedMilestones ?? [];
 		const laneKeyOf = createLaneKeyResolver(milestones, archivedMilestones);
-		const resolveMilestoneLabel = createMilestoneFilterValueResolver(milestones);
+		const resolveMilestoneLabel = createMilestoneFilterValueResolver(milestones, archivedMilestones);
 		availableMilestones = Array.from(
 			new Set([
 				...availableMilestones,

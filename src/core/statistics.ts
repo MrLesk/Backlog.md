@@ -8,7 +8,12 @@ import { canonicalTaskId } from "../utils/task-id.ts";
 import { unansweredQuestions } from "../utils/task-questions.ts";
 import { getTaskTypeValues } from "../utils/task-type-config.ts";
 import { isInitialStatus } from "../utils/terminal-status.ts";
-import { milestoneLinkKey } from "./milestone-lifecycle.ts";
+import {
+	buildMilestoneAliasMap,
+	canonicalizeMilestoneValue,
+	milestoneKey,
+	milestoneLinkKey,
+} from "./milestone-lifecycle.ts";
 import { countWaiting } from "./overview.ts";
 import {
 	emptyStageBreakdown,
@@ -358,24 +363,20 @@ function classifyProjectArchetype(metrics: {
 	};
 }
 
-/** The tasks of a project by the milestone they name, in lower case. */
+/** The tasks of a project by milestone ID, including tasks stored with a title or a numeric alias. */
 type TasksByMilestone = ReadonlyMap<string, readonly StatisticsTask[]>;
 
-function groupByMilestone(rows: readonly StatisticsTask[]): TasksByMilestone {
+function groupByMilestone(rows: readonly StatisticsTask[], input: ProjectStatisticsInput): TasksByMilestone {
+	const aliases = buildMilestoneAliasMap(input.milestones ?? [], input.archivedMilestones);
 	const groups = new Map<string, StatisticsTask[]>();
 	for (const row of rows) {
-		const key = row.ref.milestone?.toLowerCase();
+		const key = milestoneKey(canonicalizeMilestoneValue(row.ref.milestone, aliases));
 		if (!key) continue;
 		const group = groups.get(key) ?? [];
 		group.push(row);
 		groups.set(key, group);
 	}
 	return groups;
-}
-
-/** Tasks can name a milestone by ID or title. A title equal to the ID gives the same tasks twice. */
-function tasksOfMilestone(tasks: TasksByMilestone, { id, title }: Pick<Milestone, "id" | "title">): StatisticsTask[] {
-	return [id, title].flatMap((name) => tasks.get(name.trim().toLowerCase()) ?? []);
 }
 
 function countMilestoneTasks(tasks: ReadonlySet<StatisticsTask>) {
@@ -741,9 +742,9 @@ function projectReport(input: ProjectStatisticsInput): ProjectReport {
 	const pace = forecastPace(trends);
 	trends.estimatedWipWeeks = pace > 0 ? Number((liveStages.inProgress / pace).toFixed(1)) : null;
 
-	const tasksByMilestone = groupByMilestone(rows);
+	const tasksByMilestone = groupByMilestone(rows, input);
 	const milestones = (input.milestones ?? []).map((milestone) => ({
-		...milestoneRow(milestone, new Set(tasksOfMilestone(tasksByMilestone, milestone)), pace, now),
+		...milestoneRow(milestone, new Set(tasksByMilestone.get(milestoneKey(milestone.id))), pace, now),
 		...(input.projectId ? { projectId: input.projectId } : {}),
 		...(input.projectName ? { projectName: input.projectName } : {}),
 	}));
@@ -910,7 +911,7 @@ function workspaceMilestones(
 		const projects = new Set<ProjectReport>();
 		for (const { project, milestone } of sources) {
 			const report = reportOf(project);
-			for (const task of tasksOfMilestone(report.tasksByMilestone, milestone)) {
+			for (const task of report.tasksByMilestone.get(milestoneKey(milestone.id)) ?? []) {
 				tasks.add(task);
 				projects.add(report);
 			}
