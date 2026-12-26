@@ -158,9 +158,10 @@ export function collectStatisticsTasks(input: ProjectStatisticsInput, options: P
 	for (const task of input.tasks) {
 		// Answer timing includes questions on cancelled tasks too.
 		for (const question of task.questions ?? []) {
-			if (!question.answer?.createdDate) continue;
+			const first = question.answers[0];
+			if (!first?.createdDate) continue;
 			const asked = parseDateSafe(question.createdDate);
-			const answered = parseDateSafe(question.answer.createdDate);
+			const answered = parseDateSafe(first.createdDate);
 			if (asked && answered && answered >= asked) responseTimeHours.push(diffHoursExact(answered, asked));
 		}
 		if (!task.status) continue;

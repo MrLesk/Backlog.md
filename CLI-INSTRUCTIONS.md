@@ -235,20 +235,20 @@ Each successful JSON response is one pretty-printed JSON document followed by a 
 
 | Command | Envelope |
 |---------|----------|
-| `task list --json` | `{ "schemaVersion": 2, "kind": "task-list", "tasks": [...] }` |
-| `task view <id> --json` and `task <id> --json` | `{ "schemaVersion": 2, "kind": "task-view", "task": {...} }` |
-| `task flow --json` | `{ "schemaVersion": 2, "kind": "task-flow", "projects": [...] }` |
-| `draft list --json` | `{ "schemaVersion": 2, "kind": "draft-list", "drafts": [...] }` |
-| `milestone list --json` | `{ "schemaVersion": 2, "kind": "milestone-list", "milestones": [...] }` |
-| `doc list --json` | `{ "schemaVersion": 2, "kind": "document-list", "documents": [...] }` |
-| `doc view <id> --json` | `{ "schemaVersion": 2, "kind": "document-view", "document": {...} }` |
-| `doc search <query> --json` | `{ "schemaVersion": 2, "kind": "document-search", "results": [...] }` |
-| `decision list --json` | `{ "schemaVersion": 2, "kind": "decision-list", "decisions": [...] }` |
-| `decision view <id> --json` | `{ "schemaVersion": 2, "kind": "decision-view", "decision": {...} }` |
-| `decision search <query> --json` | `{ "schemaVersion": 2, "kind": "decision-search", "results": [...] }` |
-| `search [query] --json` | `{ "schemaVersion": 2, "kind": "search", "results": [...] }` |
-| `statistics --json` | `{ "schemaVersion": 2, "kind": "statistics", ... }` |
-| `workspace list --json` | `{ "schemaVersion": 2, "kind": "workspace-list", "projects": [...] }` |
+| `task list --json` | `{ "schemaVersion": 3, "kind": "task-list", "tasks": [...] }` |
+| `task view <id> --json` and `task <id> --json` | `{ "schemaVersion": 3, "kind": "task-view", "task": {...} }` |
+| `task flow --json` | `{ "schemaVersion": 3, "kind": "task-flow", "projects": [...] }` |
+| `draft list --json` | `{ "schemaVersion": 3, "kind": "draft-list", "drafts": [...] }` |
+| `milestone list --json` | `{ "schemaVersion": 3, "kind": "milestone-list", "milestones": [...] }` |
+| `doc list --json` | `{ "schemaVersion": 3, "kind": "document-list", "documents": [...] }` |
+| `doc view <id> --json` | `{ "schemaVersion": 3, "kind": "document-view", "document": {...} }` |
+| `doc search <query> --json` | `{ "schemaVersion": 3, "kind": "document-search", "results": [...] }` |
+| `decision list --json` | `{ "schemaVersion": 3, "kind": "decision-list", "decisions": [...] }` |
+| `decision view <id> --json` | `{ "schemaVersion": 3, "kind": "decision-view", "decision": {...} }` |
+| `decision search <query> --json` | `{ "schemaVersion": 3, "kind": "decision-search", "results": [...] }` |
+| `search [query] --json` | `{ "schemaVersion": 3, "kind": "search", "results": [...] }` |
+| `statistics --json` | `{ "schemaVersion": 3, "kind": "statistics", ... }` |
+| `workspace list --json` | `{ "schemaVersion": 3, "kind": "workspace-list", "projects": [...] }` |
 
 Milestone lists include `id`, `title`, and `dueDate` (`YYYY-MM-DD` or `null`). Current milestones also include `total`, `doneCount`, `progress`, and `isCompleted`. The last configured status counts as done. Progress is the percentage of tasks done, rounded to the nearest integer. A milestone with no tasks has zero progress. A milestone is complete only when it has at least one task and all its tasks are done.
 
@@ -265,7 +265,7 @@ Task list, search and view compute two flags from all visible tasks, including d
 
 Task list, search and view include `openQuestionCount`, the number of unanswered questions on each task. The count is `0` when no questions are open. `needsFeedback` is `true` exactly when the count is greater than zero. Draft list entries omit both fields. Questions live in the task body and have no effect on status, assignee, or readiness.
 
-Task view includes the same progress counts and `archived` alongside the full checklist and adds `path`, `description`, `dependencyGraph`, `readiness`, `references`, `documentation`, `modifiedFiles`, `subtasks`, `acceptanceCriteria`, `definitionOfDone`, `implementationPlan`, `implementationNotes`, `questions`, `comments`, `finalSummary`, and `workflowHistory`. `path` is relative to the project root. Checklist entries contain `index`, `text`, and `checked`. Comment and question entries contain `index`, `body`, `createdAt`, and `author`. Each question has an `answer`, either `null` or an entry with `body`, `createdAt`, and `author`. The question number stays the same when answered. Workflow history entries contain `at`, `from`, `status`, `checked`, and `unchecked`; `checked` and `unchecked` each contain the `ac` and `dod` item numbers. See "Workflow history" for what each entry records.
+Task view includes the same progress counts and `archived` alongside the full checklist and adds `path`, `description`, `dependencyGraph`, `readiness`, `references`, `documentation`, `modifiedFiles`, `subtasks`, `acceptanceCriteria`, `definitionOfDone`, `implementationPlan`, `implementationNotes`, `questions`, `comments`, `finalSummary`, and `workflowHistory`. `path` is relative to the project root. Checklist entries contain `index`, `text`, and `checked`. Comment and question entries contain `index`, `body`, `createdAt`, and `author`. Each question has an `answers` array in reply order. Each answer has a one-based `index`, `body`, `createdAt`, and `author`. An empty array means the question is open. A linked decision includes `decisionId` and `decisionAnswer`, the answer number. Workflow history entries contain `at`, `from`, `status`, `checked`, and `unchecked`; `checked` and `unchecked` each contain the `ac` and `dod` item numbers. See "Workflow history" for what each entry records.
 
 Task view also carries `dependencyGraph`, a property of the task detail that is derived from the whole visible corpus at read time and never stored in the Markdown file. `task.dependencies` stays the task's own list of direct dependency IDs, unchanged. `task.dependencyGraph` contains `root` (the selected task's ID), `nodes`, and `edges`. Each edge is `{ "from": ..., "to": ... }` and always points from the task that declares the dependency to the task it depends on, so `to` blocks `from`. Each node contains `id`, `title`, `status`, `state`, `completed`, `dependencyDepth`, and `dependentDepth`. The two depths are the shortest hop counts from the root: `0` is the root itself, `1` is a direct relationship, anything higher is transitive, and `null` means the node is not reachable in that direction. Nodes are listed root first and then by task ID, edges by `from` and then `to`. See "Dependency Management" for what the graph covers and how it reports identities it cannot resolve.
 
@@ -279,9 +279,13 @@ When `--max-count` or `--skip` cuts the result of any of these commands, the env
 
 Absent scalar fields are `null`, and absent collections are `[]`. Date-only values remain `YYYY-MM-DD`; UTC date-times use RFC 3339. Internal fields, absolute paths, raw Markdown source objects, branch metadata, and search implementation details are not exposed.
 
-`--json` and `--plain` are mutually exclusive. Explicit JSON mode is always noninteractive, including in a terminal. Without `--json`, existing interactive, explicit plain, and automatic non-TTY plain behavior is unchanged. One-shot errors leave stdout empty, write a concise message to stderr, and exit nonzero. Version 2 may gain backward-compatible fields, but removing, renaming, retyping, or changing documented field semantics requires a new `schemaVersion`.
+`--json` and `--plain` are mutually exclusive. Explicit JSON mode is always noninteractive, including in a terminal. Without `--json`, existing interactive, explicit plain, and automatic non-TTY plain behavior is unchanged. One-shot errors leave stdout empty, write a concise message to stderr, and exit nonzero. Version 3 may gain backward-compatible fields, but removing, renaming, retyping, or changing documented field semantics requires a new `schemaVersion`.
 
-### JSON changes since version 1
+### JSON changes in version 3
+
+All JSON commands report `schemaVersion: 3`. In task view, read `questions[].answers` in place of `questions[].answer`. Test for an empty list to find open questions. To get the first reply, read `answers[0]`.
+
+### JSON changes in version 2
 
 Backlog.md 1.x printed `schemaVersion: 1` from `task list`, `task view`, `task <id>`, `draft list`, `decision list`, `decision view`, and `search`. In version 2 these commands change as follows:
 
@@ -571,7 +575,7 @@ Document and decision updates automatically keep unknown top-level YAML frontmat
 
 ## Decisions
 
-Reserve decision records for project choices that guide future work. Keep choices about one task in its Questions and Answers. Only promote an answer that sets a broader rule. For example, if the answer to question 2 covers every export, `backlog task promote-answer 7 2 --title "Use UTC for all exports"` links the proposed decision to that answer.
+Reserve decision records for project choices that guide future work. Keep choices about one task in its Questions and Answers. Only promote an answer that sets a broader rule. For example, if the answer to question 2 covers every export, `backlog task promote-answer 7 2 --title "Use UTC for all exports"` links the proposed decision to that answer. Each `task answer` appends a reply. The first reply clears the question from `--needs-feedback`. When several answers exist, choose the one to promote, for example `backlog task promote-answer 7 2 --answer 2` for Q2, A2. A question links to one decision. Later replies keep that link.
 
 Mark decisions accepted only after approval. If your team already keeps project decisions elsewhere, link those records with `--add-doc`. Use `--add-decision` for Backlog decision IDs.
 

@@ -95,12 +95,12 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 	const questions: Record<string, TaskQuestion[]> = {
 		// Out of number order, with Q2 answered: Q3 is the newest open question, the one the task lists first.
 		"TASK-1": [
-			{ index: 1, body: "Which storage?", createdDate: localDaysAgo(10) },
-			{ index: 3, body: "Which region?", createdDate: localDaysAgo(3) },
-			{ index: 2, body: "Which format?", createdDate: localDaysAgo(9), answer: { body: "Markdown", createdDate: localDaysAgo(8) } },
+			{ index: 1, body: "Which storage?", createdDate: localDaysAgo(10), answers: [] },
+			{ index: 3, body: "Which region?", createdDate: localDaysAgo(3), answers: [] },
+			{ index: 2, body: "Which format?", createdDate: localDaysAgo(9), answers: [{ body: "Markdown", createdDate: localDaysAgo(8) }] },
 		],
 		// Every question has its answer, so nothing waits.
-		"TASK-3": [{ index: 1, body: "Who owns it?", createdDate: localDaysAgo(5), answer: { body: "We do", createdDate: localDaysAgo(4) } }],
+		"TASK-3": [{ index: 1, body: "Who owns it?", createdDate: localDaysAgo(5), answers: [{ body: "We do", createdDate: localDaysAgo(4) }] }],
 	};
 	// Older than a week, so its row shows the date itself, in the configured dd/mm/yyyy.
 	const oldestDraftDate = localDaysAgo(40);
@@ -667,7 +667,7 @@ it("renders 3-level nested Domain Roll-Up Cards, scoped downward attribution, an
 			isReady: false,
 			isBlocked: false,
 			...(questionBody
-				? { questions: [{ index: 1, body: questionBody, createdDate: localDaysAgo(1) }] }
+				? { questions: [{ index: 1, body: questionBody, createdDate: localDaysAgo(1), answers: [] }] }
 				: {}),
 		};
 		return {
@@ -684,7 +684,7 @@ it("renders 3-level nested Domain Roll-Up Cards, scoped downward attribution, an
 			upNext: [],
 			upNextTotal: 0,
 			questionEntries: questionBody
-				? [{ task, question: { index: 1, body: questionBody, createdDate: localDaysAgo(1) }, more: 0 }]
+				? [{ task, question: { index: 1, body: questionBody, createdDate: localDaysAgo(1), answers: [] }, more: 0 }]
 				: [],
 			proposed: [],
 			drafts: null,
@@ -837,7 +837,7 @@ it("collapses and expands draft rows inside Waiting for you and persists the tog
 					labels: [],
 					dependencies: [],
 					createdDate: "2026-12-01",
-					questions: [{ index: 1, body: "Use passkeys?", createdDate: localDaysAgo(1) }],
+					questions: [{ index: 1, body: "Use passkeys?", createdDate: localDaysAgo(1), answers: [] }],
 				},
 			],
 			openTasks: 1,

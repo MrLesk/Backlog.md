@@ -353,7 +353,7 @@ describe("BacklogServer draft task endpoints", () => {
 			{
 				index: 1,
 				status: "promoted",
-				canAnswer: false,
+				canAnswer: true,
 				canPromote: false,
 				linkedDecision: {
 					id: promotedDecision.id,

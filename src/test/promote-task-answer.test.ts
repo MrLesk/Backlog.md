@@ -40,6 +40,30 @@ describe("promoting an answered question", () => {
 		);
 	}
 
+	it("appends replies and promotes only the chosen answer, even after another reply", async () => {
+		await answer();
+		const command = getTestCliPath();
+		await $`bun ${command} task answer ${id} 1 "Use local time." --author @sam`.cwd(directory).quiet();
+		await expect(core.promoteTaskAnswer(id, 1)).rejects.toThrow("--answer");
+		await expect(core.promoteTaskAnswer(id, 1, { answer: 3 })).rejects.toThrow("A3");
+		expect(await core.fs.listDecisions()).toHaveLength(0);
+		await $`bun ${command} task promote-answer ${id} 1 --answer 2`.cwd(directory).quiet();
+		await answer();
+		const { task } = await $`bun ${command} task view ${id} --json`.cwd(directory).json();
+		expect(task.needsFeedback).toBe(false);
+		expect(task.questions[0]).toMatchObject({
+			answers: [
+				{ index: 1, body: "Use UTC.", author: "@alex" },
+				{ index: 2, body: "Use local time.", author: "@sam" },
+				{ index: 3, body: "Use UTC.", author: "@alex" },
+			],
+			decisionAnswer: 2,
+		});
+		expect((await core.promoteTaskAnswer(id, 1, { answer: 2 })).decision).toBe("Use local time.");
+		await expect(core.promoteTaskAnswer(id, 1, { answer: 1 })).rejects.toThrow("A2");
+		expect(await core.fs.listDecisions()).toHaveLength(1);
+	});
+
 	it("CLI promotion and a repeated promotion retain one decision, its backlink and the original answer", async () => {
 		await answer();
 		const command = getTestCliPath();
@@ -48,7 +72,7 @@ describe("promoting an answered question", () => {
 			.quiet();
 		const cli = await $`bun ${command} task view ${id} --json`.cwd(directory).json();
 		const q = cli.task.questions[0];
-		expect(q.answer.body).toBe("Use UTC.");
+		expect(q.answers[0].body).toBe("Use UTC.");
 		expect(q.decisionId).toBe("decision-1");
 		const record = await core.getDecision(q.decisionId);
 		expect(record).toMatchObject({
@@ -65,6 +89,9 @@ describe("promoting an answered question", () => {
 			sourceQuestion: { taskId: id, index: 1 },
 		});
 		expect(await core.fs.listDecisions()).toHaveLength(1);
+		await answer();
+		const updated = await core.fs.loadTask(id);
+		expect(updated?.rawContent).toContain("Decision: decision-1 (A1)");
 	});
 
 	it("hides a decision source if only another branch can open the question", async () => {
@@ -122,7 +149,7 @@ describe("promoting an answered question", () => {
 		const retried = await new Core(directory).promoteTaskAnswer(id, 1);
 		expect(retried).toMatchObject({ id: pending, title: "The new rule", decision: "Use UTC." });
 		const repaired = await core.fs.loadTask(id);
-		expect(repaired?.questions?.[0]).toMatchObject({ decisionId: pending, answer: { body: "Use UTC." } });
+		expect(repaired?.questions?.[0]).toMatchObject({ decisionId: pending, answers: [{ body: "Use UTC." }] });
 		expect(repaired?.questions?.[0]?.pendingDecisionId).toBeUndefined();
 		expect(await core.fs.listDecisions()).toHaveLength(3);
 	});

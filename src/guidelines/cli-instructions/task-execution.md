@@ -31,7 +31,7 @@ Work in short verified loops:
 3. Keep choices about this task in its **Questions and Answers**.
    - `backlog task ask {{TASK_ID:123}} "Which columns should this export include?" --author @your-name`
    - Find open questions with `backlog task list --needs-feedback`. Read question numbers with `backlog task view {{TASK_ID:123}}` and record the answer with `backlog task answer {{TASK_ID:123}} 1 "Order ID and total." --author @your-name`.
-   - Leave that answer on the task. Use `backlog task promote-answer` only if an answer sets a rule for future work across the project.
+   - Each `task answer` appends a reply. The first reply clears the question from `--needs-feedback`. Leave all replies on the task. Use `backlog task promote-answer` only if an answer sets a rule for future work across the project.
 4. Keep scope aligned:
    - If new work falls outside acceptance criteria, stop and ask whether to expand the task or create follow-up work.
    - Each Definition of Done item must be one line. Repeat `--dod` for separate items.

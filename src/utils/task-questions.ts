@@ -6,7 +6,7 @@ import type { Task, TaskQuestion } from "../types/index.ts";
  * is the newest.
  */
 export function unansweredQuestions(task: Pick<Task, "questions">): TaskQuestion[] {
-	return (task.questions ?? []).filter((question) => !question.answer).sort((a, b) => b.index - a.index);
+	return (task.questions ?? []).filter((question) => !question.answers.length).sort((a, b) => b.index - a.index);
 }
 
 /**
@@ -15,7 +15,7 @@ export function unansweredQuestions(task: Pick<Task, "questions">): TaskQuestion
  */
 export function newestOpenQuestion(
 	task: Pick<Task, "questions" | "rowSummary">,
-): { question: TaskQuestion; more: number } | undefined {
+): NonNullable<Task["rowSummary"]>["openQuestion"] {
 	if (task.rowSummary) return task.rowSummary.openQuestion;
 	const [question, ...older] = unansweredQuestions(task);
 	return question && { question, more: older.length };

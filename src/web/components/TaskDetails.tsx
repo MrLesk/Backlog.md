@@ -35,6 +35,7 @@ import TaskFileViewer from "./TaskFileViewer";
 import { useOpenTask } from "./TaskLink";
 import TaskPageLayout, { TaskSection } from "./TaskPageLayout";
 import { Button, EditPencilIcon } from "./ui";
+import { needsFeedback } from "../../utils/task-questions.ts";
 import { summarizeSubtaskProgress } from "../../utils/task-subtasks.ts";
 import { createUnfilteredNesting, useSubtaskLevels } from "../lib/task-nesting.ts";
 import { type TaskPresentation, taskTextTarget, viewedFileOf } from "../lib/task-links.ts";
@@ -1141,7 +1142,7 @@ export default function TaskDetails({
   const canRestore = mode === "preview" && Boolean(capabilities?.canRestore);
   const canDelete = mode === "preview" && Boolean(capabilities?.canDelete);
   const isEditing = mode === "edit";
-  const hasOpenQuestions = Boolean(task?.questions?.some((q) => !q.answer));
+  const hasOpenQuestions = task && needsFeedback(task);
   // Properties are controls while the task can be changed and plain values otherwise.
   const canChangeProperties = isCreateMode ? canWrite : Boolean(capabilities?.canChangeProperties);
 

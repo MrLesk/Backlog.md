@@ -60,7 +60,7 @@ const sampleTasks: Task[] = [
 			{ index: 1, text: "Single project support", checked: true },
 			{ index: 2, text: "Workspace support", checked: false },
 		],
-		questions: [{ index: 1, body: "Confirm treemap color scale?", createdDate: "2026-12-05" }],
+		questions: [{ index: 1, body: "Confirm treemap color scale?", createdDate: "2026-12-05", answers: [] }],
 	},
 	{
 		id: "BACK-2",
@@ -767,7 +767,7 @@ describe("Web Statistics Studio 2.0", () => {
 			statuses,
 			referenceDate: new Date("2026-12-08T12:00:00Z"),
 			tasks: [
-				inProgress("T-1", { questions: [{ index: 1, body: "Which format?", createdDate: "2026-12-07" }] }),
+				inProgress("T-1", { questions: [{ index: 1, body: "Which format?", createdDate: "2026-12-07", answers: [] }] }),
 				inProgress("T-2"),
 			],
 			drafts: [
