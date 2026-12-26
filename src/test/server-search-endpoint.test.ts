@@ -214,6 +214,29 @@ describe("BacklogServer search endpoint", () => {
 		expect(draftDetail.rawContent).toContain(draftTask.description);
 	});
 
+	it("serves the live board from watched tasks and keeps readiness current without rereading the working copy", async () => {
+		if (!server) throw new Error("Server not started");
+		const core = standaloneProjectOf(server).core;
+		const store = await core.getContentStore();
+		const read = () => fetchJson<SearchResult[]>("/api/search?includeReadiness=true");
+		const first = await read();
+		const original = store.getTasks().find((task) => task.id === baseTask.id);
+		if (!original) throw new Error("Missing base task");
+		const scan = spyOn(store, "refreshLocalTaskCorpus");
+		try {
+			store.upsertTask({ ...original, status: "Done" });
+			const [next, other] = await Promise.all([read(), read()]);
+			expect(scan).not.toHaveBeenCalled();
+			const dependent = (results: SearchResult[]) =>
+				results.find((result) => result.type === "task" && result.task.id === dependentTask.id);
+			expect(dependent(first)).toMatchObject({ task: { isBlocked: true } });
+			expect(dependent(next)).toMatchObject({ task: { isBlocked: false } });
+			expect(other).toEqual(next);
+		} finally {
+			scan.mockRestore();
+		}
+	});
+
 	it("refreshes task refs only when the requested result types include tasks", async () => {
 		if (!server) throw new Error("Server not started");
 		const core = standaloneProjectOf(server).core;
@@ -969,6 +992,7 @@ Milestone: m-0
 	it("rebuilds the Fuse index when markdown content changes", async () => {
 		const doc = (await filesystem.listDocuments()).find((record) => record.id === baseDoc.id);
 		if (!doc || doc.kind === "file") throw new Error("Missing handbook");
+		await fetchJson<SearchResult[]>("/api/search?includeReadiness=true");
 		await filesystem.saveDocument({ ...doc, rawContent: "# Guide\nReindexed beta token" });
 
 		await retry(
@@ -977,6 +1001,10 @@ Milestone: m-0
 				if (!updated.some((item) => item.type === "document")) {
 					throw new Error("Document not yet reindexed");
 				}
+				const board = await fetchJson<SearchResult[]>("/api/search?includeReadiness=true");
+				expect(board.some((row) => row.type === "document" && row.document.rawContent.includes("beta token"))).toBe(
+					true,
+				);
 				return updated;
 			},
 			40,
