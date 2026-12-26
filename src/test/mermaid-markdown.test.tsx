@@ -103,7 +103,7 @@ describe("MermaidMarkdown", () => {
 		const page = renderDocument([
 			"Before",
 			"<!-- Review **this** for TASK-100\n\n[Details](/draft) -->",
-			"See <!-- TASK-200 -->BACK-123.<!-- remove me -->",
+			"See <!-- TASK-200 -->BACK-123.<!-- remove me --!>",
 		].join("\n\n"));
 
 		expect(textOf(page, "p")).toEqual(["Before", "See BACK-123."]);
