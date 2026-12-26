@@ -66,7 +66,10 @@ export interface CountedTasks extends RowProject {
 	tasks: Task[];
 }
 
-/** A link that cannot be followed. Its row shows the reason, because the milestone is unknown. */
+/**
+ * A link that cannot be followed. Its row shows the reason, because the milestone is unknown. When the workspace cannot
+ * find the project, `subproject` and `projectName` are its tree path in the link.
+ */
 export interface BrokenMilestoneLinkRow extends RowProject {
 	id: string;
 	error: string;
@@ -211,10 +214,10 @@ class MilestoneReader {
 		return await this.toRow({ ...rowProject, ...target, links });
 	}
 
-	private async toLinkedProject({ project, projectKey, treePath }: MilestoneLink): Promise<RowProject> {
-		const nameInOwner = { id: projectKey, treePath };
-		const name = project ? await this.nameProject(project.path, nameInOwner) : nameInOwner;
-		return { subproject: name.id, treePath: name.treePath, projectName: project?.name ?? name.id };
+	private async toLinkedProject({ project, treePathInOwner, treePath }: MilestoneLink): Promise<RowProject> {
+		if (!project) return { subproject: treePathInOwner, treePath, projectName: treePathInOwner };
+		const name = await this.nameProject(project.path, { id: project.id, treePath });
+		return { subproject: name.id, treePath: name.treePath, projectName: project.name ?? name.id };
 	}
 
 	/** The progress rule. A milestone with a broken link is never complete, because the tasks behind it are unknown. */

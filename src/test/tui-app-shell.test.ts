@@ -2973,13 +2973,14 @@ describe("The Milestones tab of a workspace shows and changes the milestones of 
 			await answer(harness, "New Milestone", "Beta");
 			await answer(harness, "Milestone Due Date (Optional)");
 			await harness.waitFor(() => harness.getText().includes("Linked Projects"));
-			expect(harness.getText()).toContain("[ ] Shop / Pay");
-			harness.typeText(` ${DOWN} `);
-			await harness.waitFor(() => harness.getText().includes("[✓] Billing") && harness.getText().includes("[✓] Shop"));
+			harness.typeText(` ${DOWN}${DOWN} `);
+			await harness.waitFor(
+				() => harness.getText().includes("[✓] Billing") && harness.getText().includes("[✓] Shop / Pay"),
+			);
 			harness.press("enter");
 			// The answer has one line for each project and stays open.
-			await answer(harness, "Linked shop: created milestone m-1.");
-			expect(await linksOf("m-1")).toEqual(["billing::m-2", "shop::m-1"]);
+			await answer(harness, "Linked shop/pay: created milestone m-1.");
+			expect(await linksOf("m-1")).toEqual(["billing::m-2", "shop/pay::m-1"]);
 
 			await billing.archiveMilestone("m-2", false);
 			await rm(join(testDir, "billing", "backlog", "archive", "milestones"), { recursive: true });
@@ -2993,21 +2994,21 @@ describe("The Milestones tab of a workspace shows and changes the milestones of 
 				await answer(harness, "Edit Milestone (Beta)");
 				await answer(harness, "Edit Due Date");
 				await harness.waitFor(() => harness.getText().includes("[✓] Billing"));
-				expect(harness.getText()).toContain("[✓] Shop");
+				expect(harness.getText()).toContain("[✓] Shop / Pay");
 			};
 			await editUntilProjects();
 			harness.typeText(" ");
 			await harness.waitFor(() => harness.getText().includes("[ ] Billing"));
 			harness.press("escape");
 			await harness.waitFor(() => !harness.getText().includes("Linked Projects"));
-			expect(await linksOf("m-1")).toEqual(["billing::m-2", "shop::m-1"]);
+			expect(await linksOf("m-1")).toEqual(["billing::m-2", "shop/pay::m-1"]);
 
 			await editUntilProjects();
 			harness.typeText(" ");
 			await harness.waitFor(() => harness.getText().includes("[ ] Billing"));
 			harness.press("enter");
 			await harness.waitFor(() => !harness.getText().includes("Billing m-2 · "));
-			expect(await linksOf("m-1")).toEqual(["shop::m-1"]);
+			expect(await linksOf("m-1")).toEqual(["shop/pay::m-1"]);
 		} finally {
 			await close();
 		}

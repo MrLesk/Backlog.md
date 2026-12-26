@@ -3937,7 +3937,10 @@ addHelpSchema(milestoneCmd.command("link <milestone> <projects...>"), {
 
 addHelpSchema(milestoneCmd.command("unlink <milestone> <projects...>"), {
 	arguments: LINK_ARGUMENTS,
-	notes: ["Each project keeps its milestone and its tasks."],
+	notes: [
+		"Each project keeps its milestone and its tasks.",
+		"To unlink a project that left the workspace, use the name that 'backlog milestone list' shows in the folder of the workspace that has the milestone.",
+	],
 	examples: ['backlog milestone unlink "Release 1.0" api'],
 })
 	.description("remove projects from a workspace milestone")
