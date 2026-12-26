@@ -99,6 +99,29 @@ describe("MermaidMarkdown", () => {
 		expect(html).toContain("<strong>markdown</strong>");
 	});
 
+	it("hides prose comments before rendering Markdown and linking tasks", () => {
+		const page = renderDocument([
+			"Before",
+			"<!-- Review **this** for TASK-100\n\n[Details](/draft) -->",
+			"See <!-- TASK-200 -->BACK-123.<!-- remove me --!>",
+		].join("\n\n"));
+
+		expect(textOf(page, "p")).toEqual(["Before", "See BACK-123."]);
+		expect(textOf(page, "a")).toEqual(["BACK-123"]);
+	});
+
+	it("keeps comment examples in code and shows an unfinished comment as text", () => {
+		const page = renderDocument([
+			"<!-- still editing",
+			"Inline `<!-- example -->`",
+			"```md\n<!-- fenced -->\n```",
+			"    <!-- indented -->",
+		].join("\n\n"));
+
+		expect(textOf(page, "code")).toEqual(["<!-- example -->", "<!-- fenced -->\n", "<!-- indented -->\n"]);
+		expect(textOf(page, "p")).toEqual(["<!-- still editing", "Inline <!-- example -->"]);
+	});
+
 	it("shows angle brackets inside inline code as written", () => {
 		const rendered = renderDocument("Inline `<repo>`, `</repo>` and `&lt;mode&gt;`.");
 
