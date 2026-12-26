@@ -465,6 +465,87 @@ describe("worktree task refresh", () => {
 		expect(read.filter((row) => row.id === task.id)).toMatchObject([{ title: "After", labels: ["saved"] }]);
 	});
 
+	/** Runs `change` every time `main` starts to look for changed files in the sibling checkout. A read looks for them
+	 * twice: before it opens the files, and again after that to check whether the result is still right. */
+	function duringSiblingScans(main: Core, change: (scan: number) => Promise<unknown>) {
+		const readGit = main.gitOps.readGit.bind(main.gitOps);
+		let scans = 0;
+		return spyOn(main.gitOps, "readGit").mockImplementation(async (args, input, cwd) => {
+			if (args[0] === "diff" && cwd === WORKTREE_DIR) await change(++scans);
+			return readGit(args, input, cwd);
+		});
+	}
+
+	it.each(["task", "document"] as const)("finishes a list while a sibling saves a %s in every scan", async (kind) => {
+		const { main, sibling } = await setupPair();
+		const guide = await sibling.createDocumentFromInput({ title: "Guide" }, false);
+		const taskFile = (await sibling.fs.loadTask("1"))?.filePath ?? "";
+		const file = kind === "task" ? taskFile : sibling.fs.contentRecordFilePath("document", guide);
+		const list = async () => {
+			const records = kind === "task" ? await main.queryTasks() : await main.listDocuments();
+			return records.map((record) => record.title);
+		};
+		let lastSaved = "";
+		const saves = duringSiblingScans(main, async (scan) => {
+			lastSaved = `Save ${scan}`;
+			const text = await readFile(file, "utf8");
+			await sibling.fs.writeRecordIfUnchanged(file, text, text.replace(/^title: .*$/m, `title: ${lastSaved}`), "1");
+		});
+		expect(await list()).toContainEqual(expect.stringMatching(/^Save \d+$/));
+		saves.mockRestore();
+		// The first list can show an earlier save. The next one must notice the last save.
+		expect(await list()).toContain(lastSaved);
+	});
+
+	it("shows a document that a sibling saved before the request, although a list was already running", async () => {
+		const { main, sibling } = await setupPair();
+		await sibling.createDocumentFromInput({ title: "Guide", content: "Old text" }, false);
+		const list = async () => (await main.listDocuments()).map((document) => document.rawContent);
+		let requested: Promise<string[]> | undefined;
+		duringSiblingScans(main, async (scan) => {
+			if (scan !== 2) return;
+			await sibling.updateDocumentFromInput({ id: "doc-1", content: "New text" }, false);
+			requested = list();
+		});
+		expect(await list()).toEqual(["Old text"]);
+		expect(await requested).toEqual(["New text"]);
+	});
+
+	it.each([
+		{ name: "renames an uncommitted task", id: "3", commit: false },
+		{ name: "renames a committed task", id: "1", commit: false },
+		{ name: "renames a task and commits it", id: "1", commit: true },
+	])("starts a list again when a sibling $name after its files were read", async ({ id, commit }) => {
+		const { main, sibling } = await setupPair();
+		await sibling.createTaskFromInput({ title: "C" }, false);
+		duringSiblingScans(main, async (scan) => {
+			if (scan === 2) await sibling.updateTaskFromInput(id, { title: "New name" }, commit);
+		});
+		expect((await main.queryTasks()).map((task) => task.title)).toContain("New name");
+	});
+
+	it("refuses an edit when a sibling saves the same task or document during the checks", async () => {
+		const { main, sibling } = await setupPair();
+		await main.createDocumentFromInput({ title: "Guide" }, false);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m guide`.cwd(TEST_DIR).quiet();
+		await $`git merge --ff-only main`.cwd(WORKTREE_DIR).quiet();
+
+		const withSharedTaskLocks = main.fs.withSharedTaskLocks.bind(main.fs);
+		main.fs.withSharedTaskLocks = async (ids, edit) => {
+			await sibling.updateTaskFromInput("1", { assignee: ["@sibling"] }, false);
+			return withSharedTaskLocks(ids, edit);
+		};
+		await expect(main.updateTaskFromInput("1", { assignee: ["@main"] }, false)).rejects.toThrow("@sibling");
+
+		duringSiblingScans(main, async (scan) => {
+			if (scan === 2) await sibling.updateDocumentFromInput({ id: "doc-1", content: "Newer text" }, false);
+		});
+		await expect(main.updateDocumentFromInput({ id: "doc-1", content: "Older text" }, false)).rejects.toThrow(
+			"Edit it on secondary",
+		);
+	});
+
 	it("combines actual field changes, including a reopen to the stored value, before either worktree commits", async () => {
 		mainCore = new Core(TEST_DIR);
 		await initializeTestProject(mainCore, "Two live checkouts", true);

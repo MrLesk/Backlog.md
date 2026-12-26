@@ -88,8 +88,11 @@ import { serializeConfig } from "./config-serialization.ts";
 import { replaceRecordFile } from "./replace-record.ts";
 import {
 	type GitCheckout,
+	listCompletely,
+	listMatchingFiles,
 	MOVE_LOCK_STALE_MS,
 	moveLockPath,
+	type RecordCheckouts,
 	readStableDirectories,
 	stableCheckoutVersion,
 } from "./stable-read.ts";
@@ -419,6 +422,21 @@ export class CheckoutChangedError extends Error {
 	constructor() {
 		super("The checkout changed during this edit. Open the task again.");
 	}
+}
+
+/**
+ * The top folder of the Git checkout that has this folder: the closest folder upwards with a `.git` entry, or null. Links
+ * are followed. An entry that cannot be checked counts too, so that Git is asked and reports the problem.
+ */
+async function checkoutRoot(folder: string): Promise<string | null> {
+	const current = await realpath(folder).catch(() => folder);
+	const hasGitEntry = await lstat(join(current, ".git")).then(
+		() => true,
+		(error) => error.code !== "ENOENT",
+	);
+	if (hasGitEntry) return current;
+	const parent = dirname(current);
+	return parent === current ? null : checkoutRoot(parent);
 }
 
 export class FileSystem {
@@ -761,32 +779,56 @@ export class FileSystem {
 		return error instanceof Error ? error : new Error(String(error));
 	}
 
+	/** The checkout of a project root, for locks and edits. A read of record files needs `getRecordCheckouts`, because the
+	 * files can be in another checkout. */
 	async getGitCheckout(projectRoot = this.projectRoot): Promise<GitCheckout | null> {
 		if ((await this.loadConfig())?.filesystemOnly) return null;
-		const known = this.gitCheckouts.get(projectRoot);
+		return this.findGitCheckout(projectRoot);
+	}
+
+	/**
+	 * The checkouts that have the record files in these folders. A read must watch them, because Git can replace the files
+	 * during the read, also with `filesystem_only: true`. Usually it is only the checkout of the project root. But the
+	 * backlog folder, or a folder in it, can be a link into another repository or worktree, or a repository itself.
+	 */
+	async getRecordCheckouts(folders: string[]): Promise<RecordCheckouts> {
+		const checkouts: GitCheckout[] = [];
+		for (const root of new Set(await Promise.all(folders.map(checkoutRoot)))) {
+			const checkout = await this.findRecordCheckout(root);
+			if (checkout === "unknown") return "unknown";
+			if (checkout) checkouts.push(checkout);
+		}
+		return checkouts;
+	}
+
+	private async findRecordCheckout(root: string | null): Promise<GitCheckout | null | "unknown"> {
+		const isProjectCheckout = root === (await checkoutRoot(this.projectRoot));
+		if (isProjectCheckout && !(await this.loadConfig())?.filesystemOnly) return this.getGitCheckout();
+		if (!root) return null;
+		// In a Git hook these variables make Git answer for the repository of the hook, also in another repository.
+		if (!isProjectCheckout && (process.env.GIT_DIR || process.env.GIT_INDEX_FILE)) return "unknown";
+		// Edits do not need this checkout, so a read goes on when Git cannot find it.
+		const checkout = await this.findGitCheckout(root).catch(() => "unknown" as const);
+		if (checkout === null || checkout === "unknown") return checkout;
+		return { ...checkout, onlyForReads: true };
+	}
+
+	private async findGitCheckout(folder: string): Promise<GitCheckout | null> {
+		const known = this.gitCheckouts.get(folder);
 		if (known) return known;
-		// Avoid invoking Git for ordinary filesystem projects. A checkout with
-		// broken metadata must still fail closed before using a private lock.
-		let current = await realpath(projectRoot).catch((error) => {
+		const realFolder = await realpath(folder).catch((error) => {
 			if (error.code === "ENOENT") return null;
 			throw error;
 		});
-		if (!current) return null;
-		while (!process.env.GIT_DIR) {
-			const marker = await lstat(join(current, ".git")).catch((error) => {
-				if (error.code === "ENOENT") return null;
-				throw error;
-			});
-			if (marker) break;
-			const parent = dirname(current);
-			if (parent === current) return null;
-			current = parent;
-		}
+		if (!realFolder) return null;
+		// Avoid invoking Git for ordinary filesystem projects. A checkout with
+		// broken metadata must still fail closed before using a private lock.
+		if (!process.env.GIT_DIR && !(await checkoutRoot(realFolder))) return null;
 		try {
 			const subprocess = Bun.spawn(
 				["git", "rev-parse", "--git-common-dir", "--git-path", "index", "--git-path", "HEAD", "--show-prefix"],
 				{
-					cwd: projectRoot,
+					cwd: folder,
 					stdin: "ignore",
 					stdout: "pipe",
 					stderr: "ignore",
@@ -797,15 +839,15 @@ export class FileSystem {
 			const [commonDir, index, head, prefix = ""] = stdout.split(/\r?\n/);
 			if (exitCode !== 0 || !commonDir || !index || !head) throw new Error("Cannot locate the Git checkout.");
 			const checkout = {
-				directory: await realpath(resolve(projectRoot, commonDir)),
-				indexLock: `${resolve(projectRoot, index)}.lock`,
-				head: resolve(projectRoot, head),
+				directory: await realpath(resolve(folder, commonDir)),
+				index: resolve(folder, index),
+				head: resolve(folder, head),
 				prefix,
 			};
-			this.gitCheckouts.set(projectRoot, checkout);
+			this.gitCheckouts.set(folder, checkout);
 			return checkout;
 		} catch (cause) {
-			throw new Error(`Cannot locate the shared Git lock for ${projectRoot}. Check the checkout before writing.`, {
+			throw new Error(`Cannot locate the shared Git lock for ${folder}. Check the checkout before writing.`, {
 				cause,
 			});
 		}
@@ -1233,9 +1275,10 @@ export class FileSystem {
 	async readWorkingCopyTaskLists(
 		options: { readActive?: () => Promise<Task[]>; trackChanges?: boolean } = {},
 	): Promise<WorkingCopyTaskScan> {
+		const folders = [this.tasksDir, this.completedTasksDir, this.archiveTasksDir];
 		return readStableDirectories(
 			this.backlogDir,
-			[this.tasksDir, this.completedTasksDir, this.archiveTasksDir],
+			folders,
 			async (directoriesUnchanged) => {
 				const changeTimes = options.trackChanges ? new Map<string, number | null>() : undefined;
 				const [activeTasks, archivedTasks] = await Promise.all([
@@ -1244,7 +1287,7 @@ export class FileSystem {
 				]);
 				return { activeTasks, archivedTasks, directoriesUnchanged, changeTimes };
 			},
-			await this.getGitCheckout(),
+			await this.getRecordCheckouts(folders),
 		);
 	}
 
@@ -1418,7 +1461,7 @@ export class FileSystem {
 
 		let taskFiles: string[];
 		try {
-			taskFiles = await Array.fromAsync(new Bun.Glob(globPattern).scan({ cwd: tasksDir, followSymlinks: true }));
+			taskFiles = await listMatchingFiles(tasksDir, globPattern);
 		} catch (_error) {
 			return [];
 		}
@@ -1463,7 +1506,7 @@ export class FileSystem {
 		for (const directory of archivedTaskDirs) {
 			let taskFiles: string[];
 			try {
-				taskFiles = await Array.fromAsync(new Bun.Glob(globPattern).scan({ cwd: directory, followSymlinks: true }));
+				taskFiles = await listMatchingFiles(directory, globPattern);
 			} catch (_error) {
 				continue;
 			}
@@ -2004,7 +2047,7 @@ export class FileSystem {
 		for (const { directory, draft } of await this.taskAndDraftFolders()) {
 			const pattern = buildGlobPattern(draft ? "draft" : prefix.toLowerCase());
 			try {
-				for await (const name of new Bun.Glob(pattern).scan({ cwd: directory, followSymlinks: true })) {
+				for (const name of await listMatchingFiles(directory, pattern)) {
 					files.push({ path: join(directory, name), draft });
 				}
 			} catch (error) {
@@ -2307,9 +2350,7 @@ export class FileSystem {
 	 */
 	private async readDecisionsIn(directory: string, unreadable?: string[]): Promise<Decision[]> {
 		try {
-			const decisionFiles = await Array.fromAsync(
-				new Bun.Glob("*.[mM][dD]").scan({ cwd: directory, followSymlinks: true }),
-			);
+			const decisionFiles = await listMatchingFiles(directory, "*.[mM][dD]");
 			const decisions: Decision[] = [];
 			for (const file of decisionFiles) {
 				try {
@@ -2357,13 +2398,18 @@ export class FileSystem {
 		return [...active, ...archived];
 	}
 
-	/** Every folder with tasks, drafts or documents, for `readStableDirectories`. The subfolders of documents
-	 * are included, because a move from one subfolder to another does not change the folder above them. */
+	/** Every folder with tasks, drafts or documents, for `readStableDirectories`. */
 	async taskAndDocumentFolders(): Promise<string[]> {
 		const taskFolders = await this.taskAndDraftFolders();
+		return [...taskFolders.map(({ directory }) => directory), ...(await this.documentFolders())];
+	}
+
+	/** Every folder with documents, for `readStableDirectories`. The subfolders are included, because a change in one of
+	 * them does not change the folder above it. */
+	async documentFolders(): Promise<string[]> {
 		const active = await this.findDocumentFiles(this.docsDir, this.archiveDocsDir);
 		const archived = await this.findDocumentFiles(this.archiveDocsDir, this.docsDir);
-		return [...taskFolders.map(({ directory }) => directory), ...active.folders, ...archived.folders];
+		return [...active.folders, ...archived.folders];
 	}
 
 	/**
@@ -2447,7 +2493,7 @@ export class FileSystem {
 				if (foldersRead.has(realFolder)) continue;
 				if (foreignDirectory && isWithinDirectory(foreignDirectory, realFolder)) continue;
 				foldersRead.add(realFolder);
-				entries = await readdir(folder, { withFileTypes: true });
+				entries = await listCompletely(() => readdir(folder, { withFileTypes: true }));
 			} catch (error) {
 				// A folder that cannot be read is reported and never taken for an empty one. A folder
 				// that does not exist has nothing in it. The empty path stands for `directory` itself.

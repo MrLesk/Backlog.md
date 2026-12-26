@@ -16,7 +16,12 @@ import {
 import { workspaceRecordLocation } from "../file-system/workspace.ts";
 import { BranchWatch } from "../git/branch-watch.ts";
 import { type GitBranchTip, type GitIndexEntry, GitOperations, getBranchHistoryCutoff } from "../git/operations.ts";
-import { captureRecordTips, WorktreeChangedError, withRepositoryReads } from "../git/record-reader.ts";
+import {
+	captureRecordTips,
+	onlySavesBetween,
+	WorktreeChangedError,
+	withRepositoryReads,
+} from "../git/record-reader.ts";
 import { backgroundRefresh, REMOTE_INTERVAL_MS as REMOTE_REF_REFRESH_INTERVAL_MS } from "../git/refresh.ts";
 import { FrontmatterReferenceError, patchFrontmatter } from "../markdown/frontmatter.ts";
 import { parseTask } from "../markdown/parser.ts";
@@ -140,7 +145,7 @@ import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatUtcTimestamp, normalizeStoredTimestamp, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { moveWithoutReplacing } from "./archived-task-move.ts";
 import { writeAssetToDirectory } from "./assets.ts";
-import { ContentReader, type Library, libraryFolders } from "./content-reader.ts";
+import { ContentReader, type Library, type LibraryRead, libraryFolders } from "./content-reader.ts";
 import { ContentStore, type TaskCorpusSnapshot } from "./content-store.ts";
 import { existingAdoptions, planDocumentAdoption } from "./document-adoption.ts";
 import {
@@ -893,7 +898,7 @@ export class Core {
 	private branchTaskLoader: BranchTaskLoader;
 	private recordIds: RecordIds;
 	private contentReader: ContentReader;
-	private readingLibrary?: Promise<Library>;
+	private readingLibrary?: Promise<LibraryRead>;
 	private projectGeneration = 0;
 	private activeBranchFingerprint: string | null = null;
 	private activeBranchSnapshotPromise: {
@@ -1441,6 +1446,9 @@ export class Core {
 
 	/** Refresh the existing cross-branch store only when relevant config or refs changed. */
 	async refreshTasksForTaskRead(): Promise<boolean> {
+		// A refresh that is already running may have read a task before another program saved it. So this call checks once
+		// more after it. Every refresh that starts later is new enough, also when more records are saved during it.
+		const earlierRefresh = this.activeBranchRefreshPromise;
 		while (true) {
 			const generation = this.projectGeneration;
 			const filesystem = this.fs;
@@ -1464,7 +1472,6 @@ export class Core {
 				return false;
 			}
 
-			const joinedExistingRefresh = this.activeBranchRefreshPromise !== null;
 			if (!this.activeBranchRefreshPromise) {
 				const refreshExistingStore = this.contentStore !== undefined;
 				const refreshPromise = (async () => {
@@ -1482,8 +1489,7 @@ export class Core {
 
 			const refreshPromise = this.activeBranchRefreshPromise;
 			await refreshPromise;
-			if (projectChanged()) continue;
-			if (joinedExistingRefresh && this.activeBranchFingerprint !== snapshot.fingerprint) continue;
+			if (projectChanged() || refreshPromise === earlierRefresh) continue;
 			return true;
 		}
 	}
@@ -2133,22 +2139,28 @@ export class Core {
 
 	/** One project view, with local files kept separate for subsequent mutations. */
 	private async readLibraryRecords(): Promise<Library> {
-		const fs = this.fs;
-		const root = fs.backlogDir;
-		const reader = this.contentReader;
-		this.readingLibrary ??= (async () => {
-			const config = await fs.loadConfig();
-			await this.refreshRemoteRefsForTaskRead(config, this.git);
-			return reader.read(config);
-		})();
-		const pending = this.readingLibrary;
-		try {
-			const records = await pending;
-			if (fs === this.fs && root === fs.backlogDir) return records;
-		} finally {
-			if (this.readingLibrary === pending) this.readingLibrary = undefined;
+		// A read that is already running may have read a file before another program saved it. Every read that starts later
+		// is new enough for this call.
+		const earlierRead = this.readingLibrary;
+		while (true) {
+			const fs = this.fs;
+			const root = fs.backlogDir;
+			const reader = this.contentReader;
+			this.readingLibrary ??= (async () => {
+				const config = await fs.loadConfig();
+				await this.refreshRemoteRefsForTaskRead(config, this.git);
+				return reader.read(config);
+			})();
+			const pending = this.readingLibrary;
+			try {
+				const records = await pending;
+				if (fs !== this.fs || root !== fs.backlogDir) continue;
+				if (pending === earlierRead && !(await records.isUpToDate())) continue;
+				return records;
+			} finally {
+				if (this.readingLibrary === pending) this.readingLibrary = undefined;
+			}
 		}
-		return this.readLibraryRecords();
 	}
 
 	/** Filter after selecting a version so an older copy cannot replace a hidden document. */
@@ -6553,7 +6565,13 @@ export class Core {
 		// moved while immutable commit trees were still being indexed.
 		const snapshotAfter = await this.computeActiveBranchSnapshot(await readConfig(), filesystem, git);
 		if (projectChanged()) return await retryForCurrentProject();
-		if (snapshotBefore.stabilityFingerprint !== snapshotAfter.stabilityFingerprint) {
+		// An edit decides from this read what it may write, so it also starts again after a save in another worktree.
+		const isValid = options.forMutation
+			? snapshotBefore.stabilityFingerprint === snapshotAfter.stabilityFingerprint
+			: snapshotBefore.settingsKey === snapshotAfter.settingsKey &&
+				snapshotBefore.currentBranch === snapshotAfter.currentBranch &&
+				onlySavesBetween(snapshotBefore.branchTips, snapshotAfter.branchTips);
+		if (!isValid) {
 			// A local save can change both the files and the commit of a checked-out
 			// branch. Count both as checkout activity while the same sources remain.
 			// Switching projects or moving an unattended ref is a different snapshot.
@@ -6580,8 +6598,10 @@ export class Core {
 		// already holds them and serve the older corpus until the refs move again.
 		// Healthy branches remain publishable after a partial read, but an
 		// incomplete generation must retry even while its refs stay unchanged.
+		// The fingerprint is the one from before the read, so the next read
+		// notices a save that happened during this one.
 		if (options.publishSharedState) {
-			this.activeBranchFingerprint = branchLoadComplete ? snapshotAfter.fingerprint : null;
+			this.activeBranchFingerprint = branchLoadComplete ? snapshotBefore.fingerprint : null;
 		}
 		if (!shouldLoadBranches) branchTaskLoader.clear();
 		return {

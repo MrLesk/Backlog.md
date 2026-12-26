@@ -66,8 +66,7 @@ async function readRecord<T extends { path: string }>(file: T) {
 	}
 }
 
-/** Reads 32 files at once. `readStableDirectories` starts again when a folder changes and gives up after
- * 10 seconds, so a slow read can fail in a busy project. */
+/** Reads 32 files at once. The shorter the read, the smaller the chance that another program changes files during it. */
 async function readRecords<T extends { path: string }>(files: T[]) {
 	const records = [];
 	for (let start = 0; start < files.length; start += 32) {
@@ -76,21 +75,24 @@ async function readRecords<T extends { path: string }>(files: T[]) {
 	return records;
 }
 
-/** Reads all tasks, drafts and documents. When another program, for example Git, moves files during the read,
- * everything is read again. The upgrade runs only once: a record that it misses would keep its 1.x fields forever. */
+/** Reads all tasks, drafts and documents. When another program, for example Git, moves files during the read, everything
+ * is read again. `quiet` is true when no file changed at all. Only then it is certain that no record is missing. */
 async function readProjectRecords(fs: FileSystem) {
+	const folders = await fs.taskAndDocumentFolders();
 	return readStableDirectories(
 		fs.backlogDir,
-		await fs.taskAndDocumentFolders(),
-		async () => {
+		folders,
+		async (directoriesUnchanged) => {
 			const unreadable: string[] = [];
 			const taskFiles = await fs.taskFilesForRecordMove();
 			const documentFiles = (await fs.listStoredDocuments(unreadable))
 				.filter((doc) => doc.kind !== "file" && !doc.excludedFromBacklog && documentIdKey(doc.id))
 				.map((doc) => ({ id: doc.id, path: fs.contentRecordFilePath("document", doc) }));
-			return { tasks: await readRecords(taskFiles), documents: await readRecords(documentFiles), unreadable };
+			const tasks = await readRecords(taskFiles);
+			const documents = await readRecords(documentFiles);
+			return { tasks, documents, unreadable, quiet: await directoriesUnchanged() };
 		},
-		await fs.getGitCheckout(),
+		await fs.getRecordCheckouts(folders),
 	);
 }
 
@@ -232,11 +234,11 @@ export function isProjectDataCurrent(config: BacklogConfig | null | undefined): 
 }
 
 /** Reads all records and plans what to change in them and in the config. `pending` says what a person must repair
- * before the upgrade can finish. */
+ * before the upgrade can finish. `quiet` is false when files changed during the read, so a record can be missing. */
 async function planV1Upgrade(fs: FileSystem, configPath: string, configText: string, mode: UpgradeMode) {
 	const config = fs.parseConfig(configText, "1.x");
-	if (isV1UpgradeComplete(config)) return { changes: [], settings: undefined, pending: undefined };
-	const { tasks, documents, unreadable } = await readProjectRecords(fs);
+	if (isV1UpgradeComplete(config)) return { changes: [], settings: undefined, pending: undefined, quiet: true };
+	const { tasks, documents, unreadable, quiet } = await readProjectRecords(fs);
 	// Plan after the read. During the read, a task that moves from `archive/tasks` to `completed` looks like a conflict.
 	const { completedPaths, duplicateIds, filenameConflicts } = planCompletedMoves(fs, config, tasks);
 	const { changes, settings } = planTasks(fs, config, tasks, completedPaths);
@@ -257,7 +259,7 @@ async function planV1Upgrade(fs: FileSystem, configPath: string, configText: str
 	if ((await readFile(configPath, "utf8")) !== configText) {
 		throw new Error(`${configPath} changed during upgrade. Run the command again.`);
 	}
-	return { changes, settings, pending };
+	return { changes, settings, pending, quiet };
 }
 
 /** Run before choosing project or workspace behavior. Record completion last so a failed run can resume. */
@@ -277,7 +279,8 @@ export async function upgradeV1Project(root: string, mode: UpgradeMode = "startu
 		let records = 0;
 		let plan = await planV1Upgrade(fs, configPath, configText, mode);
 		// Another program can move a record while this one writes. Read and plan again until nothing is left to change.
-		for (let round = 1; plan.changes.length; round++) {
+		// Init always records the completion, so its last read must be quiet too.
+		for (let round = 1; plan.changes.length || (mode === "init" && !plan.quiet); round++) {
 			if (round > MAX_ROUNDS) {
 				throw new Error(
 					"Record files kept changing during the upgrade. Try again when Git and file moves have finished.",
@@ -294,7 +297,9 @@ export async function upgradeV1Project(root: string, mode: UpgradeMode = "startu
 		}
 
 		// Leave incomplete upgrades eligible for retry. Init records the version when it saves the config.
-		if (!plan.pending && mode === "startup") {
+		// A missed record would keep its 1.x fields forever, so only a quiet read counts. In a busy project the next command
+		// tries again.
+		if (!plan.pending && plan.quiet && mode === "startup") {
 			const completed = patchConfigValues(configText, configPath, { backlog_data_version: BACKLOG_DATA_VERSION });
 			await fs.writeRecordIfUnchanged(configPath, configText, completed, "backlog_data_version");
 			configText = completed;

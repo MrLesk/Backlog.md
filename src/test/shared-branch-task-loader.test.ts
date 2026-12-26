@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
@@ -67,6 +67,14 @@ describe("shared immutable branch task loading", () => {
 			core.disposeContentStore();
 			await safeCleanup(root);
 		}
+	}
+
+	/** Saves a record as another program does. A read notices the save by the new time of the folder. Some file systems
+	 * store times in steps, so the save waits for the next one. */
+	async function saveRecord(path: string, text: string): Promise<void> {
+		await Bun.sleep(20);
+		await Bun.write(`${path}.tmp`, text);
+		await rename(`${path}.tmp`, path);
 	}
 
 	async function branch(root: string, name: string, id: number, title: string, createdDate?: string): Promise<void> {
@@ -599,7 +607,10 @@ describe("shared immutable branch task loading", () => {
 		}
 	});
 
-	it("rechecks a newer branch snapshot after joining an older refresh", async () => {
+	it.each([
+		{ branches: "keep changing", refreshes: 2, localRefreshes: 0 },
+		{ branches: "stay the same", refreshes: 1, localRefreshes: 3 },
+	])("checks only once more after an older refresh when the branches $branches", async ({ branches, ...expected }) => {
 		const core = new Core("/tmp/coalesced-branch-refresh");
 		core.fs.loadConfig = async () => ({ ...config, remoteOperations: false });
 		const refreshStarted = deferred();
@@ -615,9 +626,9 @@ describe("shared immutable branch task loading", () => {
 				settingsKey: string;
 			}>;
 		};
-		let snapshotCalls = 0;
+		const currentFingerprint = () => (branches === "keep changing" ? crypto.randomUUID() : "same");
 		internals.getActiveBranchSnapshot = async () => {
-			const fingerprint = snapshotCalls++ === 0 ? "snapshot-a" : "snapshot-b";
+			const fingerprint = currentFingerprint();
 			return {
 				branchTips: [],
 				currentBranch: "main",
@@ -626,20 +637,21 @@ describe("shared immutable branch task loading", () => {
 				settingsKey: "settings",
 			};
 		};
-		let refreshCalls = 0;
+		const calls = { refreshes: 0, localRefreshes: 0 };
 		const store = {
 			dispose() {},
 			ensureInitialized: async () => {},
 			isInitialized: () => true,
 			refreshTasks: async () => {
-				refreshCalls += 1;
-				if (refreshCalls === 1) {
+				calls.refreshes += 1;
+				if (calls.refreshes === 1) {
 					refreshStarted.resolve();
 					await releaseFirstRefresh.promise;
-					internals.activeBranchFingerprint = "snapshot-a";
-					return;
 				}
-				internals.activeBranchFingerprint = "snapshot-b";
+				internals.activeBranchFingerprint = currentFingerprint();
+			},
+			refreshLocalTaskCorpus: async () => {
+				calls.localRefreshes += 1;
 			},
 		} as unknown as Awaited<ReturnType<Core["getContentStore"]>>;
 		internals.contentStore = store;
@@ -647,11 +659,66 @@ describe("shared immutable branch task loading", () => {
 
 		const first = core.refreshTasksForTaskRead();
 		await refreshStarted.promise;
-		const second = core.refreshTasksForTaskRead();
+		const joined = [core.refreshTasksForTaskRead(), core.refreshTasksForTaskRead(), core.refreshTasksForTaskRead()];
+		// Now they all wait for the first refresh.
+		await Bun.sleep(0);
 		releaseFirstRefresh.resolve();
-		expect(await Promise.all([first, second])).toEqual([true, true]);
-		expect(refreshCalls).toBe(2);
-		expect(internals.activeBranchFingerprint).toBe("snapshot-b");
+		await Promise.all([first, ...joined]);
+		expect(calls).toEqual(expected);
+	});
+
+	it.each([
+		{ listing: "listTasks", file: "tasks/task-1 - Record.md", id: "TASK-1" },
+		{ listing: "listStoredDocuments", file: "docs/guides/doc-1 - Record.md", id: "doc-1" },
+	] as const)("shares a running read of $file, and reads again only after a save", async ({ listing, file, id }) => {
+		await withRepository(async (core, root) => {
+			const path = join(root, "backlog", file);
+			await Bun.write(path, taskMarkdown(id, "Old"));
+			const store = await core.getContentStore();
+			const request = async () => {
+				if (listing === "listStoredDocuments") return core.listDocuments();
+				await store.refreshLocalTaskCorpus();
+				return store.getTasks();
+			};
+			const readFiles = core.fs[listing].bind(core.fs) as () => Promise<never[]>;
+			/** Sends three requests while a read is running that has read the files already. Before them comes `change`. */
+			const joinRunningRead = async (change: () => Promise<unknown>) => {
+				const filesRead = deferred();
+				const requestsSent = deferred();
+				let reads = 0;
+				core.fs[listing] = async () => {
+					const records = await readFiles();
+					reads += 1;
+					filesRead.resolve();
+					await requestsSent.promise;
+					return records;
+				};
+				const running = request();
+				await filesRead.promise;
+				await change();
+				const joined = [request(), request(), request()];
+				requestsSent.resolve();
+				await running;
+				return { titles: (await Promise.all(joined)).flat().map(({ title }) => title), reads };
+			};
+
+			expect(await joinRunningRead(async () => {})).toEqual({ titles: ["Old", "Old", "Old"], reads: 1 });
+			const save = () => saveRecord(path, taskMarkdown(id, "New"));
+			expect(await joinRunningRead(save)).toEqual({ titles: ["New", "New", "New"], reads: 2 });
+		});
+	});
+
+	it("reads the tasks once for requests of the same moment, also when a task is saved during the read", async () => {
+		await withRepository(async (core, root) => {
+			const store = await core.getContentStore();
+			const listTasks = core.fs.listTasks.bind(core.fs);
+			const spy = spyOn(core.fs, "listTasks").mockImplementation(async () => {
+				await saveRecord(join(root, "backlog", "tasks", "task-1 - Record.md"), taskMarkdown("TASK-1", "New"));
+				return listTasks();
+			});
+			await Promise.all([store.refreshLocalTaskCorpus(), store.refreshLocalTaskCorpus()]);
+			expect(spy).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	it("returns the current content store when the project is reinitialized during initialization", async () => {
