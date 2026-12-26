@@ -38,6 +38,8 @@ export const fr = {
 	"common.workspace": "Espace de travail",
 	"common.breadcrumb": "Fil d'Ariane",
 	"common.properties": "Propriétés",
+	"common.collapseDetails": "Masquer les détails",
+	"common.expandDetails": "Afficher les détails",
 	"common.onThisPage": "Sur cette page",
 	"common.title": "Titre",
 	"common.date": "Date",

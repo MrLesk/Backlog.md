@@ -38,6 +38,8 @@ export const ja = {
 	"common.workspace": "ワークスペース",
 	"common.breadcrumb": "パンくずリスト",
 	"common.properties": "プロパティ",
+	"common.collapseDetails": "詳細を折りたたむ",
+	"common.expandDetails": "詳細を展開",
 	"common.onThisPage": "このページの目次",
 	"common.title": "タイトル",
 	"common.date": "日付",

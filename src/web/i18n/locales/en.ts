@@ -36,6 +36,8 @@ export const en = {
 	"common.workspace": "Workspace",
 	"common.breadcrumb": "Breadcrumb",
 	"common.properties": "Properties",
+	"common.collapseDetails": "Collapse details",
+	"common.expandDetails": "Expand details",
 	"common.onThisPage": "On this page",
 	"common.title": "Title",
 	"common.date": "Date",
