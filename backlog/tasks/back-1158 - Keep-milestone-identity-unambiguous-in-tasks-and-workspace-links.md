@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-26T18:48:51Z'
-updated_date: '2026-12-26T19:16:28Z'
+updated_date: '2026-12-26T19:20:55Z'
 field_updated_at:
-  content: '2026-12-26T19:16:28.687Z'
-  status: '2026-12-26T19:16:28.687Z'
+  status: '2026-12-26T19:20:55.214Z'
+  content: '2026-12-26T19:20:55.214Z'
 labels: []
 dependencies: []
 references:
@@ -34,6 +34,12 @@ workflow_history:
     from: In Progress
     status: Done
     checked: {ac: [1, 2], dod: [1, 2, 3]}
+  - at: '2026-12-26T19:19:22Z'
+    from: Done
+    status: In Progress
+  - at: '2026-12-26T19:20:55Z'
+    from: In Progress
+    status: Done
 ---
 
 ## Description
@@ -61,6 +67,8 @@ The release audit reproduced two wrong writes. A deleted milestone number could 
 Reproduce milestone deletion, number reuse and conflicting files. Check link identity before counting or writing, and verify the terminal workspace refresh and explicit relinking.
 
 Keep the reusable milestone number documented by the delete command. Following BACK-1150, store a creation key on each new milestone and include it after # in the project link. Only follow the link if one active or archived file matches the ID and has the expected key. Keep earlier milestones and links without a key readable.
+
+Retain the broken link for the incomplete progress warning and process a valid direct replacement even when the broken link comes first.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -69,6 +77,8 @@ Keep the reusable milestone number documented by the delete command. Following B
 The duplicate task assignment fix and its regression test moved to BACK-1161 so that board and CLI writes can ship independently of the link format.
 
 The failing CLI case counted a replacement at m-0. A workspace now reports a broken link, leaves the replacement and its due date alone and can explicitly link it again. A keyless milestone and link survive a rename, and duplicate files refuse a linked write. All 122 scoped tests passed across the CLI, browser, server and a color-capable terminal. Corrected an optional array assertion after type checking. Types, Biome, build, targeted rerun and Code Hygiene review passed.
+
+Review found that a nested broken link could hide a direct link to its replacement. Reproduced zero counted tasks instead of one. Keep broken links separate during deduplication so the valid link counts and renames the target once while the stale one still prevents completion. Passed 90 affected tests, types, Biome, build and Code Hygiene review.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

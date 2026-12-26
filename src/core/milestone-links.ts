@@ -104,7 +104,9 @@ export async function readMilestoneLinks(
 export function uniqueMilestoneLinks(links: MilestoneLink[]): MilestoneLink[] {
 	const found = new Map<string, MilestoneLink>();
 	for (const link of links.flatMap((top) => [top, ...uniqueMilestoneLinks(top.links)])) {
-		if (!found.has(link.key)) found.set(link.key, link);
+		// A stale link must still mark the release incomplete, even if another path links the replacement.
+		const key = "error" in link.target ? `broken:${link.key}` : link.key;
+		if (!found.has(key)) found.set(key, link);
 	}
 	return [...found.values()];
 }

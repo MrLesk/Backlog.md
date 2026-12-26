@@ -260,6 +260,25 @@ describe("milestones of a workspace", () => {
 		expect((await linesOf("milestone", "list")).join("\n")).toContain("Flight (0/1 done)");
 	});
 
+	it("counts a direct replacement link even when a nested link to the old milestone comes first", async () => {
+		const pay = join(platform, "shop/pay");
+		await writeFile(
+			join(pay, "backlog/config.yml"),
+			"project_name: Pay\nfilesystem_only: true\nremote_operations: false\n",
+		);
+		await milestonesOf("platform/shop").addMilestone({ name: "Launch", linkProjects: ["pay"] });
+		await milestonesOf("platform").addMilestone({ name: "Launch", linkProjects: ["shop"] });
+		const child = milestonesOf("platform/shop/pay");
+		await child.archiveMilestone({ name: "m-0" });
+		await child.deleteMilestone({ name: "m-0" });
+		await linesOf("milestone", "link", "Launch", "shop/pay");
+		await addTasks("platform/shop/pay", "Launch", ["Done"]);
+		const listed = await linesOf("milestone", "list");
+		expect(listed[1]).toContain("[.] m-0: Launch (1/1 done)");
+		await linesOf("milestone", "rename", "Launch", "Flight");
+		expect(await milestoneTitles("platform/shop/pay")).toEqual(["m-0 Flight"]);
+	});
+
 	it("lists completed work under the workspace milestone and shows archived and broken links with the reason", async () => {
 		await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["web", "shop", "billing"] });
 		await addTasks("platform/web", "m-0", ["Done"]);
