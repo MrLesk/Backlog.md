@@ -316,6 +316,15 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 		expect(container.textContent).toContain("Back to BACK-42");
 	});
 
+	it("does not link the ID of another project's record in the editor to a record of this project", async () => {
+		await mountApp(
+			<MarkdownEditor value="Follow decision-2, not api::decision-2." onChange={() => {}} height={240} label="Draft" />,
+		);
+
+		const links = Array.from(container.querySelectorAll(".cm-record-link"), (link) => link.textContent);
+		expect(links).toEqual(["decision-2"]);
+	});
+
 	it("opens auto-linked doc and decision references in the right panel over an active editor with a Back stack and scroll restoration", async () => {
 		globalThis.fetch = (async () => Response.json({}, { status: 404 })) as unknown as typeof fetch;
 

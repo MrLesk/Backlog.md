@@ -11,6 +11,18 @@ export function projectReference(project: string | undefined, id: string): strin
 	return project ? `${project}::${id}` : id;
 }
 
+/**
+ * The project that the name in a link means, such as `web` in `web::doc-1`: the first one with this ID in the workspace
+ * list, also when it cannot be read. `projects` is the whole list in its order. The workspace itself, `.`, is not in it.
+ *
+ * While ./web is missing, a later project such as ./shop/web gets the ID `web` too. A link still means ./web, because
+ * the workspace refuses the later project when ./web is back. Every project numbers its records from 1, so in the later
+ * project `doc-1` is another document.
+ */
+export function findProjectByLinkName<T extends { id: string }>(projects: readonly T[], name: string): T | undefined {
+	return projects.find((project) => project.id === name);
+}
+
 /** A generic reference can also be a file, URL or architecture ID. Only a complete record ID counts here. */
 export function parseRecordReference(input: string) {
 	const match = /^#?((?:(?:\.|[a-z0-9][a-z0-9_-]*)::)?(doc|decision)-\d+)(#.*)?$/i.exec(input.trim());

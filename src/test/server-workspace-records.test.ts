@@ -155,6 +155,26 @@ it("reads and edits superproject records separately and moves only the selected 
 	expect((await fetch(`${origin}/workspace/api/tasks`)).ok).toBe(false);
 });
 
+it("refuses to move records of a project whose name in links belongs to a missing one", async () => {
+	await writeFile(file, "backlog_directory: records\nprojects:\n  - ../gone/api\n  - ../api\n");
+	await project.createDocumentFromInput({ title: "API guide", content: "Only here" });
+	await project.createDecisionFromInput({ title: "API rule" });
+	await post("/workspace/api/docs", { title: "Shared guide", content: "For all projects" });
+	await post("/workspace/api/decisions", { title: "Shared rule" });
+
+	const refused = await Promise.all([
+		post("/projects/api/api/docs/doc-1/move-to-workspace"),
+		post("/projects/api/api/decisions/decision-1/move-to-workspace"),
+		post("/workspace/api/docs/doc-1/demote", { projectId: "api" }),
+		post("/workspace/api/decisions/decision-1/demote", { projectId: "api" }),
+	]);
+
+	for (const response of refused) {
+		expect(response.status).toBe(409);
+		expect((await response.json()).error).toContain('The name "api" belongs to ../gone/api, which cannot be read.');
+	}
+});
+
 async function promoteAnswer(core: Core) {
 	const { task } = await core.createTaskFromInput({ title: "Shipping dates" });
 	const local = { includeCrossBranch: false };
@@ -210,6 +230,9 @@ it("validates a moved decision's question in its original project and original d
 	if (!current) throw new Error("Missing source task");
 	await project.filesystem.saveTask({ ...current, questions: task.questions });
 	expect((await read()).sourceQuestion).toEqual(source.sourceQuestion);
+	// Now `api` in the decision means the missing project, not the later one with the same folder name.
+	await writeFile(file, "backlog_directory: records\nprojects:\n  - ../gone/api\n  - ../api\n  - ../peer\n");
+	expect((await read()).sourceQuestion).toBeUndefined();
 	await writeFile(file, "backlog_directory: records\nprojects:\n  - ../peer\n");
 	expect((await read()).sourceQuestion).toBeUndefined();
 	const stored = await (await openWorkspaceRecords(workspaceDir)).getDecision(moved.id);

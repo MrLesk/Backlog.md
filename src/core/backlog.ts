@@ -99,7 +99,12 @@ import {
 	normalizeId,
 } from "../utils/prefix-config.ts";
 import { formatValidPriorityValues, resolvePriorityValue } from "../utils/priority-config.ts";
-import { decisionReferenceKey, projectReference, splitProjectReference } from "../utils/record-reference.ts";
+import {
+	decisionReferenceKey,
+	findProjectByLinkName,
+	projectReference,
+	splitProjectReference,
+} from "../utils/record-reference.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
 import {
 	getCanonicalStatus as resolveCanonicalStatus,
@@ -283,7 +288,8 @@ type VacatedRecord =
 	| { kind: "task"; task: Pick<Task, "id" | "filePath"> }
 	| { kind: "draft"; draft: DraftFileReference }
 	| { kind: "milestone"; milestone: Milestone }
-	| { kind: "content"; record: LinkedContentRecord };
+	/** `inRecordProject` is false while a delete cleans the other projects of the workspace. */
+	| { kind: "content"; record: LinkedContentRecord; inRecordProject: boolean };
 
 function vacatedRecordId(vacated: VacatedRecord): string {
 	switch (vacated.kind) {
@@ -877,6 +883,29 @@ export class TaskHasSubtasksError extends RecordRefusedError {
 
 /** Delete removed the file, but a later step failed. Every interface must report the applied deletion. */
 export class DeletionAppliedError extends Error {}
+
+/** A readable project of a workspace. The workspace's own records are a project too, with the ID `.`. */
+export interface RecordProject {
+	/** Unique among the readable projects. Messages, reports and page addresses use it. */
+	id: string;
+	/**
+	 * The name of the project in links, such as `web` in `web::doc-1`. This is the ID, except while the name belongs to
+	 * another project (see {@link findProjectByLinkName}). Then it is undefined, and no other project can link here.
+	 */
+	linkName: string | undefined;
+	path: string;
+	open: () => Core;
+}
+
+/** What {@link Core.recordWorkspace} reads. */
+export interface RecordWorkspace {
+	/** The project of the Core that reads the workspace. */
+	current: RecordProject;
+	/** Every readable project, to search all of them for links. To follow a link, use `byLinkName`. */
+	projects: RecordProject[];
+	/** The project that the name in a link means. Undefined for a link without a name, and while it cannot be read. */
+	byLinkName: (name: string | undefined) => RecordProject | undefined;
+}
 
 export type EditorFile =
 	| { kind: "project"; path: string }
@@ -1518,12 +1547,12 @@ export class Core {
 	 */
 	private async refuseWorkspaceMilestone(value: string): Promise<void> {
 		const workspace = await this.recordWorkspace();
-		if (!workspace || workspace.current === ".") return;
-		const milestones = (await workspace.open(".")?.fs.listMilestones()) ?? [];
+		if (!workspace || workspace.current.id === ".") return;
+		const milestones = (await workspace.byLinkName(".")?.open().fs.listMilestones()) ?? [];
 		const shared = milestones.find((milestone) => milestoneKey(milestone.title) === milestoneKey(value));
 		if (!shared) return;
 		throw new UnknownMilestoneError(
-			`Milestone "${shared.title}" was not found in this project, but its workspace has it. Run 'backlog milestone link "${shared.title}" ${workspace.current}' in the workspace to add this project to it.`,
+			`Milestone "${shared.title}" was not found in this project, but its workspace has it. Run 'backlog milestone link "${shared.title}" ${workspace.current.id}' in the workspace to add this project to it.`,
 		);
 	}
 
@@ -1581,18 +1610,12 @@ export class Core {
 			return deletedMilestoneRemover(vacated.milestone, activeMilestones, archivedMilestones);
 		}
 		if (vacated.kind === "content") {
-			const owner = await this.workspaceProjectKey();
-			return (record) => withoutContentRecordLinks(record, owner, vacated.record);
+			return (record) => withoutContentRecordLinks(record, vacated.inRecordProject, vacated.record);
 		}
 		const id = vacatedRecordId(vacated);
 		// Skip only the selected file. A different draft can claim the same ID in its frontmatter.
 		const ownPath = vacated.kind === "draft" ? vacated.draft.filePath : vacated.task.filePath;
 		return (record, newId) => (record.filePath === ownPath ? null : updateTaskOrDraftLinks(record, id, newId));
-	}
-
-	/** This project's key in its workspace, as `project::id` references write it: "." outside a workspace. */
-	private async workspaceProjectKey(): Promise<string> {
-		return (await this.recordWorkspace())?.current ?? ".";
 	}
 
 	/**
@@ -1606,14 +1629,11 @@ export class Core {
 		notCleaned: Map<string, NotCleanedRecord>,
 	): Promise<Decision[]> {
 		if (vacated.kind !== "content" || vacated.record.kind !== "decision") return [];
-		const [owner, active, archived] = await Promise.all([
-			this.workspaceProjectKey(),
-			this.fs.listDecisions(),
-			this.fs.listArchivedDecisions(),
-		]);
+		const [active, archived] = await Promise.all([this.fs.listDecisions(), this.fs.listArchivedDecisions()]);
 		const all = [...active, ...archived];
 		const names = (id: string | undefined) =>
-			id !== undefined && contentRecordEntryTail(id, "decisions", owner, vacated.record) !== undefined;
+			id !== undefined &&
+			contentRecordEntryTail(id, "decisions", vacated.inRecordProject, vacated.record) !== undefined;
 		const cleaned: Decision[] = [];
 		// The deleted decision itself is the operation's own record.
 		for (const decision of all.filter((candidate) => names(candidate.supersededBy) && !names(candidate.id))) {
@@ -2243,29 +2263,37 @@ export class Core {
 		);
 	}
 
-	/** Resolve only configured members of the same workspace. Never turn Markdown into a filesystem path. */
-	async recordWorkspace() {
+	/**
+	 * The workspace of this project. Undefined when the project was opened on its own, or when the workspace does not
+	 * list it any more. Only configured projects are in it, so a name in Markdown never becomes a filesystem path.
+	 */
+	async recordWorkspace(): Promise<RecordWorkspace | undefined> {
 		if (!this.workspaceRoot && !(await this.fs.loadConfig())?.projects?.length) return;
-		const { root, projects } = await workspaceRecordLocation(this.workspaceRoot ?? this.fs.rootDir);
-		const roots = new Map([[".", root]]);
-		for (const project of projects) {
-			if (!project.error) roots.set(project.id, project.path);
-		}
+		const { root, projects: configured } = await workspaceRecordLocation(this.workspaceRoot ?? this.fs.rootDir);
+		const readable = configured.filter((entry) => !entry.error);
 		const here = await realpath(this.fs.rootDir);
-		const current =
-			here === (await realpath(root)) ? "." : projects.find((entry) => !entry.error && entry.path === here)?.id;
+		const currentId = here === (await realpath(root)) ? "." : readable.find((entry) => entry.path === here)?.id;
+		const openCore = (id: string, path: string): Core => {
+			if (id === currentId) return this;
+			// Reuse a browser checkout only while it still owns this ID.
+			const mounted = this.mountedProject?.(id);
+			return mounted?.fs.rootDir === path ? mounted : new Core(path, { workspaceRoot: root });
+		};
+		const projects: RecordProject[] = [
+			{ id: ".", linkName: ".", path: root, open: () => openCore(".", root) },
+			...readable.map((entry) => ({
+				id: entry.id,
+				linkName: findProjectByLinkName(configured, entry.id) === entry ? entry.id : undefined,
+				path: entry.path,
+				open: () => openCore(entry.id, entry.path),
+			})),
+		];
+		const current = projects.find((project) => project.id === currentId);
 		if (!current) return;
 		return {
 			current,
-			roots,
-			open: (id: string) => {
-				if (id === current) return this;
-				const path = roots.get(id);
-				if (!path) return;
-				// Reuse a browser checkout only while it still owns this ID.
-				const mounted = this.mountedProject?.(id);
-				return mounted?.fs.rootDir === path ? mounted : new Core(path, { workspaceRoot: root });
-			},
+			projects,
+			byLinkName: (name) => (name === undefined ? undefined : projects.find((project) => project.linkName === name)),
 		};
 	}
 
@@ -2274,8 +2302,8 @@ export class Core {
 		const { project, id } = splitProjectReference(reference);
 		if (!project) return this.getStoredDecision(id);
 		const scope = await this.recordWorkspace();
-		const decision = await scope?.open(project)?.getStoredDecision(id);
-		if (!scope || !decision || questionOwner(decision) !== scope.current) return null;
+		const decision = await scope?.byLinkName(project)?.open().getStoredDecision(id);
+		if (!scope || !decision || scope.byLinkName(questionOwner(decision)) !== scope.current) return null;
 		return { ...decision, id: projectReference(project, decision.id) };
 	}
 
@@ -2286,9 +2314,11 @@ export class Core {
 		if (!decision || !source) return decision;
 		const sourceProject = questionOwner(decision);
 		const scope = sourceProject ? await this.recordWorkspace() : undefined;
-		const origin = sourceProject ? scope?.open(sourceProject) : this;
-		if (!origin) return { ...decision, sourceQuestion: undefined };
-		const reference = projectReference(origin === this ? undefined : scope?.current, decision.id);
+		const origin = sourceProject ? scope?.byLinkName(sourceProject)?.open() : this;
+		const linkName = scope?.current.linkName;
+		// The question of another project can only name this decision with the link name of this project.
+		if (!origin || (origin !== this && !linkName)) return { ...decision, sourceQuestion: undefined };
+		const reference = projectReference(origin === this ? undefined : linkName, decision.id);
 		// Earlier promotions kept the old decision ID on the answer. Its promotion ID still has to match.
 		const legacyId =
 			!source.projectId && decision.sourceProject && decision.promotionId ? decision.sourceDecisionId : undefined;
@@ -5931,7 +5961,7 @@ export class Core {
 		const activePath = this.fs.contentRecordFilePath(kind, withoutArchivedFlag(found));
 		const linked: LinkedContentRecord = {
 			kind,
-			project: await this.workspaceProjectKey(),
+			linkName: (await this.recordWorkspace())?.current.linkName,
 			id: found.id,
 			projectPaths: [
 				this.fs.contentRecordProjectPath(kind, found),
@@ -5944,7 +5974,8 @@ export class Core {
 		let failureStep: DeletionFailureStep | undefined;
 
 		try {
-			const deleted = await this.withVacatedIdCleanup({ kind: "content", record: linked }, (cleanup) =>
+			const vacated: VacatedRecord = { kind: "content", record: linked, inRecordProject: true };
+			const deleted = await this.withVacatedIdCleanup(vacated, (cleanup) =>
 				// Resolved again under the same lock used by updates; another process may have changed it.
 				this.fs.withContentRecordLock(kind, found.id, async () => {
 					const current = await this.loadContentRecordForChange(kind, found.id, "delete");
@@ -5984,17 +6015,20 @@ export class Core {
 		linked: LinkedContentRecord,
 		report: VacatedIdCleanupReport,
 	): Promise<void> {
+		// Without a name in links, no other project can name the record.
+		if (!linked.linkName) return;
 		const scope = await this.recordWorkspace();
-		for (const project of scope?.roots.keys() ?? []) {
-			const core = project === scope?.current ? undefined : scope?.open(project);
-			if (!core) continue;
+		for (const project of scope?.projects ?? []) {
+			if (project === scope?.current) continue;
+			const core = project.open();
 			const autoCommitEnabled = await core.shouldAutoCommit();
-			await core.withVacatedIdCleanup({ kind: "content", record: linked }, async (cleanup) => {
-				const filePaths = await core.writeVacatedIdCleanup(cleanup, report, project);
+			const vacated: VacatedRecord = { kind: "content", record: linked, inRecordProject: false };
+			await core.withVacatedIdCleanup(vacated, async (cleanup) => {
+				const filePaths = await core.writeVacatedIdCleanup(cleanup, report, project.id);
 				if (autoCommitEnabled && filePaths.length > 0) {
 					for (const path of filePaths) await core.stageChangedPath(path);
 					await core.git.commitFiles(
-						`backlog: Remove references to ${projectReference(linked.project, linked.id)}`,
+						`backlog: Remove references to ${projectReference(linked.linkName, linked.id)}`,
 						filePaths,
 					);
 				}

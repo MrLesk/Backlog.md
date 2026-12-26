@@ -46,18 +46,19 @@ export function documentationEntryNamesFile(entry: string, projectPath: string):
 	return path === projectPath || path.startsWith(`${projectPath}#`);
 }
 
-/**
- * A document or decision as the `documentation`, `decisions` and `references` entries of tasks and
- * drafts name it. `project` is the workspace key of its project ("." for the workspace root, and
- * "." outside a workspace). `projectPaths` are paths from its project root that name its file, such
- * as `backlog/decisions/decision-2 - Use-Bun.md`. `documentPath` is a document's path inside the docs
- * folder, which `documentation` entries may use as well.
- */
+/** A document or decision as the `documentation`, `decisions` and `references` entries of tasks and drafts name it. */
 export interface LinkedContentRecord {
 	kind: "document" | "decision";
-	project: string;
+	/**
+	 * The name of its project in links, such as `web` in `web::doc-1`, or `.` for the workspace root. Undefined when the
+	 * project has no such name: it was opened on its own, or the name belongs to another project (see
+	 * `findProjectByLinkName`). Then only entries of its own project can name the record, without a project in front.
+	 */
+	linkName: string | undefined;
 	id: string;
+	/** Paths from its project root that name its file, such as `backlog/decisions/decision-2 - Use-Bun.md`. */
 	projectPaths: readonly string[];
+	/** A document's path inside the docs folder, which `documentation` entries may use as well. */
 	documentPath?: string;
 }
 
@@ -65,10 +66,11 @@ export interface LinkedContentRecord {
 export type ContentRecordLinkField = "documentation" | "decisions" | "references";
 
 /**
- * Whether `entry`, written in the `field` list of a task or draft of project `owner`, names `record`.
- * Returns what follows the name in the entry (a `#fragment`, the rest of a path, or ""), or undefined
- * when the entry names something else. A workspace move writes the record's new name in front of
- * that tail; a delete drops the entry.
+ * Whether `entry`, written in the `field` list of a task or draft, names `record`. `inRecordProject`
+ * says whether this task or draft belongs to the project of the record. Returns what follows the
+ * name in the entry (a `#fragment`, the rest of a path, or ""), or undefined when the entry names
+ * something else. A workspace move writes the record's new name in front of that tail; a delete
+ * drops the entry.
  *
  * An entry names the record by its ID (`decision-2`, `decision-2#why`) or by a path of its file,
  * optionally with `./` in front and a fragment after it. An entry in another project names it only
@@ -78,12 +80,13 @@ export type ContentRecordLinkField = "documentation" | "decisions" | "references
 export function contentRecordEntryTail(
 	entry: string,
 	field: ContentRecordLinkField,
-	owner: string,
+	inRecordProject: boolean,
 	record: LinkedContentRecord,
 ): string | undefined {
 	if (field === "decisions" && record.kind !== "decision") return undefined;
-	const { project = owner, id } = splitProjectReference(entry.trim().replace(/^#/, ""));
-	if (project !== record.project) return undefined;
+	const { project, id } = splitProjectReference(entry.trim().replace(/^#/, ""));
+	const namesRecordProject = project === undefined ? inRecordProject : project === record.linkName;
+	if (!namesRecordProject) return undefined;
 	const path = id.replace(/^\.\//, "");
 	const filePaths =
 		field === "documentation" && record.documentPath
@@ -102,14 +105,18 @@ export function contentRecordEntryTail(
 
 /**
  * The task or draft without the `documentation`, `decisions` and `references` entries that name
- * `record`, as {@link contentRecordEntryTail} reads them in project `owner`, or `null` when none
- * does. Text in the body is left as it is.
+ * `record`, as {@link contentRecordEntryTail} reads them, or `null` when none does. Text in the body
+ * is left as it is.
  */
-export function withoutContentRecordLinks(task: Task, owner: string, record: LinkedContentRecord): Task | null {
+export function withoutContentRecordLinks(
+	task: Task,
+	inRecordProject: boolean,
+	record: LinkedContentRecord,
+): Task | null {
 	let updated: Task | null = null;
 	for (const field of ["documentation", "decisions", "references"] as const) {
 		const entries = task[field] ?? [];
-		const kept = entries.filter((entry) => contentRecordEntryTail(entry, field, owner, record) === undefined);
+		const kept = entries.filter((entry) => contentRecordEntryTail(entry, field, inRecordProject, record) === undefined);
 		if (kept.length !== entries.length) updated = { ...(updated ?? task), [field]: kept };
 	}
 	return updated;

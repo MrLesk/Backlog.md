@@ -10,6 +10,7 @@ import {
 	useState,
 } from "react";
 import type { WorkspaceProject } from "../../file-system/workspace";
+import { findProjectByLinkName } from "../../utils/record-reference";
 import { fetchBrowserWorkspace } from "../lib/workspace";
 import { useBrowserAccess } from "./BrowserAccessContext";
 import { useBrowserConnection } from "../hooks/useBrowserConnection";
@@ -30,6 +31,8 @@ interface WorkspaceState {
 	refreshAll: () => void;
 	/** Goes up each time the data of a project was loaded, for data that is read from several projects. */
 	dataRevision: number;
+	/** Whether the project that the name in a link means can be opened, such as `web` in `web::doc-1`. */
+	canOpenLinkedProject: (name: string) => boolean;
 }
 const WorkspaceContext = createContext<WorkspaceState | null>(null);
 export const useWorkspace = () => useContext(WorkspaceContext);
@@ -165,6 +168,12 @@ export function WorkspaceProvider({
 			return !project.error && view?.path === project.path ? { ...view, ...project } : project;
 		}),
 	);
+	// Not from `projectsWithRoot`: there, a project also has an error after one failed load of its data.
+	function canOpenLinkedProject(name: string): boolean {
+		if (name === ".") return true;
+		const project = findProjectByLinkName(projects, name);
+		return project !== undefined && !project.error;
+	}
 	return (
 		<WorkspaceContext.Provider
 			value={{
@@ -174,6 +183,7 @@ export function WorkspaceProvider({
 				rootName,
 				refreshAll,
 				dataRevision,
+				canOpenLinkedProject,
 				projects: projectsWithRoot.filter((project) => project.id !== "."),
 				projectsWithRoot,
 			}}

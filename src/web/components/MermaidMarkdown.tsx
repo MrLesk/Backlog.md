@@ -5,6 +5,7 @@ import MarkdownPreview from "@uiw/react-markdown-preview";
 import { repeatedDocumentTitle } from "../../markdown/document-title.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useRecordLinkIndices, useTaskIdIndex } from "../contexts/TaskIdIndexContext";
+import { useWorkspace } from "../contexts/WorkspaceContext";
 import { pageLabelOf } from "../lib/app-pages";
 import type { PanelRecordKind } from "../lib/record-panel";
 import { taskPageHref } from "../lib/task-links";
@@ -102,12 +103,13 @@ function MarkdownLink({
 	"data-record-project"?: string;
 }) {
 	const index = useTaskIdIndex();
-	const { canWrite, projectId, workspaceRecords } = useBrowserAccess();
+	const workspace = useWorkspace();
+	const { projectId, workspaceRecords } = useBrowserAccess();
 	const openPanel = useRecordPanelLink();
 	const routerRoot = useHref("/");
 	// Cross-project links leave the current router. A local panel could open a different record with the same ID.
 	if (recordProject) {
-		return canWrite && (projectId || workspaceRecords) ? <a {...props} /> : <>{props.children}</>;
+		return workspace?.canOpenLinkedProject(recordProject) ? <a {...props} /> : <>{props.children}</>;
 	}
 	const task = taskId ? resolveTaskReference(index, taskId) : undefined;
 	if (task) {

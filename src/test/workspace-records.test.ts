@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
@@ -313,6 +313,8 @@ describe("workspace-owned records", () => {
 		await writeFile(join(folder, "backlog.config.yml"), "projects:\n  - ../api\n  - ../store\n");
 		const decision = await project.createDecisionFromInput({ title: "Use UTC" });
 		await other.createDecisionFromInput({ title: "A local rule" });
+		await other.createDecisionFromInput({ title: "An older local rule" });
+		await other.updateDecisionFromInput("decision-2", { supersededBy: "decision-1" });
 		const { task } = await other.createTaskFromInput({
 			title: "Deploy",
 			description: "Follow api::decision-1.",
@@ -333,7 +335,129 @@ describe("workspace-owned records", () => {
 			decisions: ["decision-1"],
 			references: [],
 		});
+		expect((await other.getDecision("decision-2"))?.supersededBy).toBe("decision-1");
 		expect((await workspace.fs.loadTask(plan.id))?.decisions).toEqual([]);
+	});
+
+	it("keeps the link to a shared document when a project deletes its own document inside its folder", async () => {
+		const doc = await project.createDocumentFromInput({ title: "API notes", content: "Only for this project" });
+		const { task } = await project.createTaskFromInput({ title: "Ship", documentation: [doc.id, ".::doc-1"] });
+		await run(project.fs.rootDir, "doc", "archive", doc.id);
+
+		await run(project.fs.rootDir, "doc", "delete", doc.id);
+
+		expect((await project.fs.loadTask(task.id))?.documentation).toEqual([".::doc-1"]);
+	});
+
+	it("keeps the links to a shared document when --project names a project that has projects of its own", async () => {
+		const inner = new Core(join(project.fs.rootDir, "store"));
+		await mkdir(inner.fs.rootDir);
+		await initializeFilesystemTestProject(inner, "Store");
+		const config = await project.fs.loadConfig();
+		if (!config) throw new Error("Missing config");
+		await project.fs.saveConfig({ ...config, projects: ["./store"] });
+		const workspace = await openWorkspaceRecords(folder);
+		await workspace.createDocumentFromInput({ title: "Shared guide", content: "For all projects" });
+		await project.createDocumentFromInput({ title: "API notes", content: "Only for this project" });
+		const { task } = await project.createTaskFromInput({ title: "Ship", documentation: ["doc-1", ".::doc-1"] });
+		const { task: sale } = await inner.createTaskFromInput({
+			title: "Sell",
+			documentation: ["api::doc-1", ".::doc-1"],
+		});
+
+		const view = JSON.parse(await run(folder, "--project", "api", "task", "view", task.id, "--json")).task;
+		expect(view.resolvedDocuments).toMatchObject([{ title: "API notes" }, { title: "Shared guide" }]);
+		await run(folder, "--project", "api", "doc", "archive", "doc-1");
+		const output = await run(folder, "--project", "api", "doc", "delete", "doc-1");
+
+		expect(output).toBe("Deleted document doc-1\nRemoved references to doc-1 from TASK-1, store::TASK-1\n");
+		expect((await project.fs.loadTask(task.id))?.documentation).toEqual([".::doc-1"]);
+		expect((await inner.fs.loadTask(sale.id))?.documentation).toEqual([".::doc-1"]);
+	});
+
+	describe("while a missing project has the same folder name as a later one", () => {
+		beforeEach(async () => {
+			// ../gone/api comes first, so the name `api` in links belongs to it.
+			await writeFile(join(folder, "backlog.config.yml"), "projects:\n  - ../gone/api\n  - ../api\n");
+		});
+
+		it("leaves a link to the missing project alone when the later one has a record with this number", async () => {
+			const workspace = await openWorkspaceRecords(folder);
+			await project.createDocumentFromInput({ title: "Another guide", content: "Nobody else links this" });
+			const { task: plan } = await workspace.createTaskFromInput({ title: "Plan", documentation: ["api::doc-1"] });
+			const { task } = await project.createTaskFromInput({ title: "Build", documentation: ["doc-1"] });
+
+			const view = JSON.parse(await run(folder, "--project", ".", "task", "view", plan.id, "--json")).task;
+			expect(view.documentation).toEqual(["api::doc-1"]);
+			expect(view.resolvedDocuments).toBeUndefined();
+			const later = new Core(project.fs.rootDir, { workspaceRoot: folder });
+			expect((await later.getDocumentDetail("doc-1"))?.referencedBy.tasks).toMatchObject([{ id: "TASK-1" }]);
+
+			await run(folder, "--project", "../api", "doc", "archive", "doc-1");
+			const output = await run(folder, "--project", "../api", "doc", "delete", "doc-1");
+
+			expect(output).toBe("Deleted document doc-1\nRemoved references to doc-1 from TASK-1\n");
+			expect((await project.fs.loadTask(task.id))?.documentation).toEqual([]);
+			expect((await workspace.fs.loadTask(plan.id))?.documentation).toEqual(["api::doc-1"]);
+		});
+
+		it("still updates the links of the later project when a shared document moves or is deleted", async () => {
+			const store = new Core(join(root, "store"));
+			await mkdir(store.fs.rootDir);
+			await initializeFilesystemTestProject(store, "Store");
+			await appendFile(join(folder, "backlog.config.yml"), "  - ../store\n");
+			const workspace = await openWorkspaceRecords(folder);
+			await workspace.createDocumentFromInput({ title: "Shared guide", content: "For all projects" });
+			await workspace.createDocumentFromInput({ title: "Shared notes", content: "For all projects" });
+			const { task } = await project.createTaskFromInput({ title: "Build", documentation: [".::doc-1", ".::doc-2"] });
+			const detail = await workspace.getDocumentDetail("doc-1");
+			expect(detail?.referencedBy.tasks).toMatchObject([{ id: "api::TASK-1", relation: "explicit" }]);
+
+			const { document } = await demoteWorkspaceDocument(folder, "doc-1", "store");
+			await run(folder, "--project", ".", "doc", "archive", "doc-2");
+			const output = await run(folder, "--project", ".", "doc", "delete", "doc-2");
+
+			expect(output).toBe("Deleted document doc-2\nRemoved references to doc-2 from api::TASK-1\n");
+			expect((await project.fs.loadTask(task.id))?.documentation).toEqual([`store::${document.id}`]);
+		});
+
+		it("does not take the answer to a question of the missing project for an answer of the later one", async () => {
+			const workspace = await openWorkspaceRecords(folder);
+			const decision = await workspace.createDecisionFromInput({ title: "Use UTC" });
+			const path = workspace.fs.contentRecordFilePath("decision", decision);
+			const header = "---\nsource_question: api::TASK-1#q1\n";
+			await writeFile(path, (await readFile(path, "utf8")).replace("---\n", header));
+			const later = new Core(project.fs.rootDir, { workspaceRoot: folder });
+			expect(await later.getAnswerDecision(".::decision-1")).toBeNull();
+
+			await writeFile(join(folder, "backlog.config.yml"), "projects:\n  - ../api\n");
+			expect(await later.getAnswerDecision(".::decision-1")).toMatchObject({ title: "Use UTC" });
+		});
+
+		it("refuses to move records to or from the later project before anything changes", async () => {
+			const workspace = await openWorkspaceRecords(folder);
+			for (const core of [workspace, project]) {
+				const assets = join(core.fs.backlogDir, "assets");
+				await mkdir(assets, { recursive: true });
+				await writeFile(join(assets, "plan.png"), `Image of ${core.fs.rootDir}`);
+				await core.createDocumentFromInput({ title: "Guide", content: "![Plan](assets/plan.png)" });
+				await core.createDecisionFromInput({ title: "Rule" });
+			}
+			const readFiles = async () => {
+				const entries = await readdir(root, { recursive: true, withFileTypes: true });
+				const paths = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
+				return await Promise.all(paths.sort().map(async (path) => [path, await readFile(path, "utf8")]));
+			};
+			const before = await readFiles();
+
+			const refusal = 'cannot move to or from ../api. The name "api" belongs to ../gone/api, which cannot be read.';
+			await expect(promoteWorkspaceDocument(folder, "../api", "doc-1")).rejects.toThrow(refusal);
+			await expect(promoteWorkspaceDecision(folder, "../api", "decision-1")).rejects.toThrow(refusal);
+			await expect(demoteWorkspaceDocument(folder, "doc-1", "../api")).rejects.toThrow(refusal);
+			await expect(demoteWorkspaceDecision(folder, "decision-1", "../api")).rejects.toThrow(refusal);
+
+			expect(await readFiles()).toEqual(before);
+		});
 	});
 
 	it("leaves all records in place if a linked task is being edited", async () => {
@@ -494,6 +618,8 @@ describe("workspace-owned records", () => {
 			taskId: task.id,
 			index: 1,
 		});
+		const backlinks = (await shared.getDecisionDetail("decision-1"))?.referencedBy.tasks;
+		expect(backlinks).toMatchObject([{ id: `api::${task.id}`, relation: "origin" }]);
 		const { decision } = await demoteWorkspaceDecision(folder, "decision-1");
 		expect(decision.id).toBe("decision-2");
 		expect((await linkedTask()).questions[0].decisionId).toBe("decision-2");
