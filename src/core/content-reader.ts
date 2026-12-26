@@ -154,9 +154,13 @@ function selectVersions(candidates: Version[]): RecordItem[] {
 		const best = byOrigin.get(item.origin);
 		if (!best || compareVersions(item, best) > 0) byOrigin.set(item.origin, item);
 	}
-	// Prefer the editable copy over an identical one, so an unchanged file stays editable here.
+	// Only the copy in this checkout can be edited here, so show it when the newest copy has the same text.
+	// After a squash merge, for example, main has the same file with a later commit time.
+	// Keep showing the newest copy while its time is in the future, because another computer's clock is ahead. An edit
+	// is then refused with the name of that branch. It would get this computer's time, lose against the newest copy and
+	// stay hidden. Tasks do not need this, because advanceFieldTime() dates their edits after the newest copy.
 	const winner = here && byOrigin.get(here.origin);
-	if (winner && winner.revision === here.revision && winner.edited.time === here.edited.time) {
+	if (winner && winner.revision === here.revision && winner.edited.time <= Date.now()) {
 		byOrigin.set(here.origin, here);
 	}
 	return [...byOrigin.values()].map((item) => item.record);
@@ -283,10 +287,11 @@ export class ContentReader {
 					const file = join(fs.rootDir, path);
 					const raw = await readFile(file, "utf8");
 					const stored = committed.get(`${head}:./${path}`);
-					const revision = getTaskRevision(raw);
 					const initial = history(head, id);
 					const prior = initial?.record ?? (stored ? parseFile({ path, key: "", content: stored }, paths) : undefined);
 					const unchanged = stored !== undefined && normalizeLineEndings(stored) === normalizeLineEndings(raw);
+					// Git can write other line endings to disk than it stores. Compare an unchanged file by its stored text.
+					const revision = getTaskRevision(unchanged ? stored : raw);
 					const edited = unchanged
 						? (initial?.edited ?? { time: 0, recorded: 0 })
 						: editTime(record, prior, (await stat(file)).mtimeMs);

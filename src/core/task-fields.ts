@@ -97,6 +97,10 @@ function storedTime(task: Task, field: TaskField): number {
 	return Date.parse(task.fieldUpdatedAt?.[field] ?? "") || 0;
 }
 
+function updateTime(task: Task): number {
+	return parseStoredUtcDate(task.updatedDate)?.getTime() ?? 0;
+}
+
 /** A local value can already say To Do even when the displayed task is Done. */
 export function changesVisibleField(task: Task, visible: Task, input: TaskUpdateInput): boolean {
 	return (
@@ -243,7 +247,6 @@ export function resolveTaskFields(records: TaskIdentityRecord[]): Task | undefin
 		const version = row.workingCopy ? evidence(row, head, common) : evidence(row, row.committed, row.baseline);
 		return { row, version };
 	});
-	const localFields = versions.find(({ row }) => row === local)?.version.fields;
 	const times: TaskFieldTimes = {};
 	const sources: Task["fieldSources"] = {};
 	const winners = new Map<TaskField, Candidate>();
@@ -258,19 +261,28 @@ export function resolveTaskFields(records: TaskIdentityRecord[]): Task | undefin
 			best = change;
 		}
 		if (!winner || !best) continue;
-		// Prefer the editable copy over an identical value, so an unchanged file stays editable here.
-		if (local && localFields?.[field].time === best.time && sameField(local.task, winner.task, field)) winner = local;
+		// Only the copy in this checkout can be edited here, so show it when the newest copy has the same value.
+		// After a squash merge, for example, main has the same file with a later commit time.
+		if (local && sameField(local.task, winner.task, field)) winner = local;
 		winners.set(field, winner);
 		if (winner.source) sources[field] = winner.source;
 		if (best.time > 0) {
+			// Keep the newest time even when the older copy here is shown. advanceFieldTime() dates the next edit after it.
 			times[field] = new Date(best.time).toISOString();
 			latest = Math.max(latest, best.time);
 		}
 	}
 	const content = winners.get("content")?.task;
 	if (!content) return;
+	// Show the newest update time of the copies in use. When main finishes a task after a squash merge, for example,
+	// the text can still come from here, but the new status and its time come from main.
+	let lastUpdated = content;
+	for (const { task: copy } of winners.values()) {
+		if (updateTime(copy) > updateTime(lastUpdated)) lastUpdated = copy;
+	}
 	const task: Task = {
 		...content,
+		updatedDate: lastUpdated.updatedDate,
 		status: winners.get("status")?.task.status ?? content.status,
 		assignee: [...(winners.get("assignee")?.task.assignee ?? content.assignee)],
 		labels: [...(winners.get("labels")?.task.labels ?? content.labels)],
