@@ -379,6 +379,26 @@ export function AppContent({
     window.dispatchEvent(new Event('drafts-updated'));
   }, [refreshTasksData]);
 
+  // Share one search across a burst of file notifications. If a change arrives during the read,
+  // fetch the latest snapshot once that read finishes.
+  const refreshingBoard = useRef(false);
+  const boardChanged = useRef(false);
+  const refreshFromBroadcast = async () => {
+    if (refreshingBoard.current) {
+      boardChanged.current = true;
+      return;
+    }
+    refreshingBoard.current = true;
+    try {
+      do {
+        boardChanged.current = false;
+        await refreshData();
+      } while (boardChanged.current);
+    } finally {
+      refreshingBoard.current = false;
+    }
+  };
+
   const refreshMilestoneData = useCallback(async () => {
     await refreshTasksData(true);
     window.dispatchEvent(new Event('drafts-updated'));
@@ -433,7 +453,7 @@ export function AppContent({
         setLoadingMessage(null);
         applyLoadError(new Error(loadingState.message));
       } else if (data === "tasks-updated") {
-        void refreshData();
+        void refreshFromBroadcast();
       } else if (data === "milestones-updated") {
         void refreshMilestoneData();
       } else if (data === "config-updated") {

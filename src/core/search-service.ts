@@ -151,7 +151,8 @@ export function withSearchReadiness(results: SearchResult[], snapshot: TaskCorpu
 }
 
 export class SearchService {
-	private index: SearchIndex | null = null;
+	private index?: SearchIndex;
+	private content?: SearchContent;
 	private initializing: Promise<void> | null = null;
 	private unsubscribe?: () => void;
 	private version = 0;
@@ -159,7 +160,7 @@ export class SearchService {
 	constructor(private readonly store: ContentStore) {}
 
 	async ensureInitialized(): Promise<void> {
-		if (this.index) return;
+		if (this.content) return;
 
 		this.initializing ??= this.initialize().finally(() => {
 			this.initializing = null;
@@ -170,14 +171,16 @@ export class SearchService {
 	dispose(): void {
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
-		this.index = null;
+		this.index = undefined;
+		this.content = undefined;
 		this.initializing = null;
 	}
 
 	search(options: SearchOptions & { includeReadiness?: boolean } = {}): SearchResult[] {
-		if (!this.index) {
+		if (!this.content) {
 			throw new Error("SearchService not initialized. Call ensureInitialized() first.");
 		}
+		this.index ??= new SearchIndex(this.content);
 		const results = this.index.search(options);
 		if (!options.includeReadiness) return results;
 
@@ -189,12 +192,13 @@ export class SearchService {
 	private async initialize(): Promise<void> {
 		const snapshot = await this.store.ensureInitialized();
 		this.unsubscribe ??= this.store.subscribe((event) => this.handleStoreEvent(event));
-		this.index ??= new SearchIndex(snapshot);
+		this.content ??= snapshot;
 	}
 
 	private handleStoreEvent({ snapshot, version }: ContentStoreEvent): void {
 		if (version <= this.version) return;
 		this.version = version;
-		this.index = new SearchIndex(snapshot);
+		this.content = snapshot;
+		this.index = undefined;
 	}
 }

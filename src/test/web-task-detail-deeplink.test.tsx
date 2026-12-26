@@ -790,6 +790,31 @@ describe("task detail routes", () => {
 		activeRefresh.finish();
 	});
 
+	it("combines broadcasts during one board refresh into one final search", async () => {
+		await renderApp("/board?lane=none");
+		const socket = getAppDataWebSocket();
+		const refresh = new FetchOperation("busy board", [
+			expectFetch("first", "/api/search", { manual: true }),
+			expectFetch("last", "/api/search", { manual: true }),
+		]);
+		await act(async () => socket.deliver("tasks-updated"));
+		await act(async () => {
+			socket.deliver("tasks-updated");
+			socket.deliver("tasks-updated");
+		});
+		expect(refresh.calls).toHaveLength(1);
+		await act(async () => {
+			refresh.respond("first", json(searchResults));
+			await refresh.settle("first");
+		});
+		await refresh.startedSignals.get("last")?.promise;
+		await act(async () => {
+			refresh.respond("last", json(searchResults));
+			await refresh.settle("last");
+		});
+		refresh.finish();
+	});
+
 	it("reconciles protocol-only loading when the data socket closes", async () => {
 		const container = await renderApp("/board?lane=none");
 		const dataSocket = getAppDataWebSocket();

@@ -225,12 +225,10 @@ export class ContentStore {
 		});
 	}
 
-	/** A branch may have changed only its linked documents or decisions. Listeners
-	 * still need to invalidate that view when the task rows stayed the same. */
+	/** A branch change can affect the library as well as tasks, even if a task event was already sent. */
 	async refreshBranchSources(): Promise<void> {
-		const before = this.version;
 		await this.refreshTasks();
-		if (!this.closed && this.version === before) this.notify("ready");
+		if (!this.closed) this.notify("ready");
 	}
 
 	async refreshContentRecords(): Promise<void> {

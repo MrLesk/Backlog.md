@@ -25,17 +25,18 @@ import { searchQueryForBrowser } from "../core/search-filters.ts";
 import { parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadSingleProjectStatistics } from "../core/statistics-loader.ts";
 import { TaskCompletionConflict } from "../core/task-completion.ts";
-import { loadTaskDetail } from "../core/task-detail.ts";
+import { loadTaskDetail, taskCorpusFromSnapshot, toTaskListItem } from "../core/task-detail.ts";
 import { TaskAssignmentConflict } from "../core/task-fields.ts";
 import { normalizeTaskCreatePayload, normalizeTaskUpdatePayload, parseDueDatePayload } from "../core/task-lifecycle.ts";
 import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/workspace.ts";
 import { WorkspaceWatch } from "../core/workspace-watch.ts";
 import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
-import type { Task } from "../types/index.ts";
+import type { SearchResult, Task } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { getTaskPrefixError, isDraftId } from "../utils/prefix-config.ts";
+import { createReadinessGraph } from "../utils/readiness.ts";
 import { getValidStatuses } from "../utils/status.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
@@ -108,6 +109,9 @@ export class BrowserProject {
 	private servicesInitialized = false;
 	private browserLoadingState: BrowserLoadingState = { type: "loading", message: null };
 	private unsubscribeContentStore?: () => void;
+	private readonly boardRows = new WeakMap<Task, ReturnType<typeof taskRow>>();
+	private boardTasks?: SearchResult[];
+	private boardRecords?: Promise<SearchResult[]>;
 	private taskBroadcastTimer?: ReturnType<typeof setTimeout>;
 	private pendingDataBroadcastScope: "tasks" | "milestones" = "tasks";
 	private storeReadyBroadcasted = false;
@@ -150,6 +154,8 @@ export class BrowserProject {
 
 		if (!this.unsubscribeContentStore) {
 			this.unsubscribeContentStore = store.subscribe((event) => {
+				if (event.type !== "documents" && event.type !== "decisions") this.boardTasks = undefined;
+				if (event.type !== "tasks") this.boardRecords = undefined;
 				if (event.type === "config") {
 					this.storeReadyBroadcasted = true;
 					this.broadcastConfigUpdated();
@@ -416,6 +422,8 @@ export class BrowserProject {
 		this.core.disposeSearchService();
 		this.core.disposeContentStore();
 		this.contentStore = null;
+		this.boardTasks = undefined;
+		this.boardRecords = undefined;
 		this.servicesReadyPromise = null;
 		this.servicesInitialized = false;
 		this.browserLoadingState = { type: "loading", message: null };
@@ -484,9 +492,39 @@ export class BrowserProject {
 		}
 	}
 
+	/** The board already follows a live store. A broadcast reads that snapshot without starting another disk scan.
+	 * The library includes branch records. Read it separately so a task edit cannot make us load every document. */
+	private async liveBoard(): Promise<Response> {
+		const store = await this.getContentStoreInstance();
+		if (!this.boardRecords) {
+			const pending = this.core.searchRecords({ types: ["document", "decision"] });
+			this.boardRecords = pending;
+			void pending.catch(() => {
+				if (this.boardRecords === pending) this.boardRecords = undefined;
+			});
+		}
+		const records = await this.boardRecords;
+		if (!this.boardTasks) {
+			const snapshot = store.getTaskCorpusSnapshot();
+			const graph = createReadinessGraph(taskCorpusFromSnapshot(snapshot));
+			this.boardTasks = snapshot.tasks.map((task) => {
+				// Unchanged records keep their Markdown summaries. A dependency can still change their readiness.
+				let row = this.boardRows.get(task);
+				if (!row) {
+					row = taskRow(task);
+					this.boardRows.set(task, row);
+				}
+				const { isReady, isBlocked, flow } = toTaskListItem(task, graph);
+				return { type: "task", task: { ...row, isReady, isBlocked, flow }, score: null };
+			});
+		}
+		return Response.json([...this.boardTasks, ...records]);
+	}
+
 	private async handleSearch(req: Request): Promise<Response> {
 		try {
 			const params = new URL(req.url).searchParams;
+			if (params.size === 1 && params.get("includeReadiness") === "true") return await this.liveBoard();
 			const options = {
 				...listOptions(params),
 				type: [...params.getAll("type"), ...params.getAll("types")],
