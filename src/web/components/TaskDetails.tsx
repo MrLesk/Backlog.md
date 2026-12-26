@@ -530,7 +530,7 @@ export default function TaskDetails({
   const hasCommentDraft = Boolean(comment.body || comment.author);
   const commentUpdate = {
     commentsAppend: [comment.body],
-    ...(comment.author && { commentAuthor: comment.author }),
+    ...(comment.author && { author: comment.author }),
   };
 
   const showCommentError = (message: string) => {

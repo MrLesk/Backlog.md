@@ -8,7 +8,7 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - `backlog task view {{TASK_ID:123}} --plain` (or `--json` for structured output; piped commands default to plain text automatically)
   - `backlog task edit {{TASK_ID:123}} -s "{{STATUS_ACTIVE}}" -a @alex`
   - `backlog task edit {{TASK_ID:123}} --check-ac 1 --check-dod 1`
-  - `backlog task edit {{TASK_ID:123}} --comment "Reviewed edge cases" --comment-author @alex`
+  - `backlog task edit {{TASK_ID:123}} --comment "Reviewed edge cases" --author @alex` Use `--author` to label comments and workflow changes with your own name. This is self-reported and leaves the assignee unchanged.
 - **Comments** are appended to the task. The author is optional. In the terminal Tasks tab, press `C`, use `Tab` to switch fields and press `Ctrl+S` to post. In the browser, **Add comment** posts immediately. **Save** includes a pending comment with your task edits. A line containing only `---` separates comments in the Markdown file.
 - **Work across branches**
   - Lists include changes from linked Git worktrees, which are other checkouts of this repository. Work in a separate clone appears after a push and a fetch. Run `backlog config set checkActiveBranches false` for a view of this checkout alone.

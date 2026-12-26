@@ -200,11 +200,20 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.clearImplementationNotes = true;
 	}
 
-	if (args.commentAuthor !== undefined && !args.commentsAppend?.length) {
-		throw new Error("--comment-author requires --comment.");
+	if (args.author !== undefined) {
+		const workflow =
+			args.status ||
+			args.acceptanceCriteriaCheck?.length ||
+			args.acceptanceCriteriaUncheck?.length ||
+			args.definitionOfDoneCheck?.length ||
+			args.definitionOfDoneUncheck?.length;
+		if (!workflow && !args.commentsAppend?.length) {
+			throw new Error("--author requires a comment, status or checklist change.");
+		}
+		updateInput.author = args.author;
 	}
 	if (args.commentsAppend?.length) {
-		const author = args.commentAuthor?.trim();
+		const author = args.author;
 		updateInput.appendComments = args.commentsAppend.map((body) => ({ body, ...(author && { author }) }));
 	}
 

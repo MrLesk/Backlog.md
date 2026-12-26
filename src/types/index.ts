@@ -77,9 +77,11 @@ export interface ChecklistItemNumbers {
 
 /**
  * One Backlog command that put a task on the board or changed its status or checkboxes. The rules
- * that write entries live in `src/core/workflow-history.ts`. An entry never names who ran the command.
+ * that write entries live in `src/core/workflow-history.ts`.
  */
 export interface WorkflowHistoryEntry {
+	/** Optional self-reported name, independent of the assignee. */
+	author?: string;
 	/** When the command saved the task, UTC to the second. */
 	at: string;
 	/**
@@ -213,6 +215,7 @@ export function isReadOnlyTask(task: Task): boolean {
 }
 
 export interface TaskCreateInput {
+	author?: string;
 	force?: boolean;
 	title: string;
 	dueDate?: string;
@@ -240,6 +243,7 @@ export interface TaskCreateInput {
 }
 
 export interface TaskUpdateInput {
+	author?: string;
 	force?: boolean;
 	takeOver?: string;
 	expectedRevision?: string;

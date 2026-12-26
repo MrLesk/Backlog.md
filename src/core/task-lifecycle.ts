@@ -300,9 +300,7 @@ function normalizeCommentsPayload(updates: Record<string, unknown>): TaskComment
 	}
 
 	const author =
-		typeof updates.commentAuthor === "string" && updates.commentAuthor.trim().length > 0
-			? updates.commentAuthor.trim()
-			: undefined;
+		typeof updates.author === "string" && updates.author.trim().length > 0 ? updates.author.trim() : undefined;
 	return updates.commentsAppend.map((body) => ({
 		body: String(body ?? "").trim(),
 		...(author ? { author } : {}),
@@ -376,9 +374,6 @@ export function normalizeTaskUpdatePayload(
 	}
 
 	const appendComments = normalizeCommentsPayload(payload);
-	if (payload.commentAuthor !== undefined && !appendComments?.length) {
-		return { ok: false, error: "Comment text is required." };
-	}
 	if (appendComments !== undefined) {
 		updateInput.appendComments = appendComments;
 	}
@@ -398,5 +393,18 @@ export function normalizeTaskUpdatePayload(
 		}));
 	}
 
+	if (payload.author !== undefined) {
+		if (typeof payload.author !== "string") return { ok: false, error: "The author must be text." };
+		if (
+			!appendComments?.length &&
+			!updateInput.status &&
+			!updateInput.acceptanceCriteria &&
+			!updateInput.checkDefinitionOfDone?.length &&
+			!updateInput.uncheckDefinitionOfDone?.length
+		) {
+			return { ok: false, error: "An author requires a comment, status or checklist change." };
+		}
+		updateInput.author = payload.author.replace(/\s+/g, " ").trim();
+	}
 	return { ok: true, input: updateInput };
 }

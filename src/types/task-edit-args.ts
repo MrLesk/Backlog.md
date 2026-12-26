@@ -35,7 +35,7 @@ export interface TaskEditArgs {
 	notesAppend?: string[];
 	notesClear?: boolean;
 	commentsAppend?: string[];
-	commentAuthor?: string;
+	author?: string;
 	finalSummary?: string;
 	finalSummaryAppend?: string[];
 	finalSummaryClear?: boolean;

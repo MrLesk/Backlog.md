@@ -296,5 +296,6 @@ function formatWorkflowHistoryLine(entry: WorkflowHistoryEntry): string {
 	}
 	if (entry.checked) changes.push(formatItemNumbers("Checked", entry.checked));
 	if (entry.unchecked) changes.push(formatItemNumbers("Unchecked", entry.unchecked));
+	if (entry.author) changes.push(`reported by ${entry.author}`);
 	return `- ${formatUtcDateForPlainText(entry.at)}: ${changes.join(" | ")}`;
 }
