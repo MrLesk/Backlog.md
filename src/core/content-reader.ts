@@ -118,7 +118,7 @@ function libraryHistory(steps: RecordCommit[], paths: string[], locations: Recor
 			return {
 				...item,
 				origin: origin ?? item.revision,
-				edited: inherited?.edited ?? editTime(item.record, previous?.record, time),
+				edited: inherited?.edited ?? editTime(item.record, time, previous),
 			};
 		},
 	);
@@ -128,6 +128,8 @@ interface EditTime {
 	time: number;
 	/** When the commit or file with this text was written. A hand edit can leave the stored updated_date unchanged. */
 	recorded: number;
+	/** The version this edit replaced, when Git has it. */
+	previous?: Version;
 }
 
 interface Version {
@@ -147,10 +149,29 @@ function linkCreatedInSameSecond(candidates: Version[]): Version[] {
 	return candidates.map((item) => ({ ...item, origin: "created in the same second" }));
 }
 
-function compareVersions(a: Version, b: Version): number {
+// An identical squash and an edit on the original branch can have the same Git timestamp.
+// Even then the history of the edit tells us which text it replaced.
+function wasReplaced(item: Version, versions: Version[]): boolean {
+	return versions.some((other) => {
+		if (other.origin !== item.origin || other.revision === item.revision || other.edited.time !== item.edited.time)
+			return false;
+		let current = other;
+		while (current.edited.recorded === item.edited.recorded && current.edited.previous) {
+			current = current.edited.previous;
+			if (current.revision === item.revision) return true;
+		}
+		return false;
+	});
+}
+
+function compareVersions(a: Version, b: Version, versions: Version[]): number {
 	if (a.edited.time !== b.edited.time) return a.edited.time - b.edited.time;
 	if (a.edited.recorded !== b.edited.recorded) return a.edited.recorded - b.edited.recorded;
-	return a.revision === b.revision ? 0 : a.revision < b.revision ? 1 : -1;
+	if (a.revision === b.revision) return 0;
+	const aReplaced = wasReplaced(a, versions);
+	const bReplaced = wasReplaced(b, versions);
+	if (aReplaced !== bReplaced) return aReplaced ? -1 : 1;
+	return a.revision < b.revision ? 1 : -1;
 }
 
 function selectVersions(candidates: Version[]): RecordItem[] {
@@ -162,7 +183,7 @@ function selectVersions(candidates: Version[]): RecordItem[] {
 	for (const item of versions) {
 		if (here && item.origin === here.origin && !!here.record.archived !== !!item.record.archived) continue;
 		const best = byOrigin.get(item.origin);
-		if (!best || compareVersions(item, best) > 0) byOrigin.set(item.origin, item);
+		if (!best || compareVersions(item, best, versions) > 0) byOrigin.set(item.origin, item);
 	}
 	// Only the copy in this checkout can be edited here, so show it when the newest copy has the same text.
 	// After a squash merge, for example, main has the same file with a later commit time.
@@ -272,8 +293,7 @@ export class ContentReader {
 					const versions = groups.get(id) ?? [];
 					const initial = history(tip.commit, id);
 					const modified = file.mtime ?? tip.timestamp ?? 0;
-					const edited =
-						initial?.revision === revision ? initial.edited : editTime(item, initial?.record ?? base, modified);
+					const edited = initial?.revision === revision ? initial.edited : editTime(item, modified, initial, base);
 
 					// Copies of one record have a shared origin. A second claim in
 					// the same checkout stays separate so lookup reports ambiguity.
@@ -305,13 +325,13 @@ export class ContentReader {
 					const raw = await readFile(file, "utf8");
 					const stored = committed.get(`${head}:./${path}`);
 					const initial = history(head, id);
-					const prior = initial?.record ?? (stored ? parseFile({ path, key: "", content: stored }, paths) : undefined);
+					const fallback = !initial && stored ? parseFile({ path, key: "", content: stored }, paths) : undefined;
 					const unchanged = stored !== undefined && normalizeLineEndings(stored) === normalizeLineEndings(raw);
 					// Git can write other line endings to disk than it stores. Compare an unchanged file by its stored text.
 					const revision = getTaskRevision(unchanged ? stored : raw);
 					const edited = unchanged
 						? (initial?.edited ?? { time: 0, recorded: 0 })
-						: editTime(record, prior, (await stat(file)).mtimeMs);
+						: editTime(record, (await stat(file)).mtimeMs, initial, fallback);
 					// Before adoption the original tracked path was the document's
 					// only identity. Distinct paths can claim the same number offline.
 					const matching = versions.find(
@@ -378,8 +398,9 @@ export class ContentReader {
 	}
 }
 
-function editTime(item: RecordItem, base: RecordItem | undefined, recorded: number): EditTime {
+function editTime(item: RecordItem, recorded: number, previous?: Version, fallback?: RecordItem): EditTime {
+	const base = previous?.record ?? fallback;
 	const updated = item.updatedDate && parseStoredUtcDate(item.updatedDate)?.getTime();
-	const previous = base?.updatedDate && parseStoredUtcDate(base.updatedDate)?.getTime();
-	return { time: updated && updated > (previous || 0) ? updated : recorded, recorded };
+	const priorTime = base?.updatedDate && parseStoredUtcDate(base.updatedDate)?.getTime();
+	return { time: updated && updated > (priorTime || 0) ? updated : recorded, recorded, previous };
 }
