@@ -250,7 +250,14 @@ export function requireMilestoneId(
 	archivedMilestones: MilestoneRef[],
 ): string {
 	const id = resolveMilestoneId(value, activeMilestones, archivedMilestones);
-	if ([...activeMilestones, ...archivedMilestones].some((milestone) => milestone.id === id)) return id;
+	const key = milestoneKey(id);
+	const [owner, ...others] = [...activeMilestones, ...archivedMilestones].filter(
+		(milestone) => milestoneKey(milestone.id) === key,
+	);
+	if (others.length) {
+		throw new RecordRefusedError(`Several milestone files claim ${id}. Resolve the duplicate ID before assigning it.`);
+	}
+	if (owner) return owner.id;
 
 	const name = normalizeMilestoneName(value);
 	const hasTitle = (milestone: MilestoneRef) => milestoneKey(milestone.title) === milestoneKey(name);
