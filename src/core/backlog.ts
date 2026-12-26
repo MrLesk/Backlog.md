@@ -192,7 +192,7 @@ import {
 	sameField,
 	TaskAssignmentConflict,
 } from "./task-fields.ts";
-import { TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
+import { filenameHasId, TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
 import { BranchTaskLoader, type BranchTaskStateEntry, getTaskLoadingMessage, taskFolders } from "./task-loader.ts";
 import { isV1UpgradeComplete } from "./upgrade-v1.ts";
 import { recordEnteredBoard, recordMovedToDrafts, statusBefore } from "./workflow-history.ts";
@@ -220,11 +220,27 @@ interface TaskCorpusLoadOptions {
 	forMutation?: boolean;
 	verifyAssigneeFor?: string;
 	verifyDependencies?: boolean;
+	/** Read only the copies of this task from other branches, found by the ID in their file names. The result then misses
+	 * every other task on them. */
+	limitBranchesToTask?: string;
 	progressCallback?: (msg: string) => void;
 	abortSignal?: AbortSignal;
 	includeArchived?: boolean;
 	/** Set only by the ContentStore corpus loader, whose result becomes the shared cross-branch state. */
 	publishSharedState?: boolean;
+}
+
+/** What {@link Core.loadTaskForEdit} read about the task of an edit. */
+interface TaskForEdit {
+	/** The version in this checkout, which the edit changes. */
+	original: Task;
+	/** The version that the edit is checked against. It is the one the user sees, with one exception: for an assignment
+	 * with branch checks off, it also has the holder from another branch. */
+	visible: Task;
+	/** Returns the saved task as the user sees it. With branch checks off, it knows only this checkout. */
+	visibleIndex?: TaskIdentityIndex;
+	/** Enough to validate the dependencies that the edit names, but it can miss tasks of other branches. */
+	snapshot: TaskCorpusSnapshot;
 }
 
 interface TaskQueryOptions {
@@ -470,6 +486,14 @@ function editsTaskLinks(input: TaskUpdateInput): boolean {
 			input.addReferences?.length ||
 			input.removeReferences?.length,
 	);
+}
+
+/** True when the edit names a dependency that the task does not have yet, because only a new one can close a cycle.
+ * The browser and the terminal editor send the whole list, so an edit that removes one entry still names the others.
+ * An ID in another spelling counts as new. */
+function addsDependencies(input: TaskUpdateInput, storedDependencies: string[]): boolean {
+	const requested = [...(input.dependencies ?? []), ...(input.addDependencies ?? [])];
+	return requested.some((id) => !storedDependencies.includes(id));
 }
 
 // Incremental operations use the visible list. Only an actual change
@@ -3398,7 +3422,7 @@ export class Core {
 
 	private publishSavedTask(task: Task, index?: TaskIdentityIndex): Task {
 		this.contentStore?.upsertTask(task);
-		return index?.afterSave(task) ?? task;
+		return index?.withBranchCopies(task) ?? task;
 	}
 
 	private editTarget(
@@ -3422,6 +3446,50 @@ export class Core {
 		return { original: resolution.task, visible };
 	}
 
+	/**
+	 * Read the task of an edit again, under its lock. `scan` holds the files of this checkout, read under the same lock.
+	 *
+	 * With branch checks off, the user sees only this checkout. Other local branches then answer just two
+	 * questions: who holds a task that the edit assigns, and does a new dependency close a cycle.
+	 */
+	private async loadTaskForEdit(
+		task: Task,
+		input: TaskUpdateInput,
+		scan: TaskScan,
+		requestedId?: string,
+	): Promise<TaskForEdit> {
+		// `snapshot.config` has branch checks switched on when it verifies something. Read the project's own setting.
+		const branchChecksOff = (await this.fs.loadConfig())?.checkActiveBranches === false;
+		const assigns = input.assignee !== undefined;
+		// `task` was selected before the lock, so its dependencies can be older than the ones in the locked file.
+		const locked = scan.workingCopy.activeTasks.find((row) => row.filePath === task.filePath);
+		const verifyDependencies = addsDependencies(input, locked?.dependencies ?? []);
+		// An assignment needs only the copies of its task, and a limited read finds them by the ID in their file names.
+		// When the name of the file in this checkout lacks the ID, the copies can lack it too. Then read all tasks.
+		const needsOnlyCopies = assigns && !verifyDependencies && filenameHasId(task.filePath ?? "", task.id);
+		const snapshot = await this.loadTasksWithStableBranchSnapshot({
+			scan,
+			forMutation: true,
+			verifyAssigneeFor: assigns ? task.id : undefined,
+			verifyDependencies,
+			limitBranchesToTask: branchChecksOff && needsOnlyCopies ? task.id : undefined,
+		});
+		const visibleIndex = branchChecksOff
+			? await this.buildTaskIdentityIndex(snapshot.activeTasks, snapshot.archivedTasks, [], null)
+			: snapshot.identityIndex;
+		const target = {
+			...this.editTarget(visibleIndex, task, requestedId),
+			visibleIndex,
+			snapshot,
+		};
+		// With branch checks on, `visible` already has the holder on any branch.
+		if (!branchChecksOff || !assigns) return target;
+		const resolution = snapshot.identityIndex?.resolveHolder(target.visible);
+		if (resolution?.status === "ambiguous") throw new AmbiguousTaskIdError(task.id, resolution.candidates);
+		if (resolution?.status !== "found") throw new TaskChangedError(task.id);
+		return { ...target, visible: resolution.task };
+	}
+
 	async updateTaskFromInput(
 		taskId: string,
 		input: TaskUpdateInput,
@@ -3441,13 +3509,12 @@ export class Core {
 		if (!selection) throw new Error(`Task not found: ${target}`);
 		const config = await this.fs.loadConfig();
 		const { task, requestedId: taskId, verifyCheckout } = selection;
-		const verifyAssigneeFor = input.assignee !== undefined ? task.id : undefined;
 		if (input.status?.trim().toLowerCase() === "draft") {
 			return this.demoteTaskWithUpdates(selection, input, autoCommit);
 		}
 		const changesLinks = editsTaskLinks(input);
 		const shared =
-			verifyAssigneeFor ||
+			input.assignee !== undefined ||
 			input.takeOver !== undefined ||
 			input.status !== undefined ||
 			input.labels !== undefined ||
@@ -3455,13 +3522,8 @@ export class Core {
 			input.removeLabels?.length;
 		const edit = (project: string) =>
 			this.fs.withTaskLock(task, async () => {
-				const snapshot = await this.loadTasksWithStableBranchSnapshot({
-					scan: await this.recheckSelection(selection),
-					forMutation: true,
-					verifyAssigneeFor,
-					verifyDependencies: changesLinks,
-				});
-				const { original, visible } = this.editTarget(snapshot.identityIndex, task, taskId);
+				const scan = await this.recheckSelection(selection);
+				const { original, visible, visibleIndex, snapshot } = await this.loadTaskForEdit(task, input, scan, taskId);
 				checkAssignment(project, visible, input);
 				const current = structuredClone(original);
 				const { mutated, input: effective } = await this.applyTaskUpdateInput(
@@ -3479,7 +3541,7 @@ export class Core {
 				if (!mutated && !input.takeOver && !changesVisibleField(current, visible, effective)) return visible;
 				await verifyCheckout();
 				await this.saveLockedTask(current, autoCommit, { original, visible, input: effective });
-				return this.publishSavedTask(current, snapshot.identityIndex);
+				return this.publishSavedTask(current, visibleIndex);
 			});
 		const run = () => (shared ? this.fs.withSharedTaskLocks([task.id], edit) : edit(this.fs.backlogDir));
 		return {
@@ -3530,12 +3592,26 @@ export class Core {
 				// minting a second spelling of the same numeric id.
 				current.task.id = reference.canonicalId;
 
-				const { mutated } = await this.applyTaskUpdateInput(current.task, input, async (status) => {
-					if (status.trim().toLowerCase() !== "draft") {
-						throw new Error("Drafts must use status Draft.");
-					}
-					return "Draft";
-				});
+				// Without a snapshot, the check of the dependencies reads all branches itself. So every edit that names
+				// dependencies needs one, also when it only removes an entry.
+				const namesDependencies = input.dependencies?.length || input.addDependencies?.length;
+				const snapshot = namesDependencies
+					? await this.loadTasksWithStableBranchSnapshot({
+							forMutation: true,
+							verifyDependencies: addsDependencies(input, current.task.dependencies),
+						})
+					: undefined;
+				const { mutated } = await this.applyTaskUpdateInput(
+					current.task,
+					input,
+					async (status) => {
+						if (status.trim().toLowerCase() !== "draft") {
+							throw new Error("Drafts must use status Draft.");
+						}
+						return "Draft";
+					},
+					{ snapshot },
+				);
 
 				if (!mutated) {
 					return current.task;
@@ -3637,13 +3713,7 @@ export class Core {
 			return await this.withVacatedIdCleanup(
 				{ kind: "task", task },
 				async (cleanup, project, scan) => {
-					const snapshot = await this.loadTasksWithStableBranchSnapshot({
-						scan,
-						forMutation: true,
-						verifyAssigneeFor: input?.assignee !== undefined ? task.id : undefined,
-						verifyDependencies: input && editsTaskLinks(input),
-					});
-					const { original, visible } = this.editTarget(snapshot.identityIndex, task, taskId);
+					const { original, visible, snapshot } = await this.loadTaskForEdit(task, input ?? {}, scan, taskId);
 					const current = structuredClone(original);
 					if (input) {
 						checkAssignment(project, visible, input);
@@ -3665,8 +3735,7 @@ export class Core {
 						...(input ? { status: "Draft", updatedDate: formatUtcTimestamp() } : {}),
 					};
 					if (draft.dependencies.length) {
-						const graph =
-							input && editsTaskLinks(input) ? snapshot : await this.readDependencySnapshot({ workingCopy: snapshot });
+						const graph = await this.readDependencySnapshot({ workingCopy: snapshot });
 						await validateDependencies(draft.dependencies, this, draft, graph);
 					}
 					normalizeAssignee(draft);
@@ -6222,17 +6291,19 @@ export class Core {
 				// Only a check: the file keeps the milestone as typed.
 				if (next.milestone !== previous.milestone) await this.normalizeMilestone(next.milestone);
 				const dependenciesChanged = JSON.stringify(previous.dependencies) !== JSON.stringify(next.dependencies);
+				if (dependenciesChanged) input.dependencies = next.dependencies;
 				const save = async () => {
 					const config = await this.fs.loadConfig();
 					await this.refreshRemoteRefsForTaskRead(config, this.git, { force: !!input.assignee });
 					const apply = () =>
 						this.fs.withSharedTaskLocks([next.id], (project) =>
 							this.fs.withTaskLock(editableTask, async () => {
-								const snapshot = await this.loadTasksWithStableBranchSnapshot({
-									forMutation: true,
-									verifyAssigneeFor: input.assignee ? next.id : undefined,
-								});
-								const { original, visible } = this.editTarget(snapshot.identityIndex, editableTask);
+								const scan = { workingCopy: await this.fs.readWorkingCopyTaskLists() };
+								const { original, visible, visibleIndex, snapshot } = await this.loadTaskForEdit(
+									editableTask,
+									input,
+									scan,
+								);
 								assertTaskRevision(original, previous.revision);
 								checkAssignment(project, visible, input);
 								if (input.status !== undefined) {
@@ -6243,7 +6314,7 @@ export class Core {
 										{ original, visible },
 									);
 								}
-								if (dependenciesChanged) await validateDependencies(next.dependencies ?? [], this, next);
+								if (dependenciesChanged) await validateDependencies(next.dependencies ?? [], this, next, snapshot);
 								const bases = await this.taskWriteBases([original]);
 								recordFieldChanges(bases.get(original) ?? original, next, visible, input);
 								// Keep both entries where an ordinary save writes them, so the next save does not move them.
@@ -6255,7 +6326,7 @@ export class Core {
 								const updated = { ...normalizeTaskIdentity(parseTask(stamped)), filePath };
 								await verifyCheckout();
 								await this.fs.writeRecordIfUnchanged(filePath, before, stamped, next.id);
-								return this.publishSavedTask(updated, snapshot.identityIndex);
+								return this.publishSavedTask(updated, visibleIndex);
 							}),
 						);
 					return dependenciesChanged ? this.fs.withDependencyLock(apply) : apply();
@@ -6509,7 +6580,11 @@ export class Core {
 		if (shouldLoadBranches) {
 			progressCallback?.(getTaskLoadingMessage(config));
 			backlogDir = filesystem.backlogDirName;
-			const branchLoad = await branchTaskLoader
+			// A loader for one task must not share the cache of the loader for all tasks.
+			const loader = options.limitBranchesToTask
+				? new BranchTaskLoader(git, options.limitBranchesToTask)
+				: branchTaskLoader;
+			const branchLoad = await loader
 				.load(snapshotBefore.branchTips, config, backlogDir, progressCallback)
 				.catch((error) => {
 					if (error instanceof WorktreeChangedError && Date.now() < worktreeDeadline) return null;

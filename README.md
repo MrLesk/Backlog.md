@@ -284,7 +284,7 @@ The CLI, TUI, and Web UI read the same records across branches and linked Git wo
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `checkActiveBranches` | `true` | Include local branches and uncommitted changes from linked Git worktrees. Set to `false` to read only the current checkout. |
+| `checkActiveBranches` | `true` | Include local branches and uncommitted changes from linked Git worktrees. Set to `false` to show only the current checkout. A few edits [still check other local branches](CLI-INSTRUCTIONS.md#branch-visibility-and-concurrent-edits). |
 | `activeBranchDays` | `0` | Include all branch tips. A positive number limits older branches while keeping open worktrees visible. |
 | `remoteOperations` | `true` | Include fetched `origin` branches when branch checks are on. Set to `false` for strictly local operation. |
 

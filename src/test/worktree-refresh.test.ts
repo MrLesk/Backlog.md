@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { loadTaskDetail, loadTaskListItems } from "../core/task-detail.ts";
+import { TaskAssignmentConflict } from "../core/task-fields.ts";
 import { readProjectTaskList } from "../core/workspace.ts";
 import type { Task } from "../types/index.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup, waitUntil } from "./test-utils.ts";
@@ -107,13 +108,13 @@ describe("worktree task refresh", () => {
 			expect(await readFile(`${core.fs.docsDir}/local.md`, "utf8")).toContain(core.fs.rootDir);
 	});
 
-	async function setupPair() {
+	async function setupPair(checkActiveBranches = true) {
 		const main = new Core(TEST_DIR);
 		mainCore = main;
 		await initializeTestProject(main, "Concurrent checkouts", true);
 		const config = await main.fs.loadConfig();
 		if (!config) throw new Error("Missing configuration");
-		await main.fs.saveConfig({ ...config, checkActiveBranches: true, remoteOperations: false });
+		await main.fs.saveConfig({ ...config, checkActiveBranches, remoteOperations: false });
 		await main.createTaskFromInput({ title: "A" }, false);
 		await main.createTaskFromInput({ title: "B" }, false);
 		await $`git add backlog`.cwd(TEST_DIR).quiet();
@@ -429,11 +430,145 @@ describe("worktree task refresh", () => {
 		expect((await readProjectTaskList(main)).tasks.find((task) => task.id === "TASK-2")?.isReady).toBe(true);
 	});
 
-	it("catches a dependency cycle split across linked checkouts after the first writer releases the lock", async () => {
-		const { main, sibling } = await setupPair();
+	it.each([true, false])(
+		"catches a dependency cycle split across linked checkouts after the first writer releases the lock (branch checks: %s)",
+		async (checkActiveBranches) => {
+			const { main, sibling } = await setupPair(checkActiveBranches);
+			await main.updateTaskFromInput("1", { addDependencies: ["TASK-2"] }, false);
+			const dependencies = ["TASK-1"];
+			for (const input of [{ dependencies }, { dependencies, assignee: ["@me"] }]) {
+				await expect(sibling.updateTaskFromInput("2", input, false)).rejects.toThrow("cycle");
+			}
+			expect((await sibling.fs.loadTask("2"))?.dependencies).toEqual([]);
+
+			// TASK-1 depends on TASK-2. As a draft it would get the ID of a draft that TASK-2 needs in the other checkout.
+			const { task: draft } = await sibling.createTaskFromInput({ title: "C", status: "Draft" }, false);
+			await sibling.updateTaskFromInput("2", { dependencies: [draft.id] }, false);
+			await expect(main.updateTaskFromInput("1", { status: "Draft" }, false)).rejects.toThrow("cycle");
+		},
+	);
+
+	it("changes the links of a task that has different text on another branch when branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		await main.createTaskFromInput({ title: "C" }, false);
+		const elsewhere = { description: "Sibling text", labels: ["sibling"], status: "Done" };
+		await sibling.updateTaskFromInput("1", elsewhere, false);
+		const here = { title: "A", description: "", labels: [], status: "To Do" };
+
+		const dependencies = ["TASK-2", "TASK-3"];
+		const linked = await main.updateTaskFromInput("1", { addDependencies: dependencies }, false);
+		expect(linked).toMatchObject({ ...here, dependencies });
+
+		const branches = spyOn(main.git, "listRecentBranchTips");
+		const references = ["https://example.com/design"];
+		const referenced = await main.updateTaskFromInput("1", { addReferences: references }, false);
+		expect(referenced).toMatchObject({ ...here, dependencies, references });
+		// The browser sends the whole list when it removes one dependency.
+		const shortened = await main.updateTaskFromInput("1", { dependencies: ["TASK-2"] }, false);
+		expect(shortened).toMatchObject({ ...here, dependencies: ["TASK-2"], references });
+		const demotion = { removeDependencies: ["TASK-2"], status: "Draft" };
+		const draft = await main.updateTaskFromInput("1", demotion, false);
+		expect(draft).toMatchObject({ ...here, status: "Draft", dependencies: [], references });
+		expect(branches).not.toHaveBeenCalled();
+	});
+
+	it("reads other branches in the terminal editor just for a new dependency or assignment when branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		await main.createTaskFromInput({ title: "C" }, false);
+		await main.updateTaskFromInput("1", { dependencies: ["TASK-2", "TASK-3"] }, false);
+		const prompts: string[] = [];
+		const edit = (before: string, after: string) => {
+			main.openEditor = async (path) => {
+				await writeFile(path, (await readFile(path, "utf8")).replace(before, after));
+				return true;
+			};
+			return main.editTaskInTui("1", undefined, undefined, async (prompt) => {
+				prompts.push(prompt);
+				return true;
+			});
+		};
+		const branches = spyOn(main.git, "listRecentBranchTips");
+		expect((await edit("  - TASK-2\n", "")).task?.dependencies).toEqual(["TASK-3"]);
+		expect(branches).not.toHaveBeenCalled();
+
+		await sibling.updateTaskFromInput("2", { addDependencies: ["TASK-1"] }, false);
+		const refused = await edit("  - TASK-3\n", "  - TASK-3\n  - TASK-2\n");
+		if (refused.recoveryPath) await rm(dirname(refused.recoveryPath), { recursive: true, force: true });
+		expect(refused.error).toContain("cycle");
+		expect((await main.fs.loadTask("1"))?.dependencies).toEqual(["TASK-3"]);
+
+		await sibling.updateTaskFromInput("1", { assignee: ["@owner"], title: "A of the owner" }, false);
+		const taken = await edit("assignee: []", "assignee: ['@me']");
+		expect(prompts).toEqual([expect.stringContaining("@owner")]);
+		expect(taken.task).toMatchObject({ title: "A", assignee: ["@me"] });
+	});
+
+	it("saves a new dependency when another read ends during its check and branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		await main.createTaskFromInput({ title: "C" }, false);
+		const commitThere = async (description: string) => {
+			await sibling.updateTaskFromInput("2", { description }, false);
+			await $`git commit -am ${description}`.cwd(WORKTREE_DIR).quiet();
+		};
+		await commitThere("First text");
 		await main.updateTaskFromInput("1", { addDependencies: ["TASK-2"] }, false);
-		await expect(sibling.updateTaskFromInput("2", { dependencies: ["TASK-1"] }, false)).rejects.toThrow("cycle");
-		expect((await sibling.fs.loadTask("2"))?.dependencies).toEqual([]);
+
+		// The next check has the first text in its cache and waits for the second one. Meanwhile this program reads its own
+		// tasks, as a browser server does.
+		await commitThere("Second text");
+		const readBlobs = main.git.readBlobs.bind(main.git);
+		main.git.readBlobs = async (keys) => {
+			await main.loadTasks();
+			return readBlobs(keys);
+		};
+		const saved = await main.updateTaskFromInput("1", { addDependencies: ["TASK-3"] }, false);
+		expect(saved.dependencies).toEqual(["TASK-2", "TASK-3"]);
+	});
+
+	it("does not read remote branches for a check while another read runs and branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		const config = await main.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await main.fs.saveConfig({ ...config, remoteOperations: true });
+		for (const title of ["First", "Second"]) await main.createDecisionFromInput({ title }, false);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m decisions`.cwd(TEST_DIR).quiet();
+		await $`git merge --ff-only main`.cwd(WORKTREE_DIR).quiet();
+		// Only a fetched branch of another clone has a holder for TASK-1 and a newer text of the first decision.
+		await sibling.updateTaskFromInput("1", { assignee: ["@remote"] }, false);
+		await sibling.updateDecisionFromInput("1", { context: "Changed in another clone" }, false);
+		await $`git commit -am "Work in another clone"`.cwd(WORKTREE_DIR).quiet();
+		await $`git update-ref refs/remotes/origin/work HEAD`.cwd(WORKTREE_DIR).quiet();
+		await $`git reset --hard HEAD~1`.cwd(WORKTREE_DIR).quiet();
+
+		// Each time before a check lists the branches, this program reads its own tasks, as a browser server does.
+		const repositoryRoot = main.git.getRepositoryRoot.bind(main.git);
+		let reading = false;
+		main.git.getRepositoryRoot = async () => {
+			if (!reading) {
+				reading = true;
+				await main.loadTasks();
+				reading = false;
+			}
+			return repositoryRoot();
+		};
+		expect((await main.updateTaskFromInput("1", { assignee: ["@me"] }, false)).assignee).toEqual(["@me"]);
+		await main.updateDecisionFromInput("1", { supersededBy: "decision-2" }, false);
+		expect((await main.getStoredDecision("1"))?.supersededBy).toBe("decision-2");
+	});
+
+	it("reads other branches in a draft edit just for a new dependency when branch checks are off", async () => {
+		const { main } = await setupPair(false);
+		const dependencies = ["TASK-1", "TASK-2"];
+		const { task } = await main.createTaskFromInput({ title: "C", status: "Draft", dependencies }, false);
+		const branches = spyOn(main.git, "listRecentBranchTips");
+		// The browser sends the whole list when it removes one dependency.
+		const shortened = await main.editTaskOrDraft(task.id, { dependencies: ["TASK-1"] }, false);
+		expect(shortened.task.dependencies).toEqual(["TASK-1"]);
+		expect(branches).not.toHaveBeenCalled();
+
+		await main.editTaskOrDraft(task.id, { dependencies }, false);
+		expect(branches).toHaveBeenCalled();
 	});
 
 	it("does not allow two local checkouts to make a cycle of replacement decisions", async () => {
@@ -533,6 +668,103 @@ describe("worktree task refresh", () => {
 		await expect(take(mainCore, "@third", revision)).rejects.toThrow("@second");
 		expect((await featureCore.getTask("1"))?.assignee).toEqual(["@second"]);
 		await expect(loser.updateTaskFromInput("1", { assignee: [] }, false)).rejects.toThrow("--take-over");
+	});
+
+	it("protects claims on other branches and takes them over in this checkout's text when branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		const owner = ["@owner"];
+		// TASK-2 is claimed on a branch without a checkout, TASK-1 in an uncommitted file of the linked checkout.
+		await $`git switch -c claims`.cwd(WORKTREE_DIR).quiet();
+		await sibling.updateTaskFromInput("2", { assignee: owner, title: "B of the owner" }, false);
+		await $`git add backlog`.cwd(WORKTREE_DIR).quiet();
+		await $`git commit -m claim`.cwd(WORKTREE_DIR).quiet();
+		await $`git switch secondary`.cwd(WORKTREE_DIR).quiet();
+		// The clock of this owner is an hour ahead.
+		setSystemTime(new Date(Date.now() + 3_600_000));
+		try {
+			await sibling.updateTaskFromInput("1", { assignee: owner, title: "A of the owner" }, false);
+		} finally {
+			setSystemTime();
+		}
+
+		const takeOver = async (id: string) => {
+			const refused = await main.updateTaskFromInput(id, { assignee: ["@me"] }, false).catch((error) => error);
+			if (!(refused instanceof TaskAssignmentConflict)) throw refused;
+			return main.updateTaskFromInput(id, { assignee: ["@me"], takeOver: refused.revision }, false);
+		};
+		const demotion = { assignee: ["@me"], status: "Draft" };
+		await expect(main.updateTaskFromInput("1", demotion, false)).rejects.toThrow("@owner");
+		expect(await takeOver("1")).toMatchObject({ title: "A", assignee: ["@me"] });
+		expect(await takeOver("2")).toMatchObject({ title: "B", assignee: ["@me"] });
+		await expect(sibling.updateTaskFromInput("1", { assignee: owner }, false)).rejects.toThrow("@me");
+	});
+
+	it("reads only the copies of the assigned task when branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		for (const id of ["1", "2"]) await sibling.updateTaskFromInput(id, { description: "Sibling text" }, false);
+		await sibling.updateTaskFromInput("1", { dependencies: ["TASK-2"] }, false);
+		// The other branch writes the number of the assigned task with more digits.
+		await $`git mv "task-1 - A.md" "task-001 - A.md"`.cwd(sibling.fs.tasksDir).quiet();
+		await $`git commit -am "Both tasks"`.cwd(WORKTREE_DIR).quiet();
+		// The other task has an uncommitted change that cannot be read, because a folder replaces its file.
+		const unreadable = join(sibling.fs.tasksDir, "task-2 - B.md");
+		await rm(unreadable);
+		await mkdir(unreadable);
+
+		const contents: string[] = [];
+		const readBlobs = main.git.readBlobs.bind(main.git);
+		main.git.readBlobs = async (keys) => {
+			const files = await readBlobs(keys);
+			contents.push(...files.values());
+			return files;
+		};
+		expect((await main.updateTaskFromInput("1", { assignee: ["@me"] }, false)).assignee).toEqual(["@me"]);
+		expect(contents.filter((content) => content.includes("Sibling text"))).toHaveLength(1);
+		expect(contents.filter((content) => content.includes("id: TASK-2"))).toEqual([]);
+	});
+
+	it("protects a claim on a task whose file name has another ID when branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		await $`git mv "task-1 - A.md" "task-7 - A.md"`.cwd(main.fs.tasksDir).quiet();
+		await $`git commit -m "Rename by hand"`.cwd(TEST_DIR).quiet();
+		await $`git merge --ff-only main`.cwd(WORKTREE_DIR).quiet();
+		await sibling.updateTaskFromInput("1", { assignee: ["@owner"] }, false);
+		await expect(main.updateTaskFromInput("1", { assignee: ["@me"] }, false)).rejects.toThrow("@owner");
+	});
+
+	it("refuses an assignment when a held file on another branch may be a copy of the task and branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		// Older versions stored a creation date without a time.
+		const oldFile = join(sibling.fs.tasksDir, "task-2 - B.md");
+		const oldText = (await readFile(oldFile, "utf8")).replace(/^created_date: .*$/m, "created_date: '2025-06-08'");
+		await writeFile(oldFile, oldText);
+		for (const id of ["1", "2"]) {
+			await sibling.updateTaskFromInput(id, { assignee: ["@owner"], title: "New title" }, false);
+		}
+		// A merge can keep the old file of a task next to the renamed one.
+		await $`git checkout -- "task-1 - A.md"`.cwd(sibling.fs.tasksDir).quiet();
+
+		const assign = async (id: string) => await main.updateTaskFromInput(id, { assignee: ["@me"] }, false);
+		for (const id of ["1", "2"]) await expect(assign(id)).rejects.toThrow(`TASK-${id} is ambiguous`);
+
+		// Files that nobody holds do not stop an assignment.
+		for (const name of ["task-1 - New-title.md", "task-2 - New-title.md"]) {
+			const file = join(sibling.fs.tasksDir, name);
+			await writeFile(file, (await readFile(file, "utf8")).replace(/^assignee:\n {2}- .*$/m, "assignee: []"));
+		}
+		for (const id of ["1", "2"]) expect((await assign(id)).assignee).toEqual(["@me"]);
+	});
+
+	it("edits a task when another branch created its own task with the same ID and branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		await main.createTaskFromInput({ title: "Created here" }, false);
+		await writeFile(
+			join(sibling.fs.tasksDir, "task-3 - Created-there.md"),
+			"---\nid: TASK-3\ntitle: Created there\nstatus: To Do\nassignee: ['@other']\ncreated_date: '2025-08-09 10:11'\n---\n",
+		);
+		await main.updateTaskFromInput("3", { assignee: ["@me"] }, false);
+		const saved = await main.updateTaskFromInput("3", { addDependencies: ["TASK-1"] }, false);
+		expect(saved).toMatchObject({ title: "Created here", assignee: ["@me"], dependencies: ["TASK-1"] });
 	});
 
 	it("refreshes tasks committed in another worktree after startup when active branch checks are enabled", async () => {

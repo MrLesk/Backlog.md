@@ -6,7 +6,7 @@ import type { BacklogConfig, SourceDependency, Task } from "../types/index.ts";
 import { extractAnyPrefix } from "../utils/prefix-config.ts";
 import { canonicalTaskId, extractTaskIdFromFilename, normalizeTaskIdentity } from "../utils/task-path.ts";
 import { taskHistory } from "./task-fields.ts";
-import type { TaskDirectoryType, TaskIdentityRecord } from "./task-identity-index.ts";
+import { filenameHasId, type TaskDirectoryType, type TaskIdentityRecord } from "./task-identity-index.ts";
 
 export interface BranchTaskStateEntry extends Omit<TaskIdentityRecord, "workingCopy"> {
 	/** The immutable blob was read but could not be parsed as a task. */
@@ -69,8 +69,10 @@ export function taskFolders(backlogDir: string): string[] {
 export class BranchTaskLoader {
 	private readonly records: GitRecordReader;
 	private parsed = new Map<string, Task | null>();
-	constructor(git: GitOperations) {
-		this.records = new GitRecordReader(git);
+
+	/** With `onlyTaskId`, the loader reads just the copies of that task. It finds them by the ID in the file name. */
+	constructor(git: GitOperations, onlyTaskId?: string) {
+		this.records = new GitRecordReader(git, onlyTaskId ? (path) => filenameHasId(path, onlyTaskId) : undefined);
 	}
 
 	clear(): void {
