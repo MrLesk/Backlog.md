@@ -1098,7 +1098,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 					<RecordBacklinksSection referencedBy={{
 						tasks: [],
 						documents: [{ id: "ops::doc-1", selector: "ops::doc-1", title: "Notes" }],
-						decisions: [],
+						decisions: [{ id: "ops::decision-2", title: "Rules", status: "accepted" }],
 					}} />
 				</BrowserAccessProvider>
 			</WorkspaceProvider>,
@@ -1112,6 +1112,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		}
 		expect(destination(".::doc-2")).toBe("/workspace/documentation/2");
 		expect(destination("ops::doc-1")).toBe("/projects/ops/documentation/1/notes");
+		expect(destination("ops::decision-2")).toBe("/projects/ops/decisions/2/rules");
 	});
 
 	it("surfaces governing decisions and supersession warnings with active successor link on TaskDetails", async () => {

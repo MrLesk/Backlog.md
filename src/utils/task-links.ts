@@ -51,8 +51,9 @@ export interface LinkedContentRecord {
 	kind: "document" | "decision";
 	/**
 	 * The name of its project in links, such as `web` in `web::doc-1`, or `.` for the workspace root. Undefined when the
-	 * project has no such name: it was opened on its own, or the name belongs to another project (see
-	 * `findProjectByLinkName`). Then only entries of its own project can name the record, without a project in front.
+	 * project has no such name: the name belongs to another project (see `findProjectByLinkName`), or the project was
+	 * opened on its own and has no projects. Then only entries of its own project can name the record, without a project
+	 * in front.
 	 */
 	linkName: string | undefined;
 	id: string;

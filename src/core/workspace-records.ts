@@ -20,8 +20,9 @@ export async function openWorkspaceRecords(rootOrConfigPath: string): Promise<Co
  * The project that a record moves to or from. A move stores the name of the project in the record and in the links to
  * it. So a project is refused while this name belongs to another project, before the move changes anything.
  *
- * `selector` is what the user typed after `--project`. The browser sends the ID of an open project instead, and an
- * earlier project that cannot be read can have the same ID. So it also gives `expectedPath`, the folder it has open.
+ * `selector` is what the user typed after `--project`. A demote without it uses the `source_project` of the record.
+ * The browser sends the ID of an open project instead, and an earlier project that cannot be read can have the same ID.
+ * So it also gives `expectedPath`, the folder it has open.
  */
 function requireProjectForMove(
 	projects: WorkspaceProject[],

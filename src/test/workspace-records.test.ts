@@ -424,10 +424,13 @@ describe("workspace-owned records", () => {
 		it("does not take the answer to a question of the missing project for an answer of the later one", async () => {
 			const workspace = await openWorkspaceRecords(folder);
 			const decision = await workspace.createDecisionFromInput({ title: "Use UTC" });
+			const later = new Core(project.fs.rootDir, { workspaceRoot: folder });
+			// This decision does not answer any question yet.
+			expect(await later.getAnswerDecision(".::decision-1")).toBeNull();
+
 			const path = workspace.fs.contentRecordFilePath("decision", decision);
 			const header = "---\nsource_question: api::TASK-1#q1\n";
 			await writeFile(path, (await readFile(path, "utf8")).replace("---\n", header));
-			const later = new Core(project.fs.rootDir, { workspaceRoot: folder });
 			expect(await later.getAnswerDecision(".::decision-1")).toBeNull();
 
 			await writeFile(join(folder, "backlog.config.yml"), "projects:\n  - ../api\n");

@@ -889,8 +889,9 @@ export interface RecordProject {
 	/** Unique among the readable projects. Messages, reports and page addresses use it. */
 	id: string;
 	/**
-	 * The name of the project in links, such as `web` in `web::doc-1`. This is the ID, except while the name belongs to
-	 * another project (see {@link findProjectByLinkName}). Then it is undefined, and no other project can link here.
+	 * The name of the project in links to its documents and decisions, such as `web` in `web::doc-1`. This is the ID,
+	 * except while the name belongs to another project (see {@link findProjectByLinkName}). Then it is undefined, and
+	 * other projects cannot link to these records.
 	 */
 	linkName: string | undefined;
 	path: string;
@@ -942,6 +943,7 @@ export class Core {
 		options?: {
 			enableWatchers?: boolean;
 			workspaceRecordsDirectory?: string;
+			/** The workspace that says which project a name in a link means, such as `web` in `web::doc-1`. */
 			workspaceRoot?: string;
 			mountedProject?: (id: string) => Core | undefined;
 		},
@@ -2264,8 +2266,9 @@ export class Core {
 	}
 
 	/**
-	 * The workspace of this project. Undefined when the project was opened on its own, or when the workspace does not
-	 * list it any more. Only configured projects are in it, so a name in Markdown never becomes a filesystem path.
+	 * The workspace of this project. Undefined when the workspace does not list the project any more, or when the project
+	 * was opened on its own. A project that was opened on its own but has projects is the root `.` of its own workspace.
+	 * Only configured projects are in the workspace, so a name in Markdown never becomes a filesystem path.
 	 */
 	async recordWorkspace(): Promise<RecordWorkspace | undefined> {
 		if (!this.workspaceRoot && !(await this.fs.loadConfig())?.projects?.length) return;
