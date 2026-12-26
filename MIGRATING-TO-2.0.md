@@ -144,7 +144,9 @@ Replace `Done` with the last status in your project. You can also use `backlog c
 
 ### JSON output
 
-Read the `schemaVersion` and `kind` fields before consuming a result. In schema 2, `backlog task list --json` returns an object with a `tasks` array. Read `labels` on tasks and documents. With `backlog task list --json --watch`, each update replaces the full result. Upgrade messages go to standard error so programs can parse standard output directly.
+Read the `schemaVersion` and `kind` fields before consuming a result. In schemas 2 and 3, `backlog task list --json` returns an object with a `tasks` array. Read `labels` on tasks and documents. With `backlog task list --json --watch`, each update replaces the full result. Upgrade messages go to standard error so programs can parse standard output directly.
+
+In schema 3, `backlog task view BACK-42 --json` returns `task.questions[].answers` in place of `task.questions[].answer`. Each question has an array of replies in order. An empty array means the question is open.
 
 ### YAML headers
 
