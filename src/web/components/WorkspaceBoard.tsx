@@ -1,10 +1,13 @@
-import { useMemo } from "react";
+import { type DragEvent, useMemo, useState } from "react";
+import { needsCompletionOverride } from "../../core/task-completion";
 import { mergeWorkspaceBoardColumns } from "../../core/workspace-board";
 import { buildWorkspaceMilestoneLanes, groupByMilestoneLane } from "../../core/workspace-milestone-lanes";
 import type { Task } from "../../types";
 import { createTaskHierarchy } from "../../utils/task-subtasks";
-import { BrowserAccessProvider } from "../contexts/BrowserAccessContext";
+import { BrowserAccessProvider, useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
+import { useWorkspace } from "../contexts/WorkspaceContext";
+import type { ApiClient } from "../lib/api";
 import { DEFAULT_LANE_KEY, type LaneMode, sortTasksForStatus } from "../lib/lanes";
 import { type SubtaskLevels, type TaskNesting, useSubtaskLevelsByProject } from "../lib/task-nesting";
 import { useMilestoneLanes } from "../lib/use-milestone-lanes";
@@ -47,7 +50,7 @@ interface BoardProject {
 
 /**
  * The Board layout of All tasks: the tasks of several projects in shared status columns, optionally in milestone lanes.
- * It only shows tasks; Board is the board of one project, where cards can be moved.
+ * A drop changes only the status of the card in its own project and lane.
  */
 export default function WorkspaceBoard({
 	projects,
@@ -62,6 +65,11 @@ export default function WorkspaceBoard({
 }: WorkspaceBoardProps) {
 	const { t } = useI18n();
 	const subtaskLevelsOf = useSubtaskLevelsByProject();
+
+	const workspace = useWorkspace();
+	const [dragged, setDragged] = useState<{ project: BoardProject; task: Task; lane: string; client: ApiClient } | null>(null);
+	const [dragOverColumn, setDragOverColumn] = useState<number | null>(null);
+	const [moveError, setMoveError] = useState<string | null>(null);
 
 	const boardProjects = projects.flatMap((project): BoardProject[] => {
 		const { overview, allTasks, priorities } = project;
@@ -103,6 +111,50 @@ export default function WorkspaceBoard({
 	}, [laneMode, visibleRows, milestones]);
 	const shownLanes = useMilestoneLanes(lanes, visibleTasksByLane, filterKey, focusMilestone);
 
+	const endDrag = () => {
+		setDragged(null);
+		setDragOverColumn(null);
+	};
+
+	const moveTask = async (targetStatus: string) => {
+		if (!dragged) return;
+		const { project, task, client } = dragged;
+		const force = needsCompletionOverride(task, targetStatus, project.statuses, task.status);
+		if (force && !window.confirm(t("taskDetails.confirmIncomplete"))) return;
+		setMoveError(null);
+		try {
+			// All tasks only reads its projects, so a project has to be opened before it is changed.
+			await client.openProject();
+			const { failures } = await client.moveTasks({ taskIds: [task.id], targetStatus, ...(force && { force }) });
+			if (failures[0]) setMoveError(`${project.name} ${task.id}: ${failures[0].reason}`);
+			workspace?.refreshAll();
+		} catch (error) {
+			setMoveError(error instanceof Error ? error.message : t("board.failedToMove"));
+		}
+	};
+
+	/** The drop handlers of a column for the dragged card, or none when the card cannot move there. */
+	const dropEventsOf = (laneKey: string, column: number) => {
+		if (!dragged || dragged.lane !== laneKey) return undefined;
+		const { project, task } = dragged;
+		const targetStatus = columns.statusIn(column, project.statuses);
+		if (targetStatus === null || columns.columnOf(task.status, project.statuses) === column) return undefined;
+		return {
+			onDragOver: (event: DragEvent) => {
+				event.preventDefault();
+				setDragOverColumn(column);
+			},
+			onDragLeave: (event: DragEvent) => {
+				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOverColumn(null);
+			},
+			onDrop: (event: DragEvent) => {
+				event.preventDefault();
+				endDrag();
+				void moveTask(targetStatus);
+			},
+		};
+	};
+
 	const renderColumns = (laneKey: string, stackOnMobile = false) => (
 		<BoardColumnGrid stackOnMobile={stackOnMobile}>
 			{columns.titles.map((title, column) => {
@@ -121,12 +173,21 @@ export default function WorkspaceBoard({
 						columnTitles={columns.titles}
 						count={count}
 						headerOnlyOnMobile={headerOnlyOnMobile}
+						dropEvents={dropEventsOf(laneKey, column)}
+						isDropTarget={dragged?.lane === laneKey && dragOverColumn === column}
+						isDimmed={dragged !== null && (dragged.lane !== laneKey || columns.statusIn(column, dragged.project.statuses) === null)}
 					>
 						<div className={`space-y-2 ${headerOnlyOnMobile ? "max-sm:hidden" : ""}`}>
 							{cardGroups.map(({ project, tasks }) => (
 								// Two projects can use the same task ID. The links of the cards take their project from this provider.
 								<BrowserAccessProvider key={project.id} projectId={project.id}>
-									<ProjectCards project={project} tasks={tasks} subtaskLevels={subtaskLevelsOf(project.id)} />
+									<ProjectCards
+										project={project}
+										tasks={tasks}
+										subtaskLevels={subtaskLevelsOf(project.id)}
+										onDragStart={(task, client) => setDragged({ project, task, lane: laneKey, client })}
+										onDragEnd={endDrag}
+									/>
 								</BrowserAccessProvider>
 							))}
 							{count === 0 && <EmptyColumnText>{t("board.emptyColumn")}</EmptyColumnText>}
@@ -137,14 +198,18 @@ export default function WorkspaceBoard({
 		</BoardColumnGrid>
 	);
 
-	if (laneMode === "none") return renderColumns(DEFAULT_LANE_KEY);
 	return (
-		<MilestoneLanes
-			lanes={shownLanes}
-			isFiltering={filterKey !== ""}
-			projectOf={({ milestone }) => milestones.find(({ reference }) => reference === milestone?.id)?.project}
-			renderColumns={(lane, stackOnMobile) => renderColumns(lane.key, stackOnMobile)}
-		/>
+		<>
+			{moveError && <div role="alert" className="mb-4 rounded-control bg-blocked-bg px-4 py-3 text-sm text-blocked">{moveError}</div>}
+			{laneMode === "none" ? renderColumns(DEFAULT_LANE_KEY) : (
+				<MilestoneLanes
+					lanes={shownLanes}
+					isFiltering={filterKey !== ""}
+					projectOf={({ milestone }) => milestones.find(({ reference }) => reference === milestone?.id)?.project}
+					renderColumns={(lane, stackOnMobile) => renderColumns(lane.key, stackOnMobile)}
+				/>
+			)}
+		</>
 	);
 }
 
@@ -163,11 +228,16 @@ function ProjectCards({
 	project,
 	tasks,
 	subtaskLevels,
+	onDragStart,
+	onDragEnd,
 }: {
 	project: BoardProject;
 	tasks: Task[];
 	subtaskLevels: SubtaskLevels;
+	onDragStart: (task: Task, client: ApiClient) => void;
+	onDragEnd: () => void;
 }) {
+	const { apiClient, canWrite } = useBrowserAccess();
 	const openTask = useOpenTask();
 	return tasks.map((task) => (
 		<TaskCard
@@ -175,6 +245,8 @@ function ProjectCards({
 			task={task}
 			project={project}
 			onOpenTask={openTask}
+			onDragStart={canWrite ? () => onDragStart(task, apiClient) : undefined}
+			onDragEnd={onDragEnd}
 			nesting={project.nesting}
 			statuses={project.statuses}
 			subtaskLevels={subtaskLevels}
