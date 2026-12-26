@@ -150,7 +150,7 @@ function taskFilename(path: string): string {
 	return toPosixPath(path).split("/").at(-1) ?? path;
 }
 
-export function filenameHasId(path: string, taskId: string): boolean {
+function filenameHasId(path: string, taskId: string): boolean {
 	const filenameId = extractTaskIdFromFilename(taskFilename(path));
 	return filenameId !== null && taskIdsEqual(filenameId, taskId);
 }

@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-26T01:32:20Z'
-updated_date: '2026-12-26T12:17:48Z'
+updated_date: '2026-12-26T12:59:39Z'
 field_updated_at:
   status: '2026-12-26T02:29:21.361Z'
-  content: '2026-12-26T12:17:48.092Z'
+  content: '2026-12-26T12:59:39.226Z'
 labels: []
 dependencies: []
 references:
@@ -84,7 +84,7 @@ The check for a new dependency can also fail for no reason. The first new depend
 `Core.loadTaskForEdit` in `src/core/backlog.ts` reads the task of an edit again under its lock. The edit command, the move to drafts and the terminal editor use it. With branch checks off it decides what to read from other local branches and linked worktrees:
 
 - Nothing, when the edit does not assign the task and names no new dependency.
-- Only the copies of this task, when the edit assigns it. The ID in the file name decides before any file content is read. If the name of the file in this checkout does not have the ID of the task, for example after a rename by hand, it reads all tasks.
+- Only the files that can be copies of this task, when the edit assigns it. `canBeCopyOf` in `src/core/task-loader.ts` has the rule: a file of another task in this checkout belongs to that task on every branch, so its content is not read. The ID in a file name does not decide, because a person can rename a file by hand.
 - All tasks, when the edit names a new dependency, because a cycle can go through any of them. The move to drafts checks every dependency that the task keeps, so it reads all tasks for this check itself.
 
 Everything else in the edit uses the text in this checkout. Other branches only say who holds the task and since when.
@@ -114,7 +114,7 @@ The browser sends the whole list when it removes one of several dependencies. Wi
 
 **Protection.** Checked with the built program in two worktrees: a task that is held in the other worktree is not taken without `--take-over`, a take over also counts in the other worktree, a held file that can be a copy stops the assignment, and a cycle through the other worktree is refused.
 
-**Tests.** `src/test/worktree-refresh.test.ts` has ten new tests. Nine of them fail on the old code. The other one passes there, because the old code read everything. It guards a claim on a task whose file name has another ID. The test for a cycle across worktrees now also runs with branch checks off and covers a move to drafts. It passes on the old code too and guards that check.
+**Tests.** `src/test/worktree-refresh.test.ts` has eleven new tests. Ten of them fail on the old code. The other one passes there, because the old code read everything. It guards a claim on a task whose file name has another ID. The test for a cycle across worktrees now also runs with branch checks off and covers a move to drafts. It passes on the old code too and guards that check.
 
 **Decisions**
 
@@ -130,14 +130,14 @@ The browser sends the whole list when it removes one of several dependencies. Wi
 - Adding a dependency, moving a task with dependencies to drafts or back and replacing a decision still read everything on the other local branches.
 - An assignment compares the file lists of all local branches, so its time still grows a little with their number.
 - Shortening a dependency list with another spelling of an ID still reads all branches, for example `--dep 3` or `--dep task-3` instead of `--dep TASK-3`. The result is correct, only slow.
-- An assignment does not find a copy that was renamed by hand only on the other branch, when its new file name does not have the ID of the task. The old code found it and stopped.
+- An assignment also reads the files that this checkout does not have, for example new tasks on other branches and old versions of tasks that were finished here since. With 1,400 tasks finished after 40 old branches started, it takes about as long as before.
 - When an assignment stops as ambiguous, the message names `backlog doctor`. With branch checks off, that command looks only at this checkout and finds nothing. The old code did the same.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-With branch checks off, changing references or removing a dependency now reads only this checkout. With 400 other branches this takes 0.03 seconds instead of 3.3. Assigning a task reads only the copies of that task on other local branches and worktrees, which takes 0.25 seconds instead of 3.3. Different text on another branch no longer refuses an edit or changes its result.
+With branch checks off, changing references or removing a dependency now reads only this checkout. With 400 other branches this takes 0.03 seconds instead of 3.3. Assigning a task reads only the files on other local branches and worktrees that can be copies of that task, which takes 0.25 seconds instead of 3.3. Different text on another branch no longer refuses an edit or changes its result.
 
 Backlog still finds a task that someone holds elsewhere and a dependency cycle that goes through another branch. If a held file elsewhere can be a copy of the task, but nothing proves it, the assignment stops and names the files.
 

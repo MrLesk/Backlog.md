@@ -1,12 +1,13 @@
+import { relative, sep } from "node:path";
 import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
 import type { GitBranchTip, GitOperations } from "../git/operations.ts";
 import { GitRecordReader, type RecordFile, RecordLocations } from "../git/record-reader.ts";
 import { parseTaskSummary } from "../markdown/parser.ts";
 import type { BacklogConfig, SourceDependency, Task } from "../types/index.ts";
 import { extractAnyPrefix } from "../utils/prefix-config.ts";
-import { canonicalTaskId, extractTaskIdFromFilename, normalizeTaskIdentity } from "../utils/task-path.ts";
+import { canonicalTaskId, extractTaskIdFromFilename, normalizeTaskIdentity, taskIdsEqual } from "../utils/task-path.ts";
 import { taskHistory } from "./task-fields.ts";
-import { filenameHasId, type TaskDirectoryType, type TaskIdentityRecord } from "./task-identity-index.ts";
+import type { TaskDirectoryType, TaskIdentityRecord } from "./task-identity-index.ts";
 
 export interface BranchTaskStateEntry extends Omit<TaskIdentityRecord, "workingCopy"> {
 	/** The immutable blob was read but could not be parsed as a task. */
@@ -65,14 +66,28 @@ export function taskFolders(backlogDir: string): string[] {
 	return STATE_DIRECTORIES.map(({ path }) => `${backlogDir}/${path}`);
 }
 
+/**
+ * Accepts the files on other branches that can be copies of one task.
+ *
+ * A file name is not enough to tell. A person can rename a file by hand, and then its name has another ID than the task
+ * inside it. But a file of another task in this checkout belongs to that task on every branch, so it is never a copy.
+ */
+export function canBeCopyOf(taskId: string, tasksHere: Task[], projectRoot: string): (path: string) => boolean {
+	const otherTasks = new Set<string>();
+	for (const { id, filePath } of tasksHere) {
+		if (filePath && !taskIdsEqual(id, taskId)) otherTasks.add(relative(projectRoot, filePath).split(sep).join("/"));
+	}
+	return (path) => !otherTasks.has(path);
+}
+
 /** Only branch deltas reach the identity index. Unchanged ancestors cannot restore a deleted task. */
 export class BranchTaskLoader {
 	private readonly records: GitRecordReader;
 	private parsed = new Map<string, Task | null>();
 
-	/** With `onlyTaskId`, the loader reads just the copies of that task. It finds them by the ID in the file name. */
-	constructor(git: GitOperations, onlyTaskId?: string) {
-		this.records = new GitRecordReader(git, onlyTaskId ? (path) => filenameHasId(path, onlyTaskId) : undefined);
+	/** With `covers`, the loader reads just the files that it accepts. */
+	constructor(git: GitOperations, covers?: (path: string) => boolean) {
+		this.records = new GitRecordReader(git, covers);
 	}
 
 	clear(): void {

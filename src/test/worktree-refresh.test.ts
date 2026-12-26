@@ -732,6 +732,18 @@ describe("worktree task refresh", () => {
 		await expect(main.updateTaskFromInput("1", { assignee: ["@me"] }, false)).rejects.toThrow("@owner");
 	});
 
+	it("refuses an assignment when just one of the two branches renamed the file by hand and branch checks are off", async () => {
+		const { main, sibling } = await setupPair(false);
+		// The other branch renames the file of TASK-1, and this one renames the file of TASK-2.
+		await $`git mv "task-1 - A.md" "task-7 - A.md"`.cwd(sibling.fs.tasksDir).quiet();
+		await $`git mv "task-2 - B.md" "task-8 - B.md"`.cwd(main.fs.tasksDir).quiet();
+		for (const id of ["1", "2"]) {
+			await sibling.updateTaskFromInput(id, { assignee: ["@owner"] }, false);
+			const assignment = main.updateTaskFromInput(id, { assignee: ["@me"] }, false);
+			await expect(assignment).rejects.toThrow(`TASK-${id} is ambiguous`);
+		}
+	});
+
 	it("refuses an assignment when a held file on another branch may be a copy of the task and branch checks are off", async () => {
 		const { main, sibling } = await setupPair(false);
 		// Older versions stored a creation date without a time.

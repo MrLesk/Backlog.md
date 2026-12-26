@@ -192,8 +192,14 @@ import {
 	sameField,
 	TaskAssignmentConflict,
 } from "./task-fields.ts";
-import { filenameHasId, TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
-import { BranchTaskLoader, type BranchTaskStateEntry, getTaskLoadingMessage, taskFolders } from "./task-loader.ts";
+import { TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
+import {
+	BranchTaskLoader,
+	type BranchTaskStateEntry,
+	canBeCopyOf,
+	getTaskLoadingMessage,
+	taskFolders,
+} from "./task-loader.ts";
 import { isV1UpgradeComplete } from "./upgrade-v1.ts";
 import { recordEnteredBoard, recordMovedToDrafts, statusBefore } from "./workflow-history.ts";
 
@@ -220,8 +226,7 @@ interface TaskCorpusLoadOptions {
 	forMutation?: boolean;
 	verifyAssigneeFor?: string;
 	verifyDependencies?: boolean;
-	/** Read only the copies of this task from other branches, found by the ID in their file names. The result then misses
-	 * every other task on them. */
+	/** Read only the files on other branches that can be copies of this task. The result then misses the other tasks. */
 	limitBranchesToTask?: string;
 	progressCallback?: (msg: string) => void;
 	abortSignal?: AbortSignal;
@@ -3464,9 +3469,7 @@ export class Core {
 		// `task` was selected before the lock, so its dependencies can be older than the ones in the locked file.
 		const locked = scan.workingCopy.activeTasks.find((row) => row.filePath === task.filePath);
 		const verifyDependencies = addsDependencies(input, locked?.dependencies ?? []);
-		// An assignment needs only the copies of its task, and a limited read finds them by the ID in their file names.
-		// When the name of the file in this checkout lacks the ID, the copies can lack it too. Then read all tasks.
-		const needsOnlyCopies = assigns && !verifyDependencies && filenameHasId(task.filePath ?? "", task.id);
+		const needsOnlyCopies = assigns && !verifyDependencies;
 		const snapshot = await this.loadTasksWithStableBranchSnapshot({
 			scan,
 			forMutation: true,
@@ -6581,8 +6584,9 @@ export class Core {
 			progressCallback?.(getTaskLoadingMessage(config));
 			backlogDir = filesystem.backlogDirName;
 			// A loader for one task must not share the cache of the loader for all tasks.
-			const loader = options.limitBranchesToTask
-				? new BranchTaskLoader(git, options.limitBranchesToTask)
+			const onlyTask = options.limitBranchesToTask;
+			const loader = onlyTask
+				? new BranchTaskLoader(git, canBeCopyOf(onlyTask, [...localTasks, ...archivedTasks], projectRoot))
 				: branchTaskLoader;
 			const branchLoad = await loader
 				.load(snapshotBefore.branchTips, config, backlogDir, progressCallback)
