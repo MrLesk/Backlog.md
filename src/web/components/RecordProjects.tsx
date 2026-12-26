@@ -4,7 +4,7 @@ import { splitProjectReference } from "../../utils/record-reference";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
-import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
+import { useOverviewTaskProject, useWorkspace } from "../contexts/WorkspaceContext";
 import type { ProjectRecordScope } from "../lib/api";
 import { buildOpenPanelNavigation, type PanelRecordKind } from "../lib/record-panel";
 import { projectPageBase, recordPageBase } from "../lib/workspace";
@@ -136,23 +136,25 @@ export function RecordLink({
 	record,
 	suffix = "",
 	indexSearch,
+	isBacklink = false,
 	...props
 }: {
 	base: RecordListPath;
 	record: { id: string; title: string; selector?: string };
 	suffix?: string;
 	indexSearch?: string;
+	/** The server computes backlinks. The project of a backlink is the ID of a readable project, not a stored name. */
+	isBacklink?: boolean;
 	ref?: Ref<HTMLAnchorElement>;
 	className: string;
 	children: ReactNode;
 }) {
 	const overviewProject = useOverviewTaskProject();
 	const openPanel = useRecordPanelLink();
-	const { canWrite, projectId, workspaceRecords } = useBrowserAccess();
+	const workspace = useWorkspace();
 	const { project, id } = splitProjectReference(record.id || record.selector || "");
-	if (project && (!canWrite || (!projectId && !workspaceRecords))) {
-		return <span className={props.className}>{props.children}</span>;
-	}
+	const canOpen = !project || (workspace && (isBacklink || workspace.canOpenLinkedProject(project)));
+	if (!canOpen) return <span className={props.className}>{props.children}</span>;
 	const path = record.id
 		? createRecordUrlPath(base, { id, title: record.title })
 		: `/documentation/file?${new URLSearchParams({ path: id })}`;

@@ -808,7 +808,11 @@ async function requireProjectRoot(): Promise<string> {
  */
 async function openSelectedRecords(): Promise<Core> {
 	const context = await findBacklogContext(await requireRuntimeCwd());
-	if (context?.kind === "workspace") return await openWorkspaceRecords(context.root);
+	if (context?.kind === "workspace") {
+		// The project that `--project` names can have projects of its own. The names in its links still come from the
+		// workspace where the command runs: `.::doc-1` is the shared document there, not the project's own doc-1.
+		return new Core(context.root, { workspaceRoot: process.env.BACKLOG_SUPERPROJECT_ROOT ?? context.root });
+	}
 	if (process.env.BACKLOG_SUPERPROJECT_ROOT && process.env.BACKLOG_ACTIVE_SUBPROJECT === ".") {
 		return await openWorkspaceRecords(process.env.BACKLOG_SUPERPROJECT_ROOT);
 	}

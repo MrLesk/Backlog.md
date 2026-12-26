@@ -461,9 +461,9 @@ export class BacklogServer {
 			addHandlers("/workspace/api/docs/:id/demote", {
 				POST: async (req) => {
 					try {
-						return Response.json(
-							await demoteWorkspaceDocument(workspaceTarget, req.params.id, await readOptionalProjectId(req)),
-						);
+						const projectId = await readOptionalProjectId(req);
+						const projectPath = projectId && this.mountedProject(projectId)?.filesystem.rootDir;
+						return Response.json(await demoteWorkspaceDocument(workspaceTarget, req.params.id, projectId, projectPath));
 					} catch (error) {
 						return Response.json(
 							{ error: error instanceof Error ? error.message : String(error) },
@@ -475,9 +475,9 @@ export class BacklogServer {
 			addHandlers("/workspace/api/decisions/:id/demote", {
 				POST: async (req) => {
 					try {
-						return Response.json(
-							await demoteWorkspaceDecision(workspaceTarget, req.params.id, await readOptionalProjectId(req)),
-						);
+						const projectId = await readOptionalProjectId(req);
+						const projectPath = projectId && this.mountedProject(projectId)?.filesystem.rootDir;
+						return Response.json(await demoteWorkspaceDecision(workspaceTarget, req.params.id, projectId, projectPath));
 					} catch (error) {
 						return Response.json(
 							{ error: error instanceof Error ? error.message : String(error) },

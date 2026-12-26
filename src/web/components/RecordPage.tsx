@@ -266,14 +266,14 @@ export function RecordBacklinksSection({ referencedBy }: { referencedBy?: Record
 				})}
 				{documents.map((doc) => (
 					<li key={`doc:${doc.id || doc.selector}`} className="min-w-0">
-						<RecordLink base="/documentation" record={doc} className={BACKLINK}>
+						<RecordLink base="/documentation" record={doc} isBacklink className={BACKLINK}>
 							<BacklinkLabel id={doc.id || doc.selector} title={doc.title} />
 						</RecordLink>
 					</li>
 				))}
 				{decisions.map((decision) => (
 					<li key={decision.id} className="min-w-0">
-						<RecordLink base="/decisions" record={decision} className={BACKLINK}>
+						<RecordLink base="/decisions" record={decision} isBacklink className={BACKLINK}>
 							<BacklinkLabel id={decision.id} title={decision.title} />
 						</RecordLink>
 					</li>

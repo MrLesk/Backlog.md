@@ -505,8 +505,9 @@ async function resolveWorkspaceRecord<T extends { scope: ReadableSubprojectScope
 	workspace: WorkspaceRead,
 	read: (scope: ReadableSubprojectScope, core: Core) => Promise<T | null>,
 ): Promise<({ kind: "found" } & T) | { kind: "not-found" } | { kind: "ambiguous"; subprojects: string[] }> {
-	const lookup = (scope: ReadableSubprojectScope) =>
-		read(scope, new Core(scope.root, { workspaceRoot: workspace.root }));
+	// The names in links come from the workspace where the command ran, like the names of the projects.
+	const workspaceRoot = workspace.namedFrom ?? workspace.root;
+	const lookup = (scope: ReadableSubprojectScope) => read(scope, new Core(scope.root, { workspaceRoot }));
 	const scopes = await loadReadableScopes(workspace, { unreadable: "refuse" });
 	if (workspace.namedFrom && workspace.namedFrom !== workspace.root) {
 		const selected = scopes.shift();

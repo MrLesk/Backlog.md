@@ -1015,6 +1015,9 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 	});
 
 	it("opens the owning record from a task, Markdown and the return links after a workspace move", async () => {
+		// The data of the projects does not load. Links to them still open.
+		globalThis.fetch = (async () => Response.json({}, { status: 404 })) as unknown as typeof fetch;
+		const projects = [{ id: "api", path: "./api" }, { id: "ops", path: "./ops" }];
 		const task: Task = {
 			id: "TASK-12",
 			title: "Migrate storage layer",
@@ -1034,7 +1037,9 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			resolvedDocuments: [{ id: ".::doc-2", selector: ".::doc-2", title: "Storage guide" }],
 		};
 		await mount(
-			<BrowserAccessProvider projectId="api"><TaskDetails task={detail} onClose={() => {}} /></BrowserAccessProvider>,
+			<WorkspaceProvider projects={projects} selectedId="api">
+				<BrowserAccessProvider projectId="api"><TaskDetails task={detail} onClose={() => {}} /></BrowserAccessProvider>
+			</WorkspaceProvider>,
 			"/tasks/TASK-12",
 		);
 		const destinations = () => [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
@@ -1046,13 +1051,15 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			"/projects/ops/decisions/1",
 		]));
 		await mount(
-			<BrowserAccessProvider workspaceRecords>
-				<RecordBacklinksSection referencedBy={{
-					tasks: [{ id: "api::TASK-12", title: task.title, status: task.status, relation: "explicit" }],
-					documents: [{id:"api::doc-1",selector:"api::doc-1",title:"Notes"}],
-					decisions: [{id:"ops::decision-1",title:"Replicas",status:"accepted"}],
-				}} />
-			</BrowserAccessProvider>,
+			<WorkspaceProvider projects={projects}>
+				<BrowserAccessProvider workspaceRecords>
+					<RecordBacklinksSection referencedBy={{
+						tasks: [{ id: "api::TASK-12", title: task.title, status: task.status, relation: "explicit" }],
+						documents: [{id:"api::doc-1",selector:"api::doc-1",title:"Notes"}],
+						decisions: [{id:"ops::decision-1",title:"Replicas",status:"accepted"}],
+					}} />
+				</BrowserAccessProvider>
+			</WorkspaceProvider>,
 			"/documentation/2",
 		);
 		expect(destinations()).toEqual([
@@ -1060,6 +1067,52 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			"/projects/api/documentation/1/notes",
 			"/projects/ops/decisions/1/replicas",
 		]);
+	});
+
+	it("shows links to a missing project as text and opens a later project with its ID only from a backlink", async () => {
+		globalThis.fetch = (async () => Response.json({}, { status: 404 })) as unknown as typeof fetch;
+		const task: Task = {
+			id: "TASK-12",
+			title: "Migrate storage layer",
+			status: "In Progress",
+			assignee: [],
+			createdDate: "2026-01-10",
+			labels: [],
+			dependencies: [],
+			decisions: ["ops::decision-1"],
+			documentation: ["ops::doc-2", ".::doc-2"],
+			description: "See ops::doc-3.",
+		};
+		const detail = toTaskDetail(task, { tasks: [task], archivedTasks: [], statuses: ["To Do", "In Progress", "Done"] });
+		await mount(
+			<WorkspaceProvider
+				selectedId="api"
+				projects={[
+					{ id: "api", path: "./api" },
+					{ id: "ops", path: "./ops", error: "Folder not found" },
+					{ id: "ops", path: "./shop/ops" },
+				]}
+			>
+				<BrowserAccessProvider projectId="api">
+					<TaskDetails task={detail} onClose={() => {}} />
+					<RecordBacklinksSection referencedBy={{
+						tasks: [],
+						documents: [{ id: "ops::doc-1", selector: "ops::doc-1", title: "Notes" }],
+						decisions: [{ id: "ops::decision-2", title: "Rules", status: "accepted" }],
+					}} />
+				</BrowserAccessProvider>
+			</WorkspaceProvider>,
+			"/tasks/TASK-12",
+		);
+		const destination = (text: string) =>
+			[...container.querySelectorAll("a")].find((link) => link.textContent?.includes(text))?.getAttribute("href");
+		for (const name of ["ops::decision-1", "ops::doc-2", "ops::doc-3"]) {
+			expect(container.textContent).toContain(name);
+			expect(destination(name)).toBeUndefined();
+		}
+		expect(destination(".::doc-2")).toBe("/workspace/documentation/2");
+		expect(destination("ops::doc-1")).toBe("/projects/ops/documentation/1/notes");
+		expect(destination("ops::decision-2")).toBe("/projects/ops/decisions/2/rules");
 	});
 
 	it("surfaces governing decisions and supersession warnings with active successor link on TaskDetails", async () => {

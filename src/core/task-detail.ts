@@ -186,7 +186,7 @@ async function linkedProjects(core: Core, task: Task): Promise<Library> {
 	const scope = await core.recordWorkspace();
 	if (!scope) return records;
 	for (const project of projects) {
-		const owner = scope.open(project);
+		const owner = scope.byLinkName(project)?.open();
 		if (!owner) continue;
 		const [docs, active, archived] = await Promise.all([
 			owner.fs.listStoredDocuments(),
@@ -202,7 +202,8 @@ async function linkedProjects(core: Core, task: Task): Promise<Library> {
 				...decision,
 				id: projectReference(project, decision.id),
 				supersededBy: decision.supersededBy && projectReference(project, decision.supersededBy),
-				sourceQuestion: questionOwner(decision) === scope.current ? decision.sourceQuestion : undefined,
+				sourceQuestion:
+					scope.byLinkName(questionOwner(decision)) === scope.current ? decision.sourceQuestion : undefined,
 			});
 		}
 	}

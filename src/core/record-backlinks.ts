@@ -15,38 +15,49 @@ import type { Core } from "./backlog.ts";
 import type { RelatedRecords } from "./content-reader.ts";
 import { mentionsRecord, toLinkedDecisionSummary, toLinkedDocSummary } from "./record-links.ts";
 
-/** A backlink names the owner of the referring record. Its text, in turn, names the owner of the target. */
-async function* backlinkSources(core: Core, local: RelatedRecords, target: Decision | Document) {
-	yield { records: local, owner: undefined, targetOwner: undefined };
+/** The records of one project, to search them for links to the target. */
+interface BacklinkSource {
+	records: RelatedRecords;
+	/** The ID of the project, shown in front of the IDs of its records. Undefined for the project of the target. */
+	projectId: string | undefined;
+	/** The name in front of the target's ID in links of these records. Undefined for the project of the target. */
+	targetLinkName: string | undefined;
+	/** Whether the question that the target decision answers is in this project. */
+	hasSourceQuestion: boolean;
+}
+
+async function* backlinkSources(
+	core: Core,
+	local: RelatedRecords,
+	target: Decision | Document,
+): AsyncGenerator<BacklinkSource> {
+	const sourceProject = "status" in target ? questionOwner(target) : undefined;
+	yield { records: local, projectId: undefined, targetLinkName: undefined, hasSourceQuestion: !sourceProject };
 	// A historical revision must only be compared with the files belonging to that revision.
 	if (target.recordSource || ("kind" in target && target.kind === "file")) return;
 	const scope = await core.recordWorkspace();
-	if (!scope) return;
-	const owners = [...scope.roots.keys()].filter((id) => id !== scope.current);
-	const sources = await mapWorkspaceProjects(owners, async (owner) => {
-		const records = await scope.open(owner)?.readRelatedRecords();
-		if (records) return { records, owner, targetOwner: scope.current };
-	});
-	for (const source of sources) if (source) yield source;
+	const targetLinkName = scope?.current.linkName;
+	if (!scope || !targetLinkName) return;
+	const others = scope.projects.filter((project) => project !== scope.current);
+	const sources = await mapWorkspaceProjects(others, async (project) => ({
+		records: await project.open().readRelatedRecords(),
+		projectId: project.id,
+		targetLinkName,
+		hasSourceQuestion: project === scope.byLinkName(sourceProject),
+	}));
+	yield* sources;
 }
 
 function taskRelation(
 	task: Task,
-	owner: string | undefined,
+	{ projectId, hasSourceQuestion }: BacklinkSource,
 	target: Decision | Document,
 	key: string | null,
 	projectPath: string,
 ): LinkedTaskSummary["relation"] | null {
 	const decision = "status" in target;
 	const source = decision ? target.sourceQuestion : undefined;
-	if (
-		decision &&
-		source &&
-		questionOwner(target) === owner &&
-		canonicalTaskId(source.taskId) === canonicalTaskId(task.id)
-	) {
-		return "origin";
-	}
+	if (source && hasSourceQuestion && canonicalTaskId(source.taskId) === canonicalTaskId(task.id)) return "origin";
 	if (key) {
 		const explicit = decision ? task.decisions : task.documentation;
 		const keyOf = decision ? decisionReferenceKey : documentReferenceKey;
@@ -54,9 +65,9 @@ function taskRelation(
 	}
 	for (const entry of [...(task.documentation ?? []), ...(task.references ?? [])]) {
 		if (key && recordReferenceKey(entry) === key) return "explicit";
-		if (!owner && documentationEntryNamesFile(entry, projectPath)) return "explicit";
+		if (!projectId && documentationEntryNamesFile(entry, projectPath)) return "explicit";
 	}
-	const docsPath = !owner && !decision && target.path;
+	const docsPath = !projectId && !decision && target.path;
 	if (docsPath && task.documentation?.some((entry) => documentationEntryNamesFile(entry, docsPath))) return "explicit";
 	return key && task.rawContent && mentionsRecord(task.rawContent, key) ? "mention" : null;
 }
@@ -72,30 +83,31 @@ export async function computeRecordBacklinks(
 	const path = core.fs.contentRecordProjectPath(decision ? "decision" : "document", target);
 	const keyOf = decision ? decisionIdKey : documentIdKey;
 	const localKey = "kind" in target && target.kind === "file" ? null : keyOf(target.id);
-	for await (const { records, owner, targetOwner } of backlinkSources(core, local, target)) {
-		const key = localKey && projectReference(targetOwner, localKey);
+	for await (const source of backlinkSources(core, local, target)) {
+		const { records, projectId, targetLinkName } = source;
+		const key = localKey && projectReference(targetLinkName, localKey);
 		for (const task of records.tasks) {
-			const relation = taskRelation(task, owner, target, key, path);
+			const relation = taskRelation(task, source, target, key, path);
 			if (!relation) continue;
-			const id = projectReference(owner, task.id);
+			const id = projectReference(projectId, task.id);
 			result.tasks.push({ id, title: task.title, status: task.status, relation });
 		}
 		if (!key) continue;
 		for (const doc of records.documents) {
-			if (doc.archived || (!decision && !owner && documentIdKey(doc.id) === key)) continue;
+			if (doc.archived || (!decision && !projectId && documentIdKey(doc.id) === key)) continue;
 			if (!mentionsRecord(doc.rawContent, key)) continue;
 			const summary = toLinkedDocSummary(doc);
-			if (owner) {
-				summary.selector = projectReference(owner, summary.selector);
-				if (summary.id) summary.id = projectReference(owner, summary.id);
+			if (projectId) {
+				summary.selector = projectReference(projectId, summary.selector);
+				if (summary.id) summary.id = projectReference(projectId, summary.id);
 			}
 			result.documents.push(summary);
 		}
 		for (const other of records.decisions) {
-			if (other.archived || (decision && !owner && decisionIdKey(other.id) === key)) continue;
-			const replacement = decision && !owner && other.supersededBy && decisionIdKey(other.supersededBy) === key;
+			if (other.archived || (decision && !projectId && decisionIdKey(other.id) === key)) continue;
+			const replacement = decision && !projectId && other.supersededBy && decisionIdKey(other.supersededBy) === key;
 			if (replacement || mentionsRecord(other.rawContent, key)) {
-				result.decisions.push({ ...toLinkedDecisionSummary(other), id: projectReference(owner, other.id) });
+				result.decisions.push({ ...toLinkedDecisionSummary(other), id: projectReference(projectId, other.id) });
 			}
 		}
 	}

@@ -115,7 +115,8 @@ function collectLineRecordMarks(
 		const end = start + token.length;
 		const before = text.slice(Math.max(0, start - 2), start);
 		const after = text.slice(end, end + 3);
-		if (!PRECEDING_REJECT.test(before) && !FOLLOWING_REJECT.test(after)) {
+		// In `web::doc-1`, the ID belongs to the project `web`, so it is not a link to a record of this project.
+		if (before !== "::" && !PRECEDING_REJECT.test(before) && !FOLLOWING_REJECT.test(after)) {
 			const resolved = resolveRecordFromIndices(token, ctx.indices, ctx.projectId, ctx.workspaceRecords);
 			if (resolved) {
 				builder.add(

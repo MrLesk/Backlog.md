@@ -1,9 +1,10 @@
 import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { resolveSuperprojectRoot, workspaceRecordLocation } from "../file-system/workspace.ts";
+import { resolveSuperprojectRoot, type WorkspaceProject, workspaceRecordLocation } from "../file-system/workspace.ts";
 import { type Decision, EntityType, type ManagedDocument } from "../types/index.ts";
 import { decisionIdsEqual } from "../utils/decision-id.ts";
 import { documentIdsEqual } from "../utils/document-id.ts";
+import { findProjectByLinkName } from "../utils/record-reference.ts";
 import { extractReferencedAssetFilenames, rewriteAssetFilenameReferences, writeAssetToDirectory } from "./assets.ts";
 import { Core, RecordRefusedError } from "./backlog.ts";
 import { requireWorkspaceProject } from "./workspace.ts";
@@ -13,6 +14,35 @@ import { prepareRecordMove } from "./workspace-links.ts";
 export async function openWorkspaceRecords(rootOrConfigPath: string): Promise<Core> {
 	const root = resolveSuperprojectRoot(rootOrConfigPath);
 	return new Core(root, { workspaceRoot: root });
+}
+
+/**
+ * The project that a record moves to or from. A move stores the name of the project in the record and in the links to
+ * it. So a project is refused while this name belongs to another project, before the move changes anything.
+ *
+ * `selector` is what the user typed after `--project`. A demote without it uses the `source_project` of the record.
+ * The browser sends the ID of an open project instead, and an earlier project that cannot be read can have the same ID.
+ * So it also gives `expectedPath`, the folder it has open.
+ */
+function requireProjectForMove(
+	projects: WorkspaceProject[],
+	selector: string,
+	root: string,
+	expectedPath?: string,
+): WorkspaceProject {
+	const project = expectedPath
+		? projects.find((entry) => !entry.error && entry.path === expectedPath)
+		: requireWorkspaceProject(projects, selector, root);
+	if (!project)
+		throw new RecordRefusedError(
+			`Project ${selector} now points to a different checkout. Reopen the workspace before moving its records.`,
+		);
+	const nameOwner = findProjectByLinkName(projects, project.id);
+	if (nameOwner && nameOwner !== project)
+		throw new RecordRefusedError(
+			`Records cannot move to or from ${project.relativePath}. The name "${project.id}" belongs to ${nameOwner.relativePath}, which cannot be read. If ${nameOwner.relativePath} was moved to ${project.relativePath}, take ${nameOwner.relativePath} out of "projects" in the configuration of its workspace. Otherwise rename ${project.relativePath}.`,
+		);
+	return project;
 }
 
 /** Fetch at the destination before taking either lock. Re-read both records
@@ -55,11 +85,7 @@ export async function promoteWorkspaceDecision(
 	expectedProjectPath?: string,
 ): Promise<Decision> {
 	const { root, projects } = await workspaceRecordLocation(rootOrConfigPath);
-	const entry = requireWorkspaceProject(projects, projectId, root);
-	if (expectedProjectPath !== undefined && expectedProjectPath !== entry.path)
-		throw new RecordRefusedError(
-			`Project ${projectId} now points to a different checkout. Reopen the workspace before moving its decision.`,
-		);
+	const entry = requireProjectForMove(projects, projectId, root, expectedProjectPath);
 	const project = new Core(entry.path, { workspaceRoot: root });
 	const workspace = new Core(root, { workspaceRoot: root });
 	return moveBetweenProjects(project, workspace, "decision", decisionId, async () => {
@@ -155,6 +181,7 @@ export async function demoteWorkspaceDecision(
 	rootOrConfigPath: string,
 	decisionId: string,
 	targetProjectId?: string,
+	expectedProjectPath?: string,
 ): Promise<{ decision: Decision; projectId: string }> {
 	const { root, projects } = await workspaceRecordLocation(rootOrConfigPath);
 	const workspace = new Core(root, { workspaceRoot: root });
@@ -172,7 +199,7 @@ export async function demoteWorkspaceDecision(
 		throw new RecordRefusedError(
 			`Workspace decision ${decisionId} has no recorded source project. Pass --project <project> to choose the destination project.`,
 		);
-	const entry = requireWorkspaceProject(projects, destination, root);
+	const entry = requireProjectForMove(projects, destination, root, expectedProjectPath);
 	const project = new Core(entry.path, { workspaceRoot: root });
 	return moveBetweenProjects(workspace, project, "decision", decisionId, async () => {
 		const source = await loadSource();
@@ -425,12 +452,7 @@ export async function promoteWorkspaceDocument(
 	expectedProjectPath?: string,
 ): Promise<ManagedDocument> {
 	const { root, projects } = await workspaceRecordLocation(rootOrConfigPath);
-	const entry = requireWorkspaceProject(projects, projectId, root);
-	if (expectedProjectPath !== undefined && expectedProjectPath !== entry.path) {
-		throw new RecordRefusedError(
-			`Project ${projectId} now points to a different checkout. Reopen the workspace before moving its document.`,
-		);
-	}
+	const entry = requireProjectForMove(projects, projectId, root, expectedProjectPath);
 	const project = new Core(entry.path, { workspaceRoot: root });
 	const workspace = new Core(root, { workspaceRoot: root });
 
@@ -486,6 +508,7 @@ export async function demoteWorkspaceDocument(
 	rootOrConfigPath: string,
 	docId: string,
 	targetProjectId?: string,
+	expectedProjectPath?: string,
 ): Promise<{ document: ManagedDocument; projectId: string }> {
 	const { root, projects } = await workspaceRecordLocation(rootOrConfigPath);
 	const workspace = new Core(root, { workspaceRoot: root });
@@ -511,7 +534,7 @@ export async function demoteWorkspaceDocument(
 			`Workspace document ${docId} has no recorded source project. Pass --project <project> to choose the destination project.`,
 		);
 	}
-	const entry = requireWorkspaceProject(projects, chosenProject, root);
+	const entry = requireProjectForMove(projects, chosenProject, root, expectedProjectPath);
 	const project = new Core(entry.path, { workspaceRoot: root });
 	return moveBetweenProjects(workspace, project, "document", docId, async () => {
 		const source = await loadSource();
