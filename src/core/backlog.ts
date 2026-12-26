@@ -166,6 +166,7 @@ import {
 } from "./duplicate-task-repair.ts";
 import { createLaneMilestoneResolver, laneKeyFromMilestone } from "./milestone-lanes.ts";
 import {
+	canonicalMilestoneId,
 	deletedMilestoneRemover,
 	milestoneKey,
 	requireMilestoneId,
@@ -4002,12 +4003,13 @@ export class Core {
 	 */
 	private async resolveMilestoneAfterDrop(targetMilestone: string | null | undefined): Promise<MilestoneAfterDrop> {
 		if (targetMilestone === undefined) return (milestone) => milestone;
-		const laneMilestone = createLaneMilestoneResolver(
-			await this.fs.listMilestones(),
-			await this.fs.listArchivedMilestones(),
-		);
+		const active = await this.fs.listMilestones();
+		const archived = await this.fs.listArchivedMilestones();
+		const laneMilestone = createLaneMilestoneResolver(active, archived);
 		const laneKeyOf = (milestone: string | undefined) => laneKeyFromMilestone(laneMilestone(milestone));
-		const target = normalizeTargetMilestone(targetMilestone);
+		// Older lanes can carry a free-text name. A drop by ID must still point to exactly one file.
+		const name = normalizeTargetMilestone(targetMilestone);
+		const target = name && canonicalMilestoneId(name) ? requireMilestoneId(name, active, archived) : name;
 		return (milestone) => (laneKeyOf(milestone) === laneKeyOf(target) ? milestone : target);
 	}
 

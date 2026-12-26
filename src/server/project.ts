@@ -1106,6 +1106,7 @@ export class BrowserProject {
 			return Response.json({ success: true, task: taskRow(updatedTask), changedTasks: changedTasks.map(taskRow) });
 		} catch (error) {
 			if (error instanceof TaskCompletionConflict) return completionConflict(error);
+			if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 400 });
 			const message = error instanceof Error ? error.message : "Failed to reorder task";
 			if (isAmbiguousTaskIdError(error)) {
 				return Response.json({ error: message }, { status: 409 });
@@ -1155,6 +1156,7 @@ export class BrowserProject {
 			});
 		} catch (error) {
 			if (error instanceof TaskCompletionConflict) return completionConflict(error);
+			if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 400 });
 			const message = error instanceof Error ? error.message : "Failed to move tasks";
 			const isValidationError = message.includes("required");
 			if (!isValidationError) {

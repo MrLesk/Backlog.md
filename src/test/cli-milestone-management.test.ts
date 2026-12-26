@@ -382,6 +382,23 @@ describe("CLI milestone management", () => {
 			expect(await readFiles()).toEqual(before);
 		});
 
+		it("refuses a shared milestone ID even when only one file has the requested title", async () => {
+			const core = new Core(TEST_DIR);
+			await backlog("milestone", "add", "January");
+			await backlog("task", "create", "Existing");
+			await writeFile(
+				join(TEST_DIR, "backlog", "milestones", "m-0 - february.md"),
+				"---\nid: m-0\ntitle: February\n---\n",
+			);
+			const byId = await backlog("task", "create", "Which month", "-m", "m-0");
+			const byTitle = await backlog("task", "edit", "1", "--title", "Changed", "-m", "January");
+			for (const result of [byId, byTitle]) {
+				expect(result.exitCode).toBe(1);
+				expect(result.stderr).toContain("m-0");
+			}
+			expect((await core.fs.listTasks()).map((task) => task.title)).toEqual(["Existing"]);
+		});
+
 		it("names the milestones that share a title, and accepts the ID of one of them", async () => {
 			const core = new Core(TEST_DIR);
 			await backlog("milestone", "add", "Beta");

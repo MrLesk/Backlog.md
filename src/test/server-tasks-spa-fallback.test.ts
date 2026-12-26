@@ -304,6 +304,26 @@ describe("BacklogServer task SPA fallback", () => {
 		expect(createResponse.headers.get("content-type")).toContain("application/json");
 	});
 
+	it("refuses a board move to a missing milestone ID before changing the task", async () => {
+		const drop = { targetStatus: "Done", targetMilestone: "m-999", orderedTaskIds: [routedTask.id] };
+		for (const [route, ids] of [
+			["reorder", { taskId: routedTask.id }],
+			["move", { taskIds: [routedTask.id] }],
+		] as const) {
+			const response = await request(`/api/tasks/${route}`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ...drop, ...ids }),
+			});
+			expect(response.status).toBe(400);
+			expect(await response.text()).toContain("m-999");
+		}
+		const stored = await filesystem.loadTask(routedTask.id);
+		expect(stored?.status).toBe(routedTask.status);
+		expect(stored?.milestone).toBeUndefined();
+		expect(stored?.ordinal).toBeUndefined();
+	});
+
 	it("requires an explicit override before the browser can save or move an unfinished task as done", async () => {
 		const write = (route: string, body: object) =>
 			request(`/api/tasks${route}`, {
