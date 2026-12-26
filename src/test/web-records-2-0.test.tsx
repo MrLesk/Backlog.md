@@ -552,7 +552,27 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		expect(reported).toEqual([["doc-7", { success: true, cleanedRecordIds: ["TASK-3"], notCleaned: [] }]]);
 	});
 
-	describe("a file that changes while its page is in edit mode", () => {
+	it.each([
+		["/documentation/1", "Git is updating this checkout."],
+		["/decisions/1", "Git is updating this checkout."],
+		["/documentation?archived=true", "Git is updating this checkout."],
+		["/decisions?archived=true", "Unable to load decisions."],
+	])("shows an error at %s when the read fails", async (url, message) => {
+		globalThis.fetch = (async () =>
+			Response.json({ error: "Git is updating this checkout." }, { status: 500 })) as unknown as typeof fetch;
+		await mount(
+			<Routes>
+				<Route path="/documentation" element={<DocumentationIndex docs={[]} isLoading={false} onRetry={() => {}} />} />
+				<Route path="/documentation/:id" element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />} />
+				<Route path="/decisions" element={<DecisionLog decisions={[]} statuses={[]} />} />
+				<Route path="/decisions/:id" element={<DecisionDetail decisions={[]} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />} />
+			</Routes>,
+			url,
+		);
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain(message);
+	});
+
+	describe("an open page whose file changes or cannot be read", () => {
 		let stored: DocumentWithDetail | DecisionWithDetail;
 		let saves: object[];
 		let refreshVersion = 0;
@@ -683,6 +703,16 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			await click("Save");
 			expect(textOf("Context")).toBe("Typed. First line.");
 			expect(container.querySelector('[role="alert"]')?.textContent).toContain(refusal.error);
+		});
+
+		it("keeps an open decision and shows the reason when a live update cannot read it", async () => {
+			stored = decisionVersion("v1", "First line.");
+			await show("/decisions/1");
+			const failure = { error: "Git is updating this checkout." };
+			globalThis.fetch = (async () => Response.json(failure, { status: 500 })) as unknown as typeof fetch;
+			await show("/decisions/1");
+			expect(container.querySelector('[role="alert"]')?.textContent).toBe(failure.error);
+			expect(container.querySelector("h1")?.textContent).toBe(stored.title);
 		});
 	});
 

@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { $ } from "bun";
+import { Core } from "../core/backlog.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { serializeDecision, serializeDocument } from "../markdown/serializer.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Document } from "../types/index.ts";
-import { createUniqueTestDir, retry, safeCleanup, standaloneProjectOf } from "./test-utils.ts";
+import { createUniqueTestDir, initializeTestProject, retry, safeCleanup, standaloneProjectOf } from "./test-utils.ts";
 
 let TEST_DIR: string;
 let server: BacklogServer | null = null;
@@ -431,5 +433,49 @@ describe("BacklogServer identical raw content IDs", () => {
 		expect(decisionBody).toContain("Decision ID decision-1 is ambiguous; 2 files match:");
 		expect(decisionBody).toContain("decision-1 - Alpha.md");
 		expect(decisionBody).toContain("decision-01 - Beta.md");
+	});
+});
+
+describe("BacklogServer failed reads", () => {
+	afterEach(stopServer);
+
+	it("answers with the reason of a failed read, and with 404 only for a missing record", async () => {
+		TEST_DIR = createUniqueTestDir("server-failed-reads");
+		const projectDir = join(TEST_DIR, "project");
+		const linkedWorktree = join(TEST_DIR, "linked");
+		await mkdir(projectDir, { recursive: true });
+		await $`git init -b main`.cwd(projectDir).quiet();
+		const core = new Core(projectDir);
+		await initializeTestProject(core, "Failed Reads", true);
+		await core.createDocumentFromInput({ title: "Guide", content: "" });
+		await core.createDecisionFromInput({ title: "Choice" });
+		await $`git worktree add --detach ${linkedWorktree}`.cwd(projectDir).quiet();
+
+		server = new BacklogServer(projectDir);
+		await server.start(0, false);
+		const read = async (path: string) => {
+			const response = await fetch(`http://127.0.0.1:${server?.getPort()}${path}`);
+			return { status: response.status, body: await response.json() };
+		};
+		expect(await read("/api/docs/doc-2")).toEqual({ status: 404, body: { error: "Document not found" } });
+		expect(await read("/api/decisions/decision-2")).toEqual({ status: 404, body: { error: "Decision not found" } });
+
+		const paths = [
+			"/api/docs/doc-1",
+			"/api/decisions/decision-1",
+			"/api/docs?archived=true",
+			"/api/decisions?archived=true",
+		];
+		for (const path of paths) expect((await read(path)).status, path).toBe(200);
+
+		// Every read also looks into the linked worktrees, and Git cannot open one with a broken .git file.
+		await writeFile(join(linkedWorktree, ".git"), "gitdir: /nonexistent/gitdir\n");
+		const failed = { status: 500, body: { error: expect.stringContaining("Cannot read the Git worktree at") } };
+		const logged = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			for (const path of paths) expect(await read(path), path).toEqual(failed);
+		} finally {
+			logged.mockRestore();
+		}
 	});
 });
