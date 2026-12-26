@@ -216,6 +216,13 @@ function createdInSameSecond(records: TaskIdentityRecord[]): boolean {
 	return seconds.size === 1 && !seconds.has(undefined);
 }
 
+/** Only two known creation times that differ prove that two files with the same ID are two tasks. */
+function createdSeparately(left: TaskIdentityRecord, right: TaskIdentityRecord): boolean {
+	const leftSecond = taskCreationSecond(left);
+	const rightSecond = taskCreationSecond(right);
+	return leftSecond !== undefined && rightSecond !== undefined && leftSecond !== rightSecond;
+}
+
 /** Independent additions can use the same ID and path. Copies are one task when all were created in the same second,
  * even if a squash merge or an amended commit also edited the file. Otherwise link them only if they share a revision. */
 function separateIndependentAdditions(group: TaskIdentityGroup): void {
@@ -375,20 +382,50 @@ export class TaskIdentityIndex {
 		return tasks;
 	}
 
-	/** The target was verified under its write lock. Replace only its local
-	 * version, keeping the other sources captured for this edit. */
-	afterSave(task: Task): Task {
-		const group = this.groups.get(canonicalTaskId(task.id));
-		if (!group) return task;
+	/** The file of a task in this checkout, and the identity that links it to its copies on other branches. */
+	private findInThisCheckout(taskId: string) {
+		const group = this.groups.get(canonicalTaskId(taskId));
+		if (!group) return undefined;
 		for (const identity of group.identities.values()) {
 			const local = identity.records.find((row) => row.workingCopy && row.type === "task");
-			if (!local) continue;
-			const sources = identity.records.filter((row) => !row.workingCopy && row.type === "task");
-			if (!sources.length) return task;
-			const saved = { ...local, task, lastModified: task.lastModified ?? local.lastModified };
-			return taskWithDetails(resolveTaskFields([...sources, saved]) ?? task);
+			if (local) return { group, identity, local };
 		}
-		return task;
+		return undefined;
+	}
+
+	/** The given version of a task in this checkout, combined with the copies of that task on other branches.
+	 * It leaves out files with the same ID that nothing links to this task, although one of them can still be a copy.
+	 * To find out who holds the task, use {@link resolveHolder}. */
+	withBranchCopies(task: Task): Task {
+		const found = this.findInThisCheckout(task.id);
+		if (!found) return task;
+		const { identity, local } = found;
+		const sources = identity.records.filter((row) => !row.workingCopy && row.type === "task");
+		if (!sources.length) return task;
+		const current = { ...local, task, lastModified: task.lastModified ?? local.lastModified };
+		return taskWithDetails(resolveTaskFields([...sources, current]) ?? task);
+	}
+
+	/** The given version of a task in this checkout with its holder on any branch, and nothing else from there.
+	 * "found" means that the answer is certain: without an assignee, nobody holds the task. The answer is "ambiguous" when
+	 * somebody holds another file with the same ID that is not proven to be a different task. */
+	resolveHolder(task: Task): TaskIdentityResolution {
+		const found = this.findInThisCheckout(task.id);
+		if (!found) return { status: "not-found" };
+		const { group, identity, local } = found;
+
+		const others = [...group.identities.values()].filter((other) => other !== identity);
+		const held = others
+			.flatMap((other) => other.records)
+			.filter((row) => row.type === "task" && row.task?.assignee.length);
+		if (!held.every((row) => createdSeparately(local, row))) {
+			return { status: "ambiguous", candidates: this.ambiguousCandidates(group) };
+		}
+
+		const { assignee, fieldUpdatedAt } = this.withBranchCopies(task);
+		// Keep the time of the claim too. A take over is saved with a later time, so that it wins on every branch.
+		const times = { ...task.fieldUpdatedAt, assignee: fieldUpdatedAt?.assignee };
+		return { status: "found", task: { ...task, assignee, fieldUpdatedAt: times } };
 	}
 
 	resolveForRead(taskId: string): TaskIdentityResolution {

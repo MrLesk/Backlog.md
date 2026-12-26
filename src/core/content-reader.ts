@@ -188,8 +188,9 @@ export class ContentReader {
 		this.git.setConfig(config);
 		const root = fs.backlogDirName;
 		const paths = libraryFolders(root);
-		const capture = () =>
-			captureRecordTips(this.git, fs, config?.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays, paths);
+		const days = config?.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays;
+		const includeRemote = config?.remoteOperations !== false;
+		const capture = () => captureRecordTips(this.git, fs, days, paths, includeRemote);
 		let tips = await capture();
 		for (let attempt = 0; attempt < 3; attempt++) {
 			const local = await localLibrary(fs);

@@ -902,13 +902,14 @@ export class GitOperations {
 	/**
 	 * List recent branch names and immutable tips in one Git process.
 	 * The result is sorted so callers can use it as a stable ref fingerprint.
+	 * Without `includeRemote`, the project's setting decides about remote branches.
 	 */
-	async listRecentBranchTips(daysAgo: number): Promise<GitBranchTip[]> {
+	async listRecentBranchTips(daysAgo: number, includeRemote?: boolean): Promise<GitBranchTip[]> {
 		await this.loadConfigIfNeeded();
 		if (!(await this.isRepository())) return [];
 		const since = getBranchHistoryCutoff(daysAgo)?.getTime() ?? 0;
 		const refs = ["refs/heads"];
-		if (this.includeRemoteBranches) refs.push("refs/remotes/origin");
+		if (includeRemote ?? this.includeRemoteBranches) refs.push("refs/remotes/origin");
 		const stdout = await this.readGit([
 			"for-each-ref",
 			"--format=%(HEAD)%00%(refname)%00%(objectname)%00%(committerdate:unix)%00%(symref)%00%(tree)",

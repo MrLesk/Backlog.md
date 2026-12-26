@@ -64,7 +64,7 @@ function sourceKey(mode: string, oid: string, tree: string, path: string): strin
 	return undefined;
 }
 
-function readTreePairs(raw: string): Map<string, TreeChange[]> {
+function readTreePairs(raw: string, covers: (path: string) => boolean): Map<string, TreeChange[]> {
 	// Each pair starts with "old-tree new-tree\n". Only change headers and
 	// paths are NUL-delimited, so several empty pairs can precede one change.
 	const pairs = new Map<string, TreeChange[]>();
@@ -80,7 +80,7 @@ function readTreePairs(raw: string): Map<string, TreeChange[]> {
 			pairs.set(pair, changes);
 		}
 		const path = records[i + 1];
-		if (!header || !path?.toLowerCase().endsWith(".md")) continue;
+		if (!header || !path?.toLowerCase().endsWith(".md") || !covers(path)) continue;
 		const [from, to, oldId, newId] = header.slice(1).split(" ");
 		const [oldTree, newTree] = pair.split(" ");
 		if (!from || !to || !oldId || !newId || !oldTree || !newTree) throw new Error("Invalid Git tree difference.");
@@ -220,16 +220,17 @@ async function inventory(
 	git: GitOperations,
 	root: string | null,
 	days: number,
+	includeRemote: boolean,
 	checkout: GitCheckout | null,
 ): Promise<Inventory> {
 	const batch = request.getStore();
 	const read = async () => {
 		const checkoutVersion = await stableCheckoutVersion(checkout);
-		const [tips, worktrees] = await Promise.all([git.listRecentBranchTips(days), git.listWorktrees()]);
+		const [tips, worktrees] = await Promise.all([git.listRecentBranchTips(days, includeRemote), git.listWorktrees()]);
 		return { tips, worktrees, checkoutVersion };
 	};
 	if (!batch || !root) return read();
-	const key = JSON.stringify([root, days, git.includeRemoteBranches]);
+	const key = JSON.stringify([root, days, includeRemote]);
 	let entry = batch.inventories.get(key);
 	if (!entry) {
 		entry = { read, value: read() };
@@ -239,18 +240,25 @@ async function inventory(
 	return { ...snapshot, tips: [...snapshot.tips] };
 }
 
-/** Enumerate refs once. A linked checkout contributes just its own dirty files. */
+/**
+ * Enumerate refs once. A linked checkout contributes just its own dirty files.
+ *
+ * Several reads share `git`, and each one sets the settings that it needs. So `includeRemote` takes the setting at the
+ * start, before another read can change it. A caller that waits between its calls passes the value of its own settings.
+ */
 export async function captureRecordTips(
 	git: GitOperations,
 	filesystem: Pick<FileSystem, "rootDir" | "backlogDirName" | "getGitCheckout">,
 	days: number,
 	folders: string[],
+	includeRemote = git.includeRemoteBranches,
 ): Promise<GitBranchTip[]> {
 	const root = await repositoryRoot(git);
 	const { tips, worktrees, checkoutVersion } = await inventory(
 		git,
 		root,
 		days,
+		includeRemote,
 		root ? await filesystem.getGitCheckout() : null,
 	);
 	if (!root) return tips;
@@ -376,11 +384,22 @@ export class GitRecordReader {
 	private snapshot?: { key: string; history: History };
 	private blobs = new Map<string, string>();
 
-	constructor(private readonly git: GitOperations) {}
+	/**
+	 * `covers` limits every read to the files it accepts. A reader keeps one limit for its whole life, because its
+	 * cache does not know which files a read left out. Use a separate reader for each limit.
+	 */
+	constructor(
+		private readonly git: GitOperations,
+		private readonly covers: (path: string) => boolean = () => true,
+	) {}
 
 	clear(): void {
 		this.snapshot = undefined;
 		this.blobs.clear();
+	}
+
+	private async listTree(tree: string, folders: string[]) {
+		return [...(await this.git.listTreeBlobs(tree, folders))].filter(([path]) => this.covers(path));
 	}
 
 	private async readPairs(pairs: Set<string>, folders: string[]): Promise<Map<string, TreeChange[]>> {
@@ -390,6 +409,7 @@ export class GitRecordReader {
 				["diff-tree", "--stdin", "-r", "--raw", "--no-abbrev", "--no-renames", "--relative", "-z", "--", ...folders],
 				`${[...pairs].join("\n")}\n`,
 			),
+			this.covers,
 		);
 	}
 
@@ -462,7 +482,7 @@ export class GitRecordReader {
 		const headPaths: string[] = [];
 		const links: string[] = [];
 		if (head && (commits.length || dirty.length)) {
-			for (const [path, blob] of await this.git.listTreeBlobs(head, folders)) {
+			for (const [path, blob] of await this.listTree(head, folders)) {
 				headPaths.push(path);
 				if (blob.isSymlink) links.push(path);
 			}
@@ -472,12 +492,18 @@ export class GitRecordReader {
 		return history;
 	}
 
+	/** Several reads can share this reader. While one of them waits for Git, another one can remove entries from the
+	 * cache or clear it. So every read works with its own copy of the cache. */
 	private async hydrate(files: RecordFile[]): Promise<void> {
-		const keys = [...new Set(files.map((file) => file.key).filter((key) => !this.blobs.has(key)))];
+		const contents = new Map(this.blobs);
+		const keys = [...new Set(files.map((file) => file.key).filter((key) => !contents.has(key)))];
 		for (let i = 0; i < keys.length; i += 1024) {
-			for (const [key, content] of await this.git.readBlobs(keys.slice(i, i + 1024))) this.blobs.set(key, content);
+			for (const [key, content] of await this.git.readBlobs(keys.slice(i, i + 1024))) {
+				contents.set(key, content);
+				this.blobs.set(key, content);
+			}
 		}
-		for (const file of files) file.content = this.blobs.get(file.key);
+		for (const file of files) file.content = contents.get(file.key);
 	}
 
 	/** A difference alone cannot tell a rename from a second copy, or tell
@@ -530,7 +556,7 @@ export class GitRecordReader {
 	/** A link belongs to the revision containing it. Load just that tree. */
 	async atCommit(commit: string, folders: string[]): Promise<RecordFile[]> {
 		const files: RecordFile[] = [];
-		for (const [path, blob] of await this.git.listTreeBlobs(commit, folders)) {
+		for (const [path, blob] of await this.listTree(commit, folders)) {
 			if (!/\.md$/i.test(path)) continue;
 			files.push({ path, key: blob.isSymlink ? `${commit}:./${path}` : blob.id });
 		}
@@ -549,7 +575,7 @@ export class GitRecordReader {
 		if (!first) return { base: [], others: [], hasLinks: false };
 		const objects: RecordFile[] = [];
 		const baseLinks: string[] = [];
-		for (const [path, blob] of await this.git.listTreeBlobs(first, folders)) {
+		for (const [path, blob] of await this.listTree(first, folders)) {
 			if (!/\.md$/i.test(path)) continue;
 			if (blob.isSymlink) baseLinks.push(path);
 			objects.push({ path, key: blob.isSymlink ? `${first}:./${path}` : blob.id });
@@ -625,7 +651,7 @@ export class GitRecordReader {
 				}
 			}
 			for (const { path, mtime, version } of tip.changes ?? []) {
-				if (!folders.some((folder) => path.startsWith(`${folder}/`))) continue;
+				if (!folders.some((folder) => path.startsWith(`${folder}/`)) || !this.covers(path)) continue;
 				touched.add(path);
 				if (!files.has(path) && tip.commit && !before.has(path)) {
 					before.set(path, { path, key: `${tip.commit}:./${path}` });
