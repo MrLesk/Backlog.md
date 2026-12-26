@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
@@ -36,6 +36,26 @@ async function addWorktree(mainRepo: string, testDir: string, branch: string): P
 	const worktree = join(testDir, "worktrees", branch);
 	await $`git worktree add ${worktree} -b ${branch}`.cwd(mainRepo).quiet();
 	return worktree;
+}
+
+async function moveBehindLink(repo: string, folder: string): Promise<void> {
+	const target = `${repo}-records`;
+	await rename(join(repo, folder), target);
+	// Junctions link directories on Windows without extra privileges; elsewhere they are symlinks.
+	await symlink(target, join(repo, folder), "junction");
+}
+
+async function moveToOwnRepository(repo: string, folder: string): Promise<void> {
+	// Git still looks into the folder as long as the outer repository tracks files in it.
+	await $`git rm -r --cached ${folder}`.cwd(repo).quiet();
+	await $`git init ${folder}`.cwd(repo).quiet();
+}
+
+/** Git records a commit for the folder, as for a submodule in a new worktree before `git submodule update --init`. */
+async function recordAsSubmodule(repo: string, folder: string): Promise<void> {
+	const commit = (await $`git rev-parse HEAD`.cwd(repo).text()).trim();
+	await $`git rm -r --cached ${folder}`.cwd(repo).quiet();
+	await $`git update-index --add --cacheinfo ${`160000,${commit},${folder}`}`.cwd(repo).quiet();
 }
 
 describe("ID allocation across git worktrees", () => {
@@ -114,6 +134,27 @@ describe("ID allocation across git worktrees", () => {
 		const mainTask = await mainCore.createTaskFromInput({ title: "Main task" }, false);
 
 		expect(mainTask.task.id).toBe("TASK-3");
+	});
+
+	it.each([
+		["the backlog folder is a link", (repo: string) => moveBehindLink(repo, "backlog")],
+		["the tasks folder is a link", (repo: string) => moveBehindLink(repo, "backlog/tasks")],
+		["the backlog folder is its own repository", (repo: string) => moveToOwnRepository(repo, "backlog")],
+		["the backlog folder is a submodule without its files", (repo: string) => recordAsSubmodule(repo, "backlog")],
+	])("allocates after tasks that Git does not report because %s", async (_reason, moveRecords) => {
+		testDir = createUniqueTestDir("worktree-unreported-task");
+		const mainRepo = await createRepository(testDir, "Worktree Unreported Task Test");
+		const sibling = await addWorktree(mainRepo, testDir, "feature-task");
+		await moveRecords(mainRepo);
+
+		const mainCore = new Core(mainRepo);
+		await mainCore.createTaskFromInput({ title: "First task" }, false);
+		const secondTask = await mainCore.createTaskFromInput({ title: "Second task" }, false);
+		// The first task is at position 1000, so the second one is last on the board.
+		expect(secondTask.task).toMatchObject({ id: "TASK-2", ordinal: 2000 });
+
+		const siblingTask = await new Core(sibling).createTaskFromInput({ title: "Sibling task" }, false);
+		expect(siblingTask.task.id).toBe("TASK-3");
 	});
 
 	it("allocates promoted draft task IDs after uncommitted sibling worktree tasks", async () => {
