@@ -12,6 +12,7 @@ const PLATFORM_CONTRACT_FILES = [
 	"src/test/git-certificate-trust.test.ts",
 	"src/test/id-generation.test.ts",
 	"src/test/markdown.test.ts",
+	"src/test/stable-read.test.ts",
 	"src/test/task-identity-index.test.ts",
 	"src/test/task-watcher.test.ts",
 	"src/test/worktree-refresh.test.ts",

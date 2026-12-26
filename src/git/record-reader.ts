@@ -170,7 +170,7 @@ export async function changedWorktreeFiles(git: GitOperations, fs: FileSystem, c
 			}
 			return { files, removed };
 		},
-		checkout,
+		[checkout],
 	);
 }
 
@@ -296,11 +296,14 @@ export async function captureRecordTips(
 			}
 			tip.worktree = project;
 			try {
+				const checkout = await filesystem.getGitCheckout(project);
+				// Git lists the files here, and only the files of this worktree, so no other checkout can change them. Only
+				// `folders` are watched. A document that moves out of a subfolder at this moment can be missing until the next read.
 				tip.changes = await readStableDirectories(
 					join(project, filesystem.backlogDirName),
 					folders.map((folder) => join(project, folder)),
 					() => liveChanges(git, project, tip.commit, folders),
-					await filesystem.getGitCheckout(project),
+					checkout ? [checkout] : [],
 				);
 			} catch (error) {
 				if (error instanceof WorktreeChangedError) throw error;
@@ -311,6 +314,19 @@ export async function captureRecordTips(
 		else tips.push(tip);
 	}
 	return tips;
+}
+
+/** Whether the other worktrees only saved or created records between two calls of `captureRecordTips`. A read in between
+ * is then still good: it has the old or the new text of a saved record, and a new record can wait for the next read.
+ * After a commit, a switch, a move or a removal the read must start again. */
+export function onlySavesBetween(before: readonly GitBranchTip[], after: readonly GitBranchTip[]): boolean {
+	const withoutSaves = (tips: readonly GitBranchTip[]) =>
+		JSON.stringify(
+			tips.map((tip) => ({ ...tip, changes: tip.changes?.filter(({ version }) => version === "deleted") })),
+		);
+	if (withoutSaves(before) !== withoutSaves(after)) return false;
+	const changedPaths = (tip?: GitBranchTip) => new Set(tip?.changes?.map(({ path }) => path));
+	return before.every((tip, index) => changedPaths(tip).isSubsetOf(changedPaths(after[index])));
 }
 
 async function walk(git: GitOperations, positive: string[], exclude?: string): Promise<Map<string, Commit>> {

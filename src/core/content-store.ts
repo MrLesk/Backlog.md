@@ -1,7 +1,7 @@
 import { type FSWatcher, watch } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import type { FileSystem } from "../file-system/operations.ts";
+import type { FileSystem, WorkingCopyTaskScan } from "../file-system/operations.ts";
 import { checkoutVersion } from "../file-system/stable-read.ts";
 import { parseDecision, parseDocument } from "../markdown/parser.ts";
 import { taskWithDetails } from "../markdown/task-body.ts";
@@ -155,7 +155,7 @@ export class ContentStore {
 	private taskBatchDepth = 0;
 	private pendingTaskNotification = false;
 	private readonly startupEvents: Array<() => Promise<void>> = [];
-	private localTaskRefreshPromise: Promise<void> | null = null;
+	private localTaskRefreshPromise: Promise<WorkingCopyTaskScan | undefined> | null = null;
 
 	private attachWatcherErrorHandler(watcher: FSWatcher, context: string): void {
 		watcher.on("error", (error) => {
@@ -251,8 +251,14 @@ export class ContentStore {
 			await this.ensureInitialized();
 			return;
 		}
+		// A refresh that is already running may have read a task before another program saved it. Every refresh that starts
+		// later is new enough for this call. The await saves a second read also when none is running: all calls of the same
+		// moment come here before the first of them starts a refresh, so they share that one.
+		const earlierScan = await this.localTaskRefreshPromise;
+		if (await earlierScan?.directoriesUnchanged()) return;
 		if (!this.localTaskRefreshPromise) {
 			const epoch = this.rootWatcherEpoch;
+			let finishedScan: WorkingCopyTaskScan | undefined;
 			const refresh = this.enqueueRoot(epoch, async () => {
 				const targetRoot = this.currentRoot();
 				const generation = this.nextContentRefreshGeneration("tasks");
@@ -284,7 +290,8 @@ export class ContentStore {
 				this.taskIdentityIndex = nextIndex;
 				this.replaceVisibleTasks(nextTasks);
 				if (changed) this.publishTaskChange();
-			});
+				finishedScan = loaded;
+			}).then(() => finishedScan);
 			this.localTaskRefreshPromise = refresh;
 			const clearRefreshPromise = () => {
 				if (this.localTaskRefreshPromise === refresh) this.localTaskRefreshPromise = null;

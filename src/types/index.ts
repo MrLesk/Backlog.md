@@ -664,7 +664,8 @@ export interface BacklogConfig {
 	hideEmptyColumns?: boolean;
 	remoteOperations?: boolean;
 	autoCommit?: boolean;
-	/** Disable all Git integration for filesystem-only projects. */
+	/** Disable all Git integration for filesystem-only projects. Only reads still notice when Git replaces the record files,
+	 * see `getRecordCheckouts`. */
 	filesystemOnly?: boolean;
 	zeroPaddedIds?: number;
 	includeDateTimeInDates?: boolean; // Whether to include time in new dates

@@ -7,6 +7,7 @@ import type { GitOperations } from "../git/operations.ts";
 import {
 	captureRecordTips,
 	GitRecordReader,
+	onlySavesBetween,
 	type RecordCommit,
 	type RecordFile,
 	RecordLocations,
@@ -34,6 +35,13 @@ import { parseTaskFile, taskFolders } from "./task-loader.ts";
 export interface Library {
 	documents: Document[];
 	decisions: Decision[];
+}
+
+/** The result of one read of all documents and decisions. */
+export interface LibraryRead extends Library {
+	/** Whether nothing changed since the read started, not even by a save. Only for the requests that waited for this read,
+	 * because they can share one answer. */
+	isUpToDate(): Promise<boolean>;
 }
 
 export interface RelatedRecords extends Library {
@@ -71,19 +79,21 @@ function parseFile(file: RecordFile, roots: string[]): RecordItem | undefined {
 	return { ...decision, path, ...(archived && { archived: true }) };
 }
 
-async function localLibrary(fs: FileSystem): Promise<Library> {
+async function localLibrary(fs: FileSystem): Promise<LibraryRead> {
+	const topFolders = libraryFolders(fs.backlogDirName).map((folder) => join(fs.rootDir, folder));
+	const folders = [...topFolders, ...(await fs.documentFolders())];
 	return readStableDirectories(
 		fs.backlogDir,
-		libraryFolders(fs.backlogDirName).map((folder) => join(fs.rootDir, folder)),
-		async () => {
+		folders,
+		async (directoriesUnchanged) => {
 			const [documents, decisions, archivedDecisions] = await Promise.all([
 				fs.listStoredDocuments(),
 				fs.listDecisions(),
 				fs.listArchivedDecisions(),
 			]);
-			return { documents, decisions: [...decisions, ...archivedDecisions] };
+			return { documents, decisions: [...decisions, ...archivedDecisions], isUpToDate: directoriesUnchanged };
 		},
-		await fs.getGitCheckout(),
+		await fs.getRecordCheckouts(folders),
 	);
 }
 
@@ -186,7 +196,7 @@ export class ContentReader {
 		return text;
 	}
 
-	async read(config: BacklogConfig | null, { requireComplete = false } = {}): Promise<Library> {
+	async read(config: BacklogConfig | null, { requireComplete = false } = {}): Promise<LibraryRead> {
 		const fs = this.fs;
 		if (config?.filesystemOnly || config?.checkActiveBranches === false) return localLibrary(fs);
 		this.git.setConfig(config);
@@ -198,7 +208,14 @@ export class ContentReader {
 		let tips = await capture();
 		for (let attempt = 0; attempt < 3; attempt++) {
 			const local = await localLibrary(fs);
-			if (!tips.some((tip) => !tip.current)) return local;
+			// Every request that shares this read started before the read ended, so one check after it is enough for all.
+			let check: Promise<boolean> | undefined;
+			const isUpToDate = () => {
+				check ??= (async () =>
+					(await local.isUpToDate()) && JSON.stringify(tips) === JSON.stringify(await capture()))();
+				return check;
+			};
+			if (!tips.some((tip) => !tip.current)) return { ...local, isUpToDate };
 			const records = await this.reader.read(tips, paths).catch((error) => {
 				if (error instanceof WorktreeChangedError) return null;
 				throw error;
@@ -269,7 +286,7 @@ export class ContentReader {
 					claimed.add(id);
 				}
 			}
-			const output: Library = { documents: [], decisions: [] };
+			const output: LibraryRead = { documents: [], decisions: [], isUpToDate };
 			const add = (item: RecordItem) => ("status" in item ? output.decisions.push(item) : output.documents.push(item));
 			const conflicts = [...disk].filter(([id]) => groups.has(id)).flatMap(([, items]) => items);
 			const committed =
@@ -310,7 +327,12 @@ export class ContentReader {
 			}
 			for (const group of groups.values()) for (const item of selectVersions(group)) add(item);
 			const verified = await capture();
-			if (JSON.stringify(tips) === JSON.stringify(verified)) {
+			// An edit sets `requireComplete`. It decides from this read what it may write, so it also starts again after a
+			// save in another worktree.
+			const isValid = requireComplete
+				? JSON.stringify(tips) === JSON.stringify(verified)
+				: onlySavesBetween(tips, verified);
+			if (isValid) {
 				output.documents.sort((a, b) => a.title.localeCompare(b.title) || (a.path ?? "").localeCompare(b.path ?? ""));
 				output.decisions = sortByTaskId(output.decisions);
 				return output;

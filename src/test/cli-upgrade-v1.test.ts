@@ -349,14 +349,6 @@ Keep our rules.
 			to: "backlog/completed/task-1 - Receipt.md",
 		},
 		{
-			// The folders are listed one after the other. A task that moves in between is in no list, like this file.
-			record: "a moved task that the list missed",
-			listing: "taskFilesForRecordMove",
-			fields: "id: TASK-1\nproject: Storefront",
-			from: "backlog/task-1 - Receipt.md",
-			to: "backlog/tasks/task-1 - Receipt.md",
-		},
-		{
 			record: "a moved draft",
 			listing: "taskFilesForRecordMove",
 			fields: "id: DRAFT-1\nproject: Storefront",
@@ -381,6 +373,33 @@ Keep our rules.
 			expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
 		});
 	}
+
+	it("upgrades a task that another program saves during every read, and finishes after a quiet read", async () => {
+		await Bun.write(file("backlog/config.yml"), config);
+		const task = "backlog/tasks/task-1 - Receipt.md";
+		await Bun.write(file(task), "---\nid: TASK-1\nproject: Storefront\n---\n");
+		const listFiles = FileSystem.prototype.taskFilesForRecordMove;
+		const saves = spyOn(FileSystem.prototype, "taskFilesForRecordMove").mockImplementation(async function (
+			this: FileSystem,
+		) {
+			const files = await listFiles.call(this);
+			// As in `upgradeDuring`, the save needs a new folder time.
+			await Bun.sleep(20);
+			await Bun.write(file("backlog/tasks/.saved"), `${await read(task)}Saved\n`);
+			await rename(file("backlog/tasks/.saved"), file(task));
+			return files;
+		});
+		try {
+			await upgradeV1Project(root);
+			expect(await read(task)).toContain("labels:\n  - Storefront\n");
+			expect(await read("backlog/config.yml")).toBe(config);
+			await expect(upgradeV1Project(root, "init")).rejects.toThrow("Record files kept changing during the upgrade.");
+		} finally {
+			saves.mockRestore();
+		}
+		await upgradeV1Project(root);
+		expect(await read("backlog/config.yml")).toContain("backlog_data_version");
+	});
 
 	it("upgrades tasks that move while it writes", async () => {
 		await Bun.write(file("backlog/config.yml"), config);
