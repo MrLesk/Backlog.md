@@ -2407,9 +2407,14 @@ export class FileSystem {
 	/** Every folder with documents, for `readStableDirectories`. The subfolders are included, because a change in one of
 	 * them does not change the folder above it. */
 	async documentFolders(): Promise<string[]> {
-		const active = await this.findDocumentFiles(this.docsDir, this.archiveDocsDir);
+		const active = await this.activeDocumentFolders();
 		const archived = await this.findDocumentFiles(this.archiveDocsDir, this.docsDir);
-		return [...active.folders, ...archived.folders];
+		return [...active, ...archived.folders];
+	}
+
+	/** Real paths, including empty folders that can receive their first document while the store is open. */
+	async activeDocumentFolders(): Promise<string[]> {
+		return (await this.findDocumentFiles(this.docsDir, this.archiveDocsDir)).folders;
 	}
 
 	/**

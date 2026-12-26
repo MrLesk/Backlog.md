@@ -518,6 +518,25 @@ describe("task watcher reconciliation", () => {
 			"show the first document in the linked folder",
 			getPlatformTimeout(4000),
 		);
+		await Bun.write(join(outside, "doc-7.md"), "---\nid: doc-7\ntitle: Edited\n---\n");
+		await waitUntil(
+			() => store.getDocuments()[0]?.title === "Edited",
+			"show the first edit without a second write",
+			getPlatformTimeout(4000),
+		);
+	});
+
+	it("shows the first document in an empty subfolder behind a link", async () => {
+		const outside = join(testDir, "guides");
+		await mkdir(join(outside, "deep"), { recursive: true });
+		await symlink(outside, join(core.fs.docsDir, "guides"), "junction");
+		const store = await openStoreWithoutExtraRead();
+		await Bun.write(join(outside, "deep", "doc-7.md"), "---\nid: doc-7\ntitle: First\n---\n");
+		await waitUntil(
+			() => store.getDocuments()[0]?.title === "First",
+			"show the first document in the nested folder",
+			getPlatformTimeout(4000),
+		);
 	});
 
 	it("shows edits in a document folder that is moved out and linked back while open", async () => {

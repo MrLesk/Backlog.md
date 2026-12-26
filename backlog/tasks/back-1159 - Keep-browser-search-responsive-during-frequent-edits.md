@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-26T18:49:03Z'
-updated_date: '2026-12-26T19:05:42Z'
+updated_date: '2026-12-26T19:13:52Z'
 field_updated_at:
-  status: '2026-12-26T19:05:42.815Z'
-  content: '2026-12-26T19:05:42.815Z'
+  status: '2026-12-26T19:13:52.512Z'
+  content: '2026-12-26T19:13:52.512Z'
 labels: []
 dependencies: []
 references:
@@ -21,6 +21,8 @@ modified_files:
   - src/test/server-search-endpoint.test.ts
   - src/test/web-task-detail-deeplink.test.tsx
   - src/web/App.tsx
+  - src/file-system/operations.ts
+  - src/test/task-watcher.test.ts
 type: bug
 ordinal: 700000
 workflow_history:
@@ -30,6 +32,12 @@ workflow_history:
     from: In Progress
     status: Done
     checked: {ac: [1, 2, 3], dod: [1, 2, 3]}
+  - at: '2026-12-26T19:11:39Z'
+    from: Done
+    status: In Progress
+  - at: '2026-12-26T19:13:52Z'
+    from: In Progress
+    status: Done
 ---
 
 ## Description
@@ -56,12 +64,16 @@ Frequent changes to a large project must not repeatedly rebuild the whole index 
 
 <!-- SECTION:PLAN:BEGIN -->
 Compare the reports with current main and measure the active browser path on an isolated store. Reuse unchanged entries and batch refreshes at the layer that owns them. Check query, readiness and watcher behavior.
+
+The watched snapshot must also include the first change behind a link. Track the existing document tree, including empty folders. Recheck only the affected collection when directory membership changes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 Reproduced overlapping browser reads and unnecessary scans. All 241 scoped tests passed, including change broadcasts, document refresh, dependency readiness, CLI reconciliation and branch updates. Types, Biome, build and Code Hygiene review passed. In a local project with 6,000 tasks and 400 documents, warm search after an edit dropped from 146–185 ms to 32–46 ms. All 20 edits and the changed document appeared after a burst.
+
+Two linked document regressions failed before the watcher change. A new file in an empty subfolder and its first in-place edit now reach the store. A directory change refreshes only that collection's tracked paths. All 272 focused tests, types, Biome, build and Code Hygiene review passed. A second 6,000-task run took 40–59 ms after edits and showed all 20 edits and the changed document.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

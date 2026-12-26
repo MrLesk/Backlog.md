@@ -87,9 +87,9 @@ function watchedDocumentPath(docsDir: string, absolutePath: string, relativePath
  * The paths in `directory` whose changes no watcher reports, because they lie somewhere else: links, and the Markdown
  * files of a folder below `docsDir` that is reached through a link.
  */
-async function linkedPaths(directory: string, docsDir: string): Promise<string[]> {
+async function linkedPaths(directory: string, docsDir?: string): Promise<string[]> {
 	try {
-		const behindLink = isWithin(docsDir, directory) && !isWithin(await realpath(docsDir), await realpath(directory));
+		const behindLink = docsDir !== undefined && !isWithin(await realpath(docsDir), directory);
 		const entries = await readdir(directory, { withFileTypes: true });
 		return entries
 			.filter((entry) => entry.isSymbolicLink() || (behindLink && isDocumentFileSelector(entry.name)))
@@ -793,7 +793,6 @@ export class ContentStore {
 		const fs = this.filesystem;
 		const taskDirs = [fs.tasksDir, fs.completedTasksDir, fs.archiveTasksDir];
 		const versions = new Map<string, bigint>();
-		const linked = new Map<string, string[]>();
 		const timeChanged = async (path: string) => {
 			const time = await stat(path, { bigint: true }).then(
 				// A linked file that is not Markdown holds no record. A log, for example, may change all the time.
@@ -805,29 +804,37 @@ export class ContentStore {
 			return previous !== undefined && previous !== time;
 		};
 		const anyTimeChanged = async (paths: string[]) => (await Promise.all(paths.map(timeChanged))).includes(true);
-		const changed = async (directories: string[]) => {
-			const directoryChanged = await anyTimeChanged(directories);
-			// Links come and go only when a directory changes, so list them again only then. Forget every list,
-			// because a directory that is replaced by a link changes only its parent.
-			if (directoryChanged) linked.clear();
-			for (const directory of directories)
-				if (!linked.has(directory)) linked.set(directory, await linkedPaths(directory, fs.docsDir));
-			const linkedChanged = await anyTimeChanged(directories.flatMap((directory) => linked.get(directory) ?? []));
-			return directoryChanged || linkedChanged;
+		// Record the initial times of newly found files before the refresh that publishes them.
+		// Otherwise the next edit can become the baseline and go unnoticed.
+		const follow = async (folders: () => Promise<string[]>, docsDir?: string) => {
+			let directories: string[] = [];
+			let links: string[] = [];
+			const scan = async () => {
+				directories = await folders();
+				links = (await Promise.all(directories.map((directory) => linkedPaths(directory, docsDir)))).flat();
+				await anyTimeChanged([...directories, ...links]);
+			};
+			await scan();
+			return async () => {
+				if (!(await anyTimeChanged(directories))) return anyTimeChanged(links);
+				await scan();
+				return true;
+			};
 		};
-		await changed([...taskDirs, fs.docsDir, fs.decisionsDir]);
+		const tasksChanged = await follow(async () => taskDirs);
+		const decisionsChanged = await follow(async () => [fs.decisionsDir]);
+		const documentsChanged = await follow(async () => {
+			const folders = await fs.activeDocumentFolders();
+			return folders.length ? folders : [fs.docsDir];
+		}, fs.docsDir);
 		let busy = false;
 		const timer = setInterval(() => {
 			if (busy || !this.initialized || !this.isRootWatcherCurrent(epoch)) return;
 			busy = true;
 			void this.enqueueRoot(epoch, async () => {
-				if (await changed(taskDirs)) await this.refreshTasksFromDisk(undefined, epoch);
-				if (await changed([fs.decisionsDir])) await this.refreshDecisionsFromDisk(undefined, epoch);
-				const docs = new Set([
-					fs.docsDir,
-					...this.cachedDocuments.map((doc) => dirname(join(fs.docsDir, doc.path ?? ""))),
-				]);
-				if (await changed([...docs])) await this.refreshDocumentsFromDisk(undefined, epoch);
+				if (await tasksChanged()) await this.refreshTasksFromDisk(undefined, epoch);
+				if (await decisionsChanged()) await this.refreshDecisionsFromDisk(undefined, epoch);
+				if (await documentsChanged()) await this.refreshDocumentsFromDisk(undefined, epoch);
 			}).finally(() => {
 				busy = false;
 			});
