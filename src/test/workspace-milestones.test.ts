@@ -14,7 +14,7 @@ import { BacklogServer } from "../server/index.ts";
 import { buildDeliveryGridRows } from "../ui/statistics-tui-model.ts";
 import { subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
 import { projectField } from "../web/lib/workspace-milestones.ts";
-import type { WorkspaceProjectView } from "../web/lib/workspace-overview.ts";
+import { labelWorkspaceProjects, type WorkspaceProjectView } from "../web/lib/workspace-overview.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, safeCleanup } from "./test-utils.ts";
 
@@ -258,8 +258,8 @@ describe("milestones of a workspace", () => {
 		]);
 
 		await createProject("platform", "Platform", { projects: ["./web", "./shop"] });
-		expect(await linesOf("milestone", "list")).toContain("    [billing] m-0: The project is not in this workspace.");
-		// The key in the link names billing, although another project is called the same now.
+		expect(await linesOf("milestone", "list")).toContain("    [billing] m-0: The workspace cannot find this project.");
+		// The tree path in the link names billing, although another project is called the same now.
 		await createProject("platform/web", "Billing");
 		expect(await linesOf("milestone", "unlink", "Release 1.0", "billing")).toEqual([
 			"Unlinked billing: milestone m-0. The project itself is not changed.",
@@ -271,6 +271,92 @@ describe("milestones of a workspace", () => {
 			"",
 		]);
 		expect((await linesOf("milestone", "list", "--archived")).slice(1)).toEqual(["  [web] m-0: Release 1.0"]);
+	});
+
+	it.each([
+		{ state: "missing", reason: "The project folder is missing." },
+		{ state: "removed", reason: "The workspace cannot find this project." },
+	])(
+		"keeps the link of a $state project broken when another one has the same folder name",
+		async ({ state, reason }) => {
+			await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["web"] });
+			await milestonesOf("platform/shop/web").addMilestone({ name: "Beta" });
+			if (state === "missing") await rm(join(platform, "web"), { recursive: true });
+			else await createProject("platform", "Platform", { projects: ["./shop", "../billing"] });
+
+			// Beta is m-0 too, but nobody linked it.
+			expect((await linesOf("milestone", "list")).slice(0, 4)).toEqual([
+				"Active milestones (2):",
+				"  [.] m-0: Release 1.0 (0/0 done)",
+				`    [web] m-0: ${reason}`,
+				"  [shop/web] m-0: Beta (0/0 done)",
+			]);
+			const renamed = await linesOf("milestone", "rename", "Release 1.0", "Release 2.0", "--due-date", "2027-03-01");
+			expect(renamed.at(-1)).toBe(`[web] m-0: not changed. ${reason}`);
+			expect(await milestoneTitles("platform/shop/web")).toEqual(["m-0 Beta"]);
+			expect(await linesOf("milestone", "unlink", "Release 2.0", "web")).toEqual([
+				"Unlinked web: milestone m-0. The project itself is not changed.",
+			]);
+		},
+	);
+
+	it("refuses to link the second of two folders with the same name while the first one is missing", async () => {
+		await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["web"] });
+		await createProject("platform", "Platform", { projects: ["./web", "../repos/web", "./shop"] });
+		await createProject("repos/web", "Repos web");
+		await rm(join(platform, "web"), { recursive: true });
+		await $`git add . && git commit -q -m "Web in another folder"`.cwd(root);
+		const base = await headCommit();
+
+		const message =
+			'Cannot link ../repos/web: in this workspace, the name "web" belongs to ./web, which cannot be read.';
+		for (const args of [
+			["link", "Release 1.0", "shop", "../repos/web"],
+			["add", "Release 2.0", "--link", "shop,../repos/web"],
+		]) {
+			const refused = await backlog("milestone", ...args);
+			expect(refused.exitCode, args.join(" ")).toBe(1);
+			expect(refused.stderr).toContain(message);
+		}
+		// The forms name the projects by their folders. The missing one stays selected, and the second one is added.
+		const linkedProjects = [join(platform, "web"), join(root, "repos/web")];
+		const edit = { from: "Release 1.0", to: "Release 1.1", linkedProjects };
+		await expect(milestonesOf("platform").editMilestone(edit)).rejects.toThrow(message);
+		expect(await commitsSince(base)).toEqual([]);
+		expect(await changedFiles()).toBe("");
+	});
+
+	it("keeps a link broken while its nested workspace is missing and another one has the same folder name", async () => {
+		await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["shop/pay"] });
+		await createProject("platform", "Platform", { projects: ["./shop", "../repos/shop"] });
+		await createProject("repos/shop", "Repos shop", { projects: ["./pay"] });
+		await createProject("repos/shop/pay", "Repos pay");
+		await milestonesOf("repos/shop/pay").addMilestone({ name: "Beta" });
+		await rm(join(platform, "shop"), { recursive: true });
+
+		// Beta is m-0 too and its project has the tree path in the link, but nobody linked it.
+		expect((await linesOf("milestone", "list")).slice(0, 4)).toEqual([
+			"Active milestones (2):",
+			"  [.] m-0: Release 1.0 (0/0 done)",
+			"    [shop/pay] m-0: The workspace cannot find this project.",
+			"  [shop/pay] m-0: Beta (0/0 done)",
+		]);
+		await linesOf("milestone", "rename", "Release 1.0", "Release 2.0", "--due-date", "2027-03-01");
+		expect(await milestoneTitles("repos/shop/pay")).toEqual(["m-0 Beta"]);
+
+		const refused = await backlog("milestone", "add", "Release 3.0", "--link", "../repos/shop/pay");
+		expect(refused.exitCode).toBe(1);
+		expect(refused.stderr).toContain('the name "shop" belongs to ./shop, which cannot be read.');
+		expect(await milestoneTitles("platform")).toEqual(["m-0 Release 2.0 2027-03-01"]);
+	});
+
+	it("removes the link to a project that left a nested workspace by the name in the list", async () => {
+		await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["shop/pay"] });
+		await createProject("platform/shop", "Shop", { projects: ["./web"] });
+		expect(await linesOf("milestone", "list")).toContain("    [shop/pay] m-0: The workspace cannot find this project.");
+		expect(await linesOf("milestone", "unlink", "Release 1.0", "shop/pay")).toEqual([
+			"Unlinked shop/pay: milestone m-0. The project itself is not changed.",
+		]);
 	});
 
 	it("filters tasks and counts statistics by a workspace milestone and all milestones it is linked to", async () => {
@@ -415,7 +501,7 @@ describe("milestones of a workspace", () => {
 		await milestonesOf("platform").editMilestone({ ...edit, linkedProjects: ["shop", "billing", "shop/pay"] });
 		const [release] = await new Core(platform).filesystem.listMilestones();
 		expect(release).toMatchObject({ title: "Release 2.0", dueDate: "2027-03-01" });
-		expect(release?.projectMilestones).toEqual(["shop::m-0", "billing::m-0", "pay::m-0"]);
+		expect(release?.projectMilestones).toEqual(["shop::m-0", "billing::m-0", "shop/pay::m-0"]);
 		// Web is not linked any more, so its milestone stays. Shop's own link to its web still follows the rename.
 		expect(await milestoneTitles("platform/web")).toEqual(["m-0 Release 1.0"]);
 		expect(await milestoneTitles("platform/shop")).toEqual(["m-0 Release 2.0 2027-03-01"]);
@@ -436,15 +522,24 @@ describe("milestones of a workspace", () => {
 		const read = async (path: string) => (await fetch(origin + path)).json();
 		const send = async (method: string, path: string, body: object) =>
 			await fetch(origin + path, { method, body: JSON.stringify(body) });
-		try {
+		const readShopProjectField = async (errorOfShop?: string) => {
 			const { projects }: { projects: WorkspaceProjectView[] } = await read("/api/workspace");
 			const [release]: MilestoneRow[] = await read("/workspace/api/milestones?scope=shop");
-			const pageProjects = subtreeProjectsOfScope(projects, "shop");
-			const { choices, linked } = projectField(pageProjects, "shop", release?.linkedMilestones);
-			// Not the workspace's own project called web, which is not a project of the shop.
+			const [shop, ...ownProjects] = subtreeProjectsOfScope(labelWorkspaceProjects(projects), "shop");
+			const shopProjects = shop ? [{ ...shop, error: errorOfShop }, ...ownProjects] : [];
+			return projectField(shopProjects, "shop", release?.linkedMilestones);
+		};
+		try {
+			const { choices, linked } = await readShopProjectField();
+			// The workspace's own project called web is not one of the shop, so neither its folder nor its name is offered.
 			const [pay, shopWeb] = [join(platform, "shop/pay"), join(platform, "shop/web")];
-			expect(choices.map(({ value }) => value)).toEqual([pay, shopWeb]);
+			expect(choices).toMatchObject([
+				{ value: pay, name: "Pay" },
+				{ value: shopWeb, name: "web" },
+			]);
 			expect(linked).toEqual([shopWeb]);
+			// A page adds an error to a project that it could not load. The link still leads to the same folder.
+			expect((await readShopProjectField("Failed to fetch")).linked).toEqual([shopWeb]);
 
 			const edit = { title: "Release 2.0", linkedProjects: [pay] };
 			const edited = await send("PUT", "/projects/shop/api/milestones/m-0", edit);
@@ -456,6 +551,15 @@ describe("milestones of a workspace", () => {
 			expect(await milestoneTitles("platform/web")).toEqual([]);
 			const archived = await read("/workspace/api/milestones?scope=shop&archived=true");
 			expect(archived).toMatchObject([{ treePath: "shop", title: "Old plan" }]);
+
+			// Pay leaves the shop. Its link stays selected, so an edit of the title keeps it.
+			await createProject("platform/shop", "Shop", { projects: ["./web"] });
+			const { linked: linkedProjects } = await readShopProjectField();
+			const renamed = { title: "Release 2.1", linkedProjects };
+			const response = await send("PUT", "/projects/shop/api/milestones/m-0", renamed);
+			expect(response.status, await response.text()).toBe(200);
+			const [renamedRelease] = await new Core(join(platform, "shop")).filesystem.listMilestones();
+			expect(renamedRelease).toMatchObject({ title: "Release 2.1", projectMilestones: ["pay::m-0"] });
 
 			const inBilling = { title: "Release 3.0", linkedProjects: [join(root, "billing")] };
 			const refused = await send("POST", "/projects/@root/api/milestones", inBilling);

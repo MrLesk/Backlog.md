@@ -2,7 +2,7 @@ import { rename as moveFile } from "node:fs/promises";
 import { resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import type { Milestone, Task } from "../types/index.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
-import { projectReference, splitProjectReference } from "../utils/record-reference.ts";
+import { findLinkedProject, findTreePathOwner } from "../utils/milestone-projects.ts";
 import { formatVacatedIdCleanupMessage, type VacatedIdCleanupReport } from "../utils/task-links.ts";
 import { formatUtcDateForDisplay } from "../utils/utc-date-display.ts";
 import { Core } from "./backlog.ts";
@@ -14,7 +14,12 @@ import {
 	milestoneKey,
 	normalizeMilestoneName,
 } from "./milestone-lifecycle.ts";
-import { findLinkedProject, readMilestoneLinks, uniqueMilestoneLinks } from "./milestone-links.ts";
+import {
+	formatMilestoneLink,
+	parseMilestoneLink,
+	readMilestoneLinks,
+	uniqueMilestoneLinks,
+} from "./milestone-links.ts";
 import { findWorkspaceProject, requireWorkspaceProject } from "./workspace.ts";
 
 export {
@@ -189,17 +194,25 @@ function errorCodeOf(error: unknown): MilestoneErrorCode {
 	return error instanceof MilestoneOperationError ? error.code : "INTERNAL_ERROR";
 }
 
+/** The project that `selector` names. Refuses one whose tree path belongs to another project. */
 function requireProjectToLink(projects: WorkspaceProject[], selector: string, workspaceRoot: string): WorkspaceProject {
 	try {
-		return requireWorkspaceProject(projects, selector, workspaceRoot);
+		const project = requireWorkspaceProject(projects, selector, workspaceRoot);
+		const owner = findTreePathOwner(projects, project.treePath ?? project.id);
+		if (owner && owner !== project) {
+			throw new Error(
+				`Cannot link ${project.relativePath}: in this workspace, the name "${owner.treePath}" belongs to ${owner.relativePath}, which cannot be read. If ${owner.relativePath} is no longer needed, take it out of "projects" in the workspace configuration.`,
+			);
+		}
+		return project;
 	} catch (error) {
 		throw new MilestoneOperationError(error instanceof Error ? error.message : String(error), "VALIDATION_ERROR");
 	}
 }
 
 /**
- * The links to the project that `selector` names. The key in a link goes first: it is the only name of a project that
- * left the workspace, and another project can be called the same.
+ * The links to the project that `selector` names. The tree path in a link goes first: it is the only name of a project
+ * that left the workspace, and another project can be called the same.
  */
 function linksToProject(
 	references: string[],
@@ -207,13 +220,13 @@ function linksToProject(
 	selector: string,
 	workspaceRoot: string,
 ): string[] {
-	const keyOf = (reference: string) => splitProjectReference(reference).project ?? "";
-	const withThisKey = references.filter((reference) => keyOf(reference) === selector.toLowerCase());
-	if (withThisKey.length > 0) return withThisKey;
+	const treePathOf = (reference: string) => parseMilestoneLink(reference).treePathInOwner;
+	const withThisTreePath = references.filter((reference) => treePathOf(reference) === selector.toLowerCase());
+	if (withThisTreePath.length > 0) return withThisTreePath;
 
 	const project = findWorkspaceProject(projects, selector, workspaceRoot);
 	if (!project) return [];
-	return references.filter((reference) => findLinkedProject(projects, keyOf(reference)) === project);
+	return references.filter((reference) => findLinkedProject(projects, treePathOf(reference)) === project);
 }
 
 function formatTaskIdList(taskIds: string[], limit = 20): string {
@@ -413,7 +426,7 @@ export class MilestoneHandlers {
 		return { message: messages.join("\n") };
 	}
 
-	/** Removes the links to the projects. A project that left the workspace is named by the key in the link. */
+	/** Removes the links to the projects. A project that left the workspace is named by the tree path in the link. */
 	async unlinkMilestone(args: MilestoneLinkArgs): Promise<{ message: string }> {
 		const milestone = await this.requireActiveMilestone(args.name);
 		const root = this.core.filesystem.rootDir;
@@ -424,14 +437,13 @@ export class MilestoneHandlers {
 			const references = linksToProject(milestone.projectMilestones ?? [], projects, selector, root);
 			if (references.length === 0) {
 				// Refuses a name that is neither linked nor a project of the workspace.
-				const { treePath } = requireWorkspaceProject(projects, selector, root);
-				messages.push(`${treePath} is not linked.`);
+				requireWorkspaceProject(projects, selector, root);
+				messages.push(`${selector} is not linked.`);
 			}
 			for (const reference of references) {
-				const { project: key = "", id } = splitProjectReference(reference);
-				const name = findLinkedProject(projects, key)?.treePath ?? key;
+				const { treePathInOwner, milestoneId } = parseMilestoneLink(reference);
 				removed.add(reference);
-				messages.push(`Unlinked ${name}: milestone ${id}. The project itself is not changed.`);
+				messages.push(`Unlinked ${treePathInOwner}: milestone ${milestoneId}. The project itself is not changed.`);
 			}
 		}
 		if (removed.size > 0) {
@@ -464,10 +476,11 @@ export class MilestoneHandlers {
 	): Promise<PlannedLink[]> {
 		const root = this.core.filesystem.rootDir;
 		const selected = new Set(selectors.map((selector) => requireProjectToLink(projects, selector, root)));
-		const links = (milestone.projectMilestones ?? []).map(splitProjectReference);
+		const links = (milestone.projectMilestones ?? []).map(parseMilestoneLink);
 		const plannedLinks: PlannedLink[] = [];
 		for (const project of selected) {
-			const linkedId = links.find((link) => link.project === project.id)?.id;
+			const link = links.find(({ treePathInOwner }) => findLinkedProject(projects, treePathInOwner) === project);
+			const linkedId = link?.milestoneId;
 			const existing = linkedId ? undefined : await this.findMilestoneToLink(project, milestone.title);
 			plannedLinks.push({ project, linkedId, existing });
 		}
@@ -496,16 +509,16 @@ export class MilestoneHandlers {
 		const references: string[] = [];
 		const messages: string[] = [];
 		for (const { project, linkedId, existing } of plannedLinks) {
-			const name = project.treePath ?? project.id;
+			const treePath = project.treePath ?? project.id;
 			if (linkedId) {
-				messages.push(`${name} is already linked: milestone ${linkedId}.`);
+				messages.push(`${treePath} is already linked: milestone ${linkedId}.`);
 				continue;
 			}
 			const create = async () =>
 				(await new MilestoneHandlers(new Core(project.path)).addMilestone({ name: title, dueDate })).milestone;
-			const { id } = existing ?? (await withProjectInError(name, create, FINISH_HINT));
-			references.push(projectReference(project.id, id));
-			messages.push(`Linked ${name}: ${existing ? "existing" : "created"} milestone ${id}.`);
+			const { id } = existing ?? (await withProjectInError(treePath, create, FINISH_HINT));
+			references.push(formatMilestoneLink(treePath, id));
+			messages.push(`Linked ${treePath}: ${existing ? "existing" : "created"} milestone ${id}.`);
 		}
 		return { references, messages };
 	}
@@ -578,7 +591,7 @@ export class MilestoneHandlers {
 
 	/**
 	 * Compares the links of a milestone with the projects it should have. `kept` are the links to keep, `unlinked` the
-	 * project keys of the other links, and `added` the selectors of the projects that have no link yet.
+	 * tree paths of the other links, and `added` the selectors of the projects that have no link yet.
 	 */
 	private async compareLinks(references: string[], selectors: string[]) {
 		const root = this.core.filesystem.rootDir;
@@ -593,7 +606,7 @@ export class MilestoneHandlers {
 		const removed = references.filter((reference) => !kept.has(reference));
 		return {
 			kept: [...kept],
-			unlinked: removed.map((reference) => splitProjectReference(reference).project ?? ""),
+			unlinked: removed.map((reference) => parseMilestoneLink(reference).treePathInOwner),
 			added,
 		};
 	}

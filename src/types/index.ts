@@ -384,8 +384,8 @@ export interface Milestone {
 	title: string;
 	dueDate?: string;
 	/**
-	 * Only for a milestone of a workspace: the project milestones it is linked to, as `web::m-1`. The project
-	 * keys are those of the workspace that owns this milestone. See src/core/milestone-links.ts.
+	 * Only for a milestone of a workspace: the project milestones it is linked to, such as `web::m-1`. Use the
+	 * functions of src/core/milestone-links.ts to write and read these entries.
 	 */
 	projectMilestones?: string[];
 	description: string;

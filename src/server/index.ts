@@ -306,7 +306,8 @@ export class BacklogServer {
 		await this.reconcileWorkspace();
 		const projects = await Promise.all(
 			this.workspace.projects.map(async (entry) => {
-				const project = this.projects.get(entry.id);
+				// An open project with the key of an entry that cannot be read is another project.
+				const project = entry.error ? undefined : this.projects.get(entry.id);
 				if (!project) return entry;
 				try {
 					return { ...entry, projectName: await readProjectName(project) };

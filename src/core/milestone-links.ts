@@ -1,28 +1,35 @@
 /**
  * Links from a milestone of a workspace to milestones of its projects, for example for a release that needs work in
- * several of them. The workspace milestone's file lists them under `project_milestones`, as `web::m-1`. A project
- * does not know its workspace, so nothing in the project points back.
+ * several of them. The workspace milestone's file lists them under `project_milestones`. A project does not know its
+ * workspace, so nothing in the project points back.
  *
- * The project keys are those of the workspace that owns the file. A nested workspace can use the same key for
- * another project, so its links are always read with its own projects, wherever the command runs.
+ * A link names the project by its tree path in the workspace: `web::m-1`, or `shop/web::m-1` for the project `web` of
+ * the nested workspace `shop`. This is not the path of its folder: the project in `./apps/web` is `web`. The folder
+ * name alone is not enough: while `web` is missing, its link would lead to `shop/web`.
+ *
+ * The tree path starts at the workspace that owns the milestone file. A milestone of `shop` stores `web::m-1` for its
+ * own project, so its links are always read with the projects of `shop`, wherever the command runs.
  */
 import { existsSync } from "node:fs";
 import { FileSystem } from "../file-system/operations.ts";
 import { mapWorkspaceProjects, resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import type { Milestone } from "../types/index.ts";
-import { splitProjectReference } from "../utils/record-reference.ts";
+import { findLinkedProject } from "../utils/milestone-projects.ts";
 import { type MilestoneRef, milestoneKey, milestoneLinkKey } from "./milestone-lifecycle.ts";
 
-/** One entry of `project_milestones`. */
+/** One entry of `project_milestones`, with the milestone it leads to. */
 export interface MilestoneLink {
 	/** The same for every link to one milestone, see {@link milestoneLinkKey}. */
 	key: string;
-	/** The project's key in the workspace that owns the link. */
-	projectKey: string;
-	/** The project's path in the workspace tree. */
+	/** The project's tree path in the workspace that owns the link, as the entry has it. */
+	treePathInOwner: string;
+	/**
+	 * The project's tree path in the workspace that is read. For a link of the nested workspace `shop`, it starts with
+	 * `shop/`.
+	 */
 	treePath: string;
 	milestoneId: string;
-	/** Missing when the workspace has no project with that key. */
+	/** Missing when the workspace that owns the link cannot find it, see {@link findLinkedProject}. */
 	project?: WorkspaceProject;
 	target: LinkTarget;
 	/** The links of the linked milestone, when its project is a workspace too. */
@@ -39,10 +46,17 @@ interface ReadLinksOptions {
 	checkProject?: (root: string) => Promise<unknown>;
 }
 
-/** The project a stored link names. A project that cannot be read never hides a readable one with the same key. */
-export function findLinkedProject(projects: WorkspaceProject[], projectKey: string): WorkspaceProject | undefined {
-	const sameKey = projects.filter((project) => project.id === projectKey);
-	return sameKey.find((project) => !project.error) ?? sameKey[0];
+/** The entry of `project_milestones` for a link. `treePathInOwner` is the project's `treePath` in this workspace. */
+export function formatMilestoneLink(treePathInOwner: string, milestoneId: string): string {
+	return `${treePathInOwner}::${milestoneId}`;
+}
+
+/** Reads an entry that {@link formatMilestoneLink} wrote. */
+export function parseMilestoneLink(reference: string): Pick<MilestoneLink, "treePathInOwner" | "milestoneId"> {
+	// The file can be edited by hand. Tree paths are always in lower case. Text after a second `::` stays in the ID, so
+	// that the link is shown as broken.
+	const [treePath = "", ...idParts] = reference.split("::");
+	return { treePathInOwner: treePath.toLowerCase(), milestoneId: idParts.join("::") };
 }
 
 /**
@@ -57,21 +71,20 @@ export async function readMilestoneLinks(
 	above: string[] = [],
 ): Promise<MilestoneLink[]> {
 	if (!milestone.projectMilestones?.length) return [];
-	const path = [...above, milestoneLinkKey(ownerRoot, milestone.id)];
+	const wayDown = [...above, milestoneLinkKey(ownerRoot, milestone.id)];
 	const projects = await resolveSubprojectTree(ownerRoot);
 	const links = await mapWorkspaceProjects(milestone.projectMilestones, async (reference) => {
-		const { project: projectKey = "", id: milestoneId } = splitProjectReference(reference);
-		const project = findLinkedProject(projects, projectKey);
-		const pathInOwner = project?.treePath ?? projectKey;
-		const treePath = ownerPath === "." ? pathInOwner : `${ownerPath}/${pathInOwner}`;
+		const { treePathInOwner, milestoneId } = parseMilestoneLink(reference);
+		const project = findLinkedProject(projects, treePathInOwner);
+		const treePath = ownerPath === "." ? treePathInOwner : `${ownerPath}/${treePathInOwner}`;
 		const key = milestoneLinkKey(project?.path ?? treePath, milestoneId);
-		if (path.includes(key)) return [];
+		if (wayDown.includes(key)) return [];
 		const target = await readLinkTarget(project, milestoneId, checkProject);
 		const links =
 			"error" in target
 				? []
-				: await readMilestoneLinks(target.root, target.milestone, { ownerPath: treePath, checkProject }, path);
-		return [{ key, projectKey, treePath, milestoneId, project, target, links }];
+				: await readMilestoneLinks(target.root, target.milestone, { ownerPath: treePath, checkProject }, wayDown);
+		return [{ key, treePathInOwner, treePath, milestoneId, project, target, links }];
 	});
 	return links.flat();
 }
@@ -108,7 +121,7 @@ async function readLinkTarget(
 	milestoneId: string,
 	checkProject: ReadLinksOptions["checkProject"],
 ): Promise<LinkTarget> {
-	if (!project) return { error: "The project is not in this workspace." };
+	if (!project) return { error: "The workspace cannot find this project." };
 	if (!existsSync(project.path)) return { error: "The project folder is missing." };
 	if (project.error) return { error: project.error };
 	const files = new FileSystem(project.path);
