@@ -13,7 +13,7 @@ import {
 	resolveDecisionCapabilities,
 	resolveDocumentCapabilities,
 } from "../../core/record-lifecycle.ts";
-import { configuredWorkflowStatuses, parseSearchTypes, searchQueryForConfig } from "../../core/search-filters.ts";
+import { configuredWorkflowStatuses, parseSearchTypes, searchQueryForBrowser } from "../../core/search-filters.ts";
 import { SearchIndex } from "../../core/search-service.ts";
 import {
 	computeBrowserSnapshotStatistics,
@@ -479,7 +479,7 @@ export class ApiClient {
 		if (this.snapshot && this.snapshotSearch) {
 			const options = { ...filters, limit, type: types, modifiedFile: filters.modifiedFiles };
 			try {
-				const parsed = searchQueryForConfig(options, this.snapshot.config, parseSearchTypes(options));
+				const parsed = searchQueryForBrowser(options, this.snapshot.config, parseSearchTypes(options));
 				return this.snapshotSearch.search({ query, ...parsed });
 			} catch (error) {
 				if (error instanceof RecordRefusedError) throw new ApiError(error.message, 400);

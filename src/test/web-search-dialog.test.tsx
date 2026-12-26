@@ -375,6 +375,10 @@ describe("search dialog", () => {
 		await typeQuery("redirect");
 
 		expect(options().map(resultIdOf)).toEqual(["BACK-2"]);
+		// The status "In Progress", not finished yet.
+		await typeQuery("redirect status:inprog");
+		expect(options()).toEqual([]);
+		expect(statusLine()).toBe("No matching results");
 		const requests = (globalThis.fetch as unknown as Mock<typeof fetch>).mock.calls.map(([url]) => String(url));
 		expect(requests.some((url) => url.includes("/api/search"))).toBe(false);
 	});

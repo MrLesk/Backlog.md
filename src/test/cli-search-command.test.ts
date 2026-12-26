@@ -104,6 +104,14 @@ describe("CLI search command", () => {
 		expect(priorityStdout).toContain("TASK-2 - High priority follow-up");
 	});
 
+	it("rejects a status that the project does not have", async () => {
+		const result = await $`bun ${cliPath} search central --status Bogus --json`.cwd(TEST_DIR).nothrow().quiet();
+
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout.toString()).toBe("");
+		expect(result.stderr.toString()).toContain("Invalid status: Bogus. Valid statuses are: To Do, In Progress, Done");
+	});
+
 	it("applies result limit", async () => {
 		const result = await $`bun ${cliPath} search search --plain --limit 1`.cwd(TEST_DIR).quiet();
 		expect(result.exitCode).toBe(0);

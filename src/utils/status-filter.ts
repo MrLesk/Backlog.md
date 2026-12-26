@@ -1,20 +1,26 @@
 /**
- * Shared multi-status matching for task filters, used by Core.applyTaskFilters,
- * ContentStore.getTasks, FileSystem.listTasks, and the interactive task views so every
- * surface agrees on how a status selection is compared.
- *
- * Status names are matched case-insensitively after trimming. Blank names are dropped,
- * and an empty selection matches nothing by design: callers skip filtering when the set
- * is empty instead of treating it as "match every task".
+ * The form in which this file compares status names. Letter case and spaces do not matter, so a person can type "todo"
+ * for "To Do". The check of a typed name and the comparison with the tasks use the same form. Otherwise a name that the
+ * settings accept would miss a task whose file writes it with other spaces.
+ * Headings, columns and counts are stricter: for them "Todo" and "To Do" are two statuses, as in
+ * `normalizeStatusForComparison` (terminal-status.ts).
+ */
+function normalizeStatusName(status: string): string {
+	return status.toLowerCase().replace(/\s+/g, "");
+}
+
+/**
+ * The names of a status filter, for `statusMatchesSet`. Blank names are dropped. An empty set means that there is no
+ * filter, so callers skip the comparison then.
  */
 export function normalizeStatusSet(values: string | string[] | undefined): Set<string> {
 	const list = Array.isArray(values) ? values : values ? [values] : [];
-	return new Set(list.map((value) => value.trim().toLowerCase()).filter((value) => value.length > 0));
+	return new Set(list.map(normalizeStatusName).filter((value) => value.length > 0));
 }
 
-/** Case-insensitive check of one task's status against a set from `normalizeStatusSet`. */
+/** Whether a set from `normalizeStatusSet` contains the status of a task. */
 export function statusMatchesSet(wanted: Set<string>, status: string | null | undefined): boolean {
-	return wanted.has((status ?? "").toLowerCase());
+	return wanted.has(normalizeStatusName(status ?? ""));
 }
 
 /** Resolve names entered in filters against the same allowed statuses on every surface. */
@@ -22,10 +28,9 @@ export function resolveConfiguredStatuses(
 	inputs: readonly string[],
 	allowedStatuses: readonly string[],
 ): { values: string[]; invalid: string[]; validStatuses: string[] } {
-	const normalizedName = (status: string) => status.toLowerCase().replace(/\s+/g, "");
 	const canonicalByName = new Map<string, string>();
 	for (const status of allowedStatuses) {
-		const key = normalizedName(status);
+		const key = normalizeStatusName(status);
 		if (!canonicalByName.has(key)) canonicalByName.set(key, status);
 	}
 
@@ -34,7 +39,7 @@ export function resolveConfiguredStatuses(
 	for (const input of inputs) {
 		const raw = input.trim();
 		if (!raw) continue;
-		const canonical = canonicalByName.get(normalizedName(raw));
+		const canonical = canonicalByName.get(normalizeStatusName(raw));
 		if (canonical) {
 			values.add(canonical);
 		} else {

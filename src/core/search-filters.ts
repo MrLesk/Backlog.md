@@ -21,17 +21,33 @@ export function configuredWorkflowStatuses(config?: BacklogConfig | null): strin
 	return config?.statuses && config.statuses.length > 0 ? config.statuses : [...DEFAULT_STATUSES];
 }
 
-/** The configured statuses `values` name, in their configured spelling. */
-export function canonicalStatusFilter(config: BacklogConfig | null, values: string[]): string[] {
-	const {
-		values: canonicalStatuses,
-		invalid,
-		validStatuses,
-	} = resolveConfiguredStatuses(values, configuredWorkflowStatuses(config));
+/** The allowed statuses `values` name, in their configured spelling. */
+function canonicalStatusFilter(allowedStatuses: string[], values: string[], optionName: string): string[] {
+	const { values: canonicalStatuses, invalid, validStatuses } = resolveConfiguredStatuses(values, allowedStatuses);
 	if (invalid.length > 0) {
-		refuse(`Invalid exclude-status: ${invalid.join(", ")}. Valid statuses are: ${formatValidStatuses(validStatuses)}`);
+		refuse(`Invalid ${optionName}: ${invalid.join(", ")}. Valid statuses are: ${formatValidStatuses(validStatuses)}`);
 	}
 	return canonicalStatuses;
+}
+
+/**
+ * Checks the two status filters that `task list` and `search` share. They can name the statuses of the project, or at a
+ * workspace root the `workspaceStatuses` (`readWorkspaceStatuses` in superproject-queries.ts).
+ */
+export function parseStatusFilters(
+	options: Pick<SearchCommandOptions, "status" | "excludeStatus">,
+	config: BacklogConfig | null,
+	workspaceStatuses?: string[],
+): Pick<SearchQuery["filters"], "status" | "excludeStatus"> {
+	const filters: Pick<SearchQuery["filters"], "status" | "excludeStatus"> = {};
+	const allowedStatuses = workspaceStatuses ?? configuredWorkflowStatuses(config);
+	const statuses = parseDelimitedStringList(options.status) ?? [];
+	if (statuses.length > 0) filters.status = canonicalStatusFilter(allowedStatuses, statuses, "status");
+	const excludeStatuses = parseDelimitedStringList(options.excludeStatus) ?? [];
+	if (excludeStatuses.length > 0) {
+		filters.excludeStatus = canonicalStatusFilter(allowedStatuses, excludeStatuses, "exclude-status");
+	}
+	return filters;
 }
 
 /** The configured task types `values` name, in their configured spelling. */
@@ -94,7 +110,7 @@ export function parseSearchTypes(options: SearchCommandOptions): SearchResultTyp
 export interface SearchQuery {
 	types: SearchResultType[];
 	filters: {
-		status?: string | string[];
+		status?: string[];
 		excludeStatus?: string[];
 		type?: string[];
 		priority?: string;
@@ -106,19 +122,17 @@ export interface SearchQuery {
 	limit?: number;
 }
 
-/** Checks the `search` filters against this project's configuration, in the order the command reports them. */
+/**
+ * Checks the `search` filters against this project's configuration, in the order the command reports them.
+ * `workspaceStatuses` is for a workspace root: see `parseStatusFilters`.
+ */
 export function searchQueryForConfig(
 	options: SearchCommandOptions,
 	config: BacklogConfig | null,
 	types: SearchResultType[],
+	workspaceStatuses?: string[],
 ): SearchQuery {
-	const filters: SearchQuery["filters"] = {};
-	const statuses = parseDelimitedStringList(options.status);
-	if (statuses) filters.status = statuses;
-	const excludeStatuses = parseDelimitedStringList(options.excludeStatus) ?? [];
-	if (excludeStatuses.length > 0) {
-		filters.excludeStatus = canonicalStatusFilter(config, excludeStatuses);
-	}
+	const filters: SearchQuery["filters"] = parseStatusFilters(options, config, workspaceStatuses);
 	const taskTypes = parseDelimitedStringList(options.taskType) ?? [];
 	if (taskTypes.length > 0) filters.type = canonicalTaskTypes(config, taskTypes, "task-type");
 	if (options.priority?.length) filters.priority = singlePriority(options.priority, config);
@@ -137,4 +151,20 @@ export function searchQueryForConfig(
 			? undefined
 			: readPositiveIntegerOption(options.limit, "--limit", "backlog search --help");
 	return { types, filters, limit };
+}
+
+/**
+ * The `search` filters of the browser. Its search dialog searches while a person types, and in a workspace it asks
+ * every project. So a status can be unfinished, such as "don", or missing in a project. Such a status is not refused,
+ * it finds nothing. All other filters are checked as in the command.
+ */
+export function searchQueryForBrowser(
+	{ status, ...checkedOptions }: SearchCommandOptions,
+	config: BacklogConfig | null,
+	types: SearchResultType[],
+): SearchQuery {
+	const query = searchQueryForConfig(checkedOptions, config, types);
+	const statuses = parseDelimitedStringList(status) ?? [];
+	if (statuses.length > 0) query.filters.status = statuses;
+	return query;
 }
