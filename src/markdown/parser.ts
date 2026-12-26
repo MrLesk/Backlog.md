@@ -99,6 +99,7 @@ function readWorkflowHistory(value: unknown): WorkflowHistoryEntry[] | undefined
 		const at = fields.at instanceof Date ? fields.at : parseStoredUtcDate(String(fields.at ?? ""));
 		if (!at || Number.isNaN(at.getTime())) continue;
 		const entry: WorkflowHistoryEntry = { at: formatUtcTimestamp(at) };
+		if (typeof fields.author === "string" && fields.author.trim()) entry.author = fields.author.trim();
 		if (typeof fields.from === "string") entry.from = fields.from;
 		if (typeof fields.status === "string") entry.status = fields.status;
 		const checked = readItemNumbers(fields.checked);

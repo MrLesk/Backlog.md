@@ -139,7 +139,7 @@ export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &
 		milestone?: string | null;
 		dueDate?: string | null;
 		commentsAppend?: string[];
-		commentAuthor?: string;
+		author?: string;
 	};
 
 export interface InitializationStatus {

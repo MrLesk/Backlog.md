@@ -2577,7 +2577,7 @@ export class Core {
 		await this.recordIds.collect(type, config, true);
 	}
 
-	private async writePreparedTask(task: Task, isDraft: boolean): Promise<string> {
+	private async writePreparedTask(task: Task, isDraft: boolean, author?: string): Promise<string> {
 		if (isDraft) {
 			task.status = "Draft";
 			normalizeAssignee(task);
@@ -2585,7 +2585,7 @@ export class Core {
 		}
 
 		normalizeAssignee(task);
-		recordEnteredBoard(task);
+		recordEnteredBoard(task, author);
 		return await this.fs.saveTask(task);
 	}
 
@@ -2776,7 +2776,7 @@ export class Core {
 			if (!isDraft) this.checkTaskCompletion(task, config?.statuses ?? DEFAULT_STATUSES, input.force);
 			const targetPath = await this.fs.getTaskWritePath(task, isDraft);
 			const previousIndexEntries = autoCommitEnabled ? await this.git.getIndexEntries(targetPath) : undefined;
-			const filePath = await this.writePreparedTask(task, isDraft);
+			const filePath = await this.writePreparedTask(task, isDraft, input.author);
 			const createdContent = await readFile(filePath);
 			const write: CreatedTaskWrite = {
 				filePath,
@@ -3712,7 +3712,7 @@ export class Core {
 	private async promoteDraftFile(
 		reference: DraftFileReference,
 		autoCommit: boolean | undefined,
-		{ edits, force }: { edits?: TaskUpdateInput; force?: boolean },
+		{ edits, force, author }: { edits?: TaskUpdateInput; force?: boolean; author?: string },
 	): Promise<TaskEditResult | null> {
 		const requested = edits?.status ? await this.requireCanonicalStatus(edits.status.trim()) : undefined;
 		await this.prepareAllocation(EntityType.Task);
@@ -3743,7 +3743,7 @@ export class Core {
 			// Validate against the allocated identity, including dangling references that now resolve.
 			await validateDependencies(task.dependencies ?? [], this, task);
 			normalizeAssignee(task);
-			recordEnteredBoard(task);
+			recordEnteredBoard(task, edits?.author ?? author);
 			return this.moveTaskOrDraft(draft, task, "task", cleanup, autoCommit);
 		});
 	}
@@ -3752,6 +3752,7 @@ export class Core {
 		selection: TaskSelection,
 		input: TaskUpdateInput | undefined,
 		autoCommit?: boolean,
+		author = input?.author,
 	): Promise<TaskEditResult> {
 		const { task, requestedId: taskId } = selection;
 		// The move reports its own failures. Only a later lock release needs tagging here.
@@ -3786,7 +3787,7 @@ export class Core {
 						await validateDependencies(draft.dependencies, this, draft, graph);
 					}
 					normalizeAssignee(draft);
-					recordMovedToDrafts(original, draft, visible);
+					recordMovedToDrafts(original, draft, visible, author);
 					const result = await this.moveTaskOrDraft(original, draft, "draft", cleanup, autoCommit);
 					moveFinished = true;
 					return result;
@@ -5006,7 +5007,7 @@ export class Core {
 	async promoteDraft(
 		draftId: string,
 		autoCommit?: boolean,
-		options: { force?: boolean } = {},
+		options: { force?: boolean; author?: string } = {},
 	): Promise<TaskEditResult | null> {
 		// Whole-file operation: filename binding decides which file is promoted, so resolution
 		// goes through the file resolver and frontmatter equivalence is not required.
@@ -5022,12 +5023,12 @@ export class Core {
 	async demoteTask(
 		taskId: string,
 		autoCommit?: boolean,
-		options: TaskReadOptions = {},
+		options: TaskReadOptions & { author?: string } = {},
 	): Promise<(TaskEditResult & { previousId: string }) | null> {
 		const selection = await this.selectActiveTask(taskId, options);
 		if (!selection) return null;
 		const { task } = selection;
-		const moved = await this.demoteTaskWithUpdates(selection, undefined, autoCommit);
+		const moved = await this.demoteTaskWithUpdates(selection, undefined, autoCommit, options.author);
 		return { ...moved, previousId: task.id };
 	}
 

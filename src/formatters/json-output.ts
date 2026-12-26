@@ -85,6 +85,7 @@ type TaskEntryJson = {
 type ChecklistItemNumbersJson = { ac: number[]; dod: number[] };
 
 type WorkflowHistoryEntryJson = {
+	author: string | null;
 	at: string;
 	from: string | null;
 	status: string | null;
@@ -275,6 +276,7 @@ function toItemNumbersJson(numbers: ChecklistItemNumbers | undefined): Checklist
 function toWorkflowHistoryEntryJson(entry: WorkflowHistoryEntry): WorkflowHistoryEntryJson {
 	return {
 		at: entry.at,
+		author: nullable(entry.author),
 		from: nullable(entry.from),
 		status: nullable(entry.status),
 		checked: toItemNumbersJson(entry.checked),

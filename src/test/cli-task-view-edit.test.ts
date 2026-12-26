@@ -250,6 +250,7 @@ describe("CLI Integration", () => {
 			const { task } = await core.createTaskFromInput({ title: "Comments" });
 			for (const flags of [
 				["--comment-author", "Alex"],
+				["--author", "Alex"],
 				["--comment", "Valid", "--comment", " "],
 				["--comment", "First\n---\nSecond"],
 			]) {
@@ -260,7 +261,7 @@ describe("CLI Integration", () => {
 				expect(result.exitCode).not.toBe(0);
 				expect(result.stderr.toString()).toMatch(/comment/i);
 			}
-			await $`bun ${CLI_PATH} task edit ${task.id} --comment "One, two" --comment "Three" --comment-author Alex`
+			await $`bun ${CLI_PATH} task edit ${task.id} --comment "One, two" --comment "Three" --author Alex`
 				.cwd(TEST_DIR)
 				.quiet();
 			const saved = await core.filesystem.loadTask(task.id);
