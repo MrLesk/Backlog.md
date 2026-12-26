@@ -59,8 +59,8 @@ async function filenameIds(folders: string[], prefix: string): Promise<string[]>
 }
 
 /**
- * The IDs in one checkout's files. Task lists are read through Git. The other records are plain files. A broken
- * document or decision keeps its own error, which names the file.
+ * The IDs in one checkout's files, read from disk. Task lists also ask Git about the checkout, so their errors are
+ * failed Git reads. A broken document or decision keeps its own error, which names the file.
  */
 async function currentIds(
 	fs: FileSystem,
@@ -196,14 +196,17 @@ export class RecordIds {
 			const local = path === root;
 			const fs = local ? this.fs : new FileSystem(join(path, project), { directory, config });
 			const otherWorktree = local ? undefined : path;
-			// Task folders are flat. The document loader also follows linked
-			// directories, whose contents a Git path comparison cannot see.
-			const changes =
-				type === EntityType.Task && stored && !stored.hasLinks && retained.has(commit)
-					? await changedWorktreeFiles(this.git, fs, commit, folders).catch((error) =>
-							throwGitReadFailure(otherWorktree, error),
-						)
-					: undefined;
+			// Git can tell which task files differ from the commit, so that only those are opened. Do not ask it for documents,
+			// because they can be in linked folders, or when a committed task file is a link: Git does not follow links. Without
+			// any committed task there is nothing to compare. The task folder can then be a submodule that has no files here yet,
+			// and Git does not report the tasks that are created in it.
+			const canAskGit = type === EntityType.Task && stored?.ids.length && !stored.hasLinks && retained.has(commit);
+			const changes = canAskGit
+				? await changedWorktreeFiles(this.git, fs, commit, folders).catch((error) =>
+						throwGitReadFailure(otherWorktree, error),
+					)
+				: null;
+			// Without an answer from Git, read every file in this checkout.
 			if (!stored || !changes) {
 				const checkoutIds = await currentIds(fs, type, prefix, local ? positions : undefined, otherWorktree);
 				for (const id of checkoutIds) ids.add(id);

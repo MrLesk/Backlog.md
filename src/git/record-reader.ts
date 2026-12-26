@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync, lstatSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join, normalize, relative, resolve } from "node:path";
 import type { FileSystem } from "../file-system/operations.ts";
@@ -153,11 +154,32 @@ async function liveChanges(
 	return changes;
 }
 
-/** These commits already reserve every tracked ID. Only the files whose
- * contents can differ from the commit need to be opened for allocation. */
+/**
+ * Whether Git may skip a folder of the project. Git does not follow a link, and it normally does not look into a folder
+ * with its own `.git` entry: another repository, a submodule or a worktree. It does not report the files in there, so it
+ * looks as if nothing changed. Every part of the path counts: for `backlog/tasks`, the link can also be `backlog`. The
+ * project root itself is not checked, because a normal project has its `.git` there.
+ */
+function gitMaySkipFolder(projectRoot: string, folder: string): boolean {
+	let path = projectRoot;
+	for (const name of folder.split("/")) {
+		path = join(path, name);
+		const entry = lstatSync(path, { throwIfNoEntry: false });
+		if (!entry) return false;
+		if (entry.isSymbolicLink() || existsSync(join(path, ".git"))) return true;
+	}
+	return false;
+}
+
+/**
+ * The record files in a checkout that are new, changed or removed since `commit`. The caller has already reserved every
+ * ID in that commit, so the other files do not have to be opened.
+ *
+ * Null means that Git cannot tell, not that nothing changed. The caller then has to read all files itself.
+ */
 export async function changedWorktreeFiles(git: GitOperations, fs: FileSystem, commit: string, folders: string[]) {
 	const checkout = await fs.getGitCheckout();
-	if (!checkout) return null;
+	if (!checkout || folders.some((folder) => gitMaySkipFolder(fs.rootDir, folder))) return null;
 	return readStableDirectories(
 		fs.backlogDir,
 		folders.map((folder) => join(fs.rootDir, folder)),
