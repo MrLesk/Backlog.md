@@ -516,9 +516,9 @@ export class MilestoneHandlers {
 			}
 			const create = async () =>
 				(await new MilestoneHandlers(new Core(project.path)).addMilestone({ name: title, dueDate })).milestone;
-			const { id } = existing ?? (await withProjectInError(treePath, create, FINISH_HINT));
-			references.push(formatMilestoneLink(treePath, id));
-			messages.push(`Linked ${treePath}: ${existing ? "existing" : "created"} milestone ${id}.`);
+			const milestone = existing ?? (await withProjectInError(treePath, create, FINISH_HINT));
+			references.push(formatMilestoneLink(treePath, milestone));
+			messages.push(`Linked ${treePath}: ${existing ? "existing" : "created"} milestone ${milestone.id}.`);
 		}
 		return { references, messages };
 	}

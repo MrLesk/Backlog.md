@@ -2784,7 +2784,10 @@ describe("The Kanban of a workspace groups and filters the tasks of all projects
 		// With colors, the board stays visible behind the open list.
 		setTuiColorMode("dark");
 		// Two milestones of the workspace count this task of the shop now, so it is in two lanes.
-		const season = await studio.createMilestone("Season", undefined, undefined, ["shop::m-0"]);
+		const launch = await studio.fs.loadMilestone("m-0");
+		const shopLink = launch?.projectMilestones?.find((link) => link.startsWith("shop::"));
+		if (!shopLink) throw new Error("Missing shop milestone link");
+		const season = await studio.createMilestone("Season", undefined, undefined, [shopLink]);
 		await withBoard(true, async (harness) => {
 			clickText(harness, "No milestone");
 			await harness.waitFor(() => harness.getText().includes("▸ No milestone"));
@@ -2980,7 +2983,11 @@ describe("The Milestones tab of a workspace shows and changes the milestones of 
 			harness.press("enter");
 			// The answer has one line for each project and stays open.
 			await answer(harness, "Linked shop/pay: created milestone m-1.");
-			expect(await linksOf("m-1")).toEqual(["billing::m-2", "shop/pay::m-1"]);
+			const links = (await linksOf("m-1")) ?? [];
+			expect(links).toEqual([
+				expect.stringMatching(/^billing::m-2#[^#]+$/),
+				expect.stringMatching(/^shop\/pay::m-1#[^#]+$/),
+			]);
 
 			await billing.archiveMilestone("m-2", false);
 			await rm(join(testDir, "billing", "backlog", "archive", "milestones"), { recursive: true });
@@ -3001,14 +3008,14 @@ describe("The Milestones tab of a workspace shows and changes the milestones of 
 			await harness.waitFor(() => harness.getText().includes("[ ] Billing"));
 			harness.press("escape");
 			await harness.waitFor(() => !harness.getText().includes("Linked Projects"));
-			expect(await linksOf("m-1")).toEqual(["billing::m-2", "shop/pay::m-1"]);
+			expect(await linksOf("m-1")).toEqual(links);
 
 			await editUntilProjects();
 			harness.typeText(" ");
 			await harness.waitFor(() => harness.getText().includes("[ ] Billing"));
 			harness.press("enter");
 			await harness.waitFor(() => !harness.getText().includes("Billing m-2 · "));
-			expect(await linksOf("m-1")).toEqual(["shop/pay::m-1"]);
+			expect(await linksOf("m-1")).toEqual(links.slice(1));
 		} finally {
 			await close();
 		}

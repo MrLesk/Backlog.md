@@ -222,6 +222,63 @@ describe("milestones of a workspace", () => {
 		}
 	});
 
+	it("keeps a link to an older milestone and refuses to choose between duplicate files", async () => {
+		const directory = join(platform, "web/backlog/milestones");
+		await mkdir(directory, { recursive: true });
+		await writeFile(join(directory, "m-0 - launch.md"), "---\nid: m-0\ntitle: Launch\n---\n");
+		await linesOf("milestone", "add", "Launch", "--link", "web");
+		await linesOf("milestone", "rename", "Launch", "Flight");
+		expect(await milestoneTitles("platform/web")).toEqual(["m-0 Flight"]);
+		await writeFile(join(directory, "m-0 - other.md"), "---\nid: m-0\ntitle: Other\n---\n");
+		const result = await linesOf("milestone", "rename", "Flight", "New date", "--due-date", "2027-01-21");
+		expect(result.at(-1)).toContain("not changed");
+		expect((await milestoneTitles("platform/web")).sort()).toEqual(["m-0 Flight", "m-0 Other"]);
+	});
+
+	it("does not count or edit an unrelated replacement after a linked milestone is deleted", async () => {
+		const web = join(platform, "web");
+		await writeFile(
+			join(web, "backlog/config.yml"),
+			"project_name: Web\nfilesystem_only: true\nremote_operations: false\n",
+		);
+		await linesOf("milestone", "add", "Launch", "--link", "web");
+		const child = milestonesOf("platform/web");
+		await child.archiveMilestone({ name: "m-0" });
+		await child.deleteMilestone({ name: "m-0" });
+		await child.addMilestone({ name: "Unrelated" });
+		await addTasks("platform/web", "Unrelated", ["To Do"]);
+		const listed = await linesOf("milestone", "list");
+		expect(listed.join("\n")).not.toContain("Launch (0/1 done)");
+		await linesOf("milestone", "rename", "Launch", "Flight", "--due-date", "2027-01-21");
+		const current = await new Core(web).fs.listMilestones();
+		expect(current[0]?.dueDate).toBeUndefined();
+		expect(current[0]?.title).toBe("Unrelated");
+		expect(current[0]?.id).toBe("m-0");
+		await linesOf("milestone", "unlink", "Flight", "web");
+		await child.renameMilestone({ from: "Unrelated", to: "Flight" });
+		await linesOf("milestone", "link", "Flight", "web");
+		expect((await linesOf("milestone", "list")).join("\n")).toContain("Flight (0/1 done)");
+	});
+
+	it("counts a direct replacement link even when a nested link to the old milestone comes first", async () => {
+		const pay = join(platform, "shop/pay");
+		await writeFile(
+			join(pay, "backlog/config.yml"),
+			"project_name: Pay\nfilesystem_only: true\nremote_operations: false\n",
+		);
+		await milestonesOf("platform/shop").addMilestone({ name: "Launch", linkProjects: ["pay"] });
+		await milestonesOf("platform").addMilestone({ name: "Launch", linkProjects: ["shop"] });
+		const child = milestonesOf("platform/shop/pay");
+		await child.archiveMilestone({ name: "m-0" });
+		await child.deleteMilestone({ name: "m-0" });
+		await linesOf("milestone", "link", "Launch", "shop/pay");
+		await addTasks("platform/shop/pay", "Launch", ["Done"]);
+		const listed = await linesOf("milestone", "list");
+		expect(listed[1]).toContain("[.] m-0: Launch (1/1 done)");
+		await linesOf("milestone", "rename", "Launch", "Flight");
+		expect(await milestoneTitles("platform/shop/pay")).toEqual(["m-0 Flight"]);
+	});
+
 	it("lists completed work under the workspace milestone and shows archived and broken links with the reason", async () => {
 		await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["web", "shop", "billing"] });
 		await addTasks("platform/web", "m-0", ["Done"]);
@@ -501,7 +558,11 @@ describe("milestones of a workspace", () => {
 		await milestonesOf("platform").editMilestone({ ...edit, linkedProjects: ["shop", "billing", "shop/pay"] });
 		const [release] = await new Core(platform).filesystem.listMilestones();
 		expect(release).toMatchObject({ title: "Release 2.0", dueDate: "2027-03-01" });
-		expect(release?.projectMilestones).toEqual(["shop::m-0", "billing::m-0", "shop/pay::m-0"]);
+		expect(release?.projectMilestones).toEqual([
+			expect.stringMatching(/^shop::m-0#[^#]+$/),
+			expect.stringMatching(/^billing::m-0#[^#]+$/),
+			expect.stringMatching(/^shop\/pay::m-0#[^#]+$/),
+		]);
 		// Web is not linked any more, so its milestone stays. Shop's own link to its web still follows the rename.
 		expect(await milestoneTitles("platform/web")).toEqual(["m-0 Release 1.0"]);
 		expect(await milestoneTitles("platform/shop")).toEqual(["m-0 Release 2.0 2027-03-01"]);
@@ -545,7 +606,10 @@ describe("milestones of a workspace", () => {
 			const edited = await send("PUT", "/projects/shop/api/milestones/m-0", edit);
 			expect(edited.status, await edited.text()).toBe(200);
 			const [shopRelease] = await new Core(join(platform, "shop")).filesystem.listMilestones();
-			expect(shopRelease).toMatchObject({ title: "Release 2.0", projectMilestones: ["pay::m-0"] });
+			expect(shopRelease).toMatchObject({
+				title: "Release 2.0",
+				projectMilestones: [expect.stringMatching(/^pay::m-0#[^#]+$/)],
+			});
 			expect(await milestoneTitles("platform/shop/pay")).toEqual(["m-0 Release 2.0"]);
 			expect(await milestoneTitles("platform/shop/web")).toEqual(["m-0 Release 1.0"]);
 			expect(await milestoneTitles("platform/web")).toEqual([]);
@@ -559,7 +623,7 @@ describe("milestones of a workspace", () => {
 			const response = await send("PUT", "/projects/shop/api/milestones/m-0", renamed);
 			expect(response.status, await response.text()).toBe(200);
 			const [renamedRelease] = await new Core(join(platform, "shop")).filesystem.listMilestones();
-			expect(renamedRelease).toMatchObject({ title: "Release 2.1", projectMilestones: ["pay::m-0"] });
+			expect(renamedRelease).toMatchObject({ title: "Release 2.1", projectMilestones: shopRelease?.projectMilestones });
 
 			const inBilling = { title: "Release 3.0", linkedProjects: [join(root, "billing")] };
 			const refused = await send("POST", "/projects/@root/api/milestones", inBilling);

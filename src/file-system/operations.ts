@@ -2662,12 +2662,13 @@ export class FileSystem {
 	}
 
 	private serializeMilestoneContent(milestone: Omit<Milestone, "description">): string {
-		const { id, title, dueDate, projectMilestones = [], rawContent } = milestone;
+		const { id, title, creationKey, dueDate, projectMilestones = [], rawContent } = milestone;
+		const keyLine = creationKey ? `creation_key: ${JSON.stringify(creationKey)}\n` : "";
 		const links = projectMilestones.map((reference) => `  - ${reference}\n`).join("");
 		return `---
 id: ${id}
 title: "${title.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"
-${dueDate ? `due_date: "${dueDate}"\n` : ""}${links ? `project_milestones:\n${links}` : ""}---
+${keyLine}${dueDate ? `due_date: "${dueDate}"\n` : ""}${links ? `project_milestones:\n${links}` : ""}---
 
 ${rawContent.trim()}
 `;
@@ -2839,6 +2840,7 @@ ${rawContent.trim()}
 	): Promise<Milestone> {
 		const content = this.serializeMilestoneContent({
 			id,
+			creationKey: randomUUID(),
 			title,
 			dueDate: normalizeDueDate(dueDate, "Due date"),
 			projectMilestones,

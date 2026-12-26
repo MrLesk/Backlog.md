@@ -9,6 +9,8 @@
  *
  * The tree path starts at the workspace that owns the milestone file. A milestone of `shop` stores `web::m-1` for its
  * own project, so its links are always read with the projects of `shop`, wherever the command runs.
+ * When a milestone has a creation key, its link includes it after a #. Deleting a milestone releases the
+ * number, so matching the number alone would let an old link update a different milestone.
  */
 import { existsSync } from "node:fs";
 import { FileSystem } from "../file-system/operations.ts";
@@ -47,16 +49,24 @@ interface ReadLinksOptions {
 }
 
 /** The entry of `project_milestones` for a link. `treePathInOwner` is the project's `treePath` in this workspace. */
-export function formatMilestoneLink(treePathInOwner: string, milestoneId: string): string {
-	return `${treePathInOwner}::${milestoneId}`;
+export function formatMilestoneLink(
+	treePathInOwner: string,
+	{ id, creationKey }: Pick<Milestone, "id" | "creationKey">,
+): string {
+	const reference = `${treePathInOwner}::${id}`;
+	return creationKey ? `${reference}#${creationKey}` : reference;
 }
 
 /** Reads an entry that {@link formatMilestoneLink} wrote. */
-export function parseMilestoneLink(reference: string): Pick<MilestoneLink, "treePathInOwner" | "milestoneId"> {
-	// The file can be edited by hand. Tree paths are always in lower case. Text after a second `::` stays in the ID, so
-	// that the link is shown as broken.
+export function parseMilestoneLink(reference: string) {
 	const [treePath = "", ...idParts] = reference.split("::");
-	return { treePathInOwner: treePath.toLowerCase(), milestoneId: idParts.join("::") };
+	const target = idParts.join("::");
+	const separator = target.indexOf("#");
+	return {
+		treePathInOwner: treePath.toLowerCase(),
+		milestoneId: separator < 0 ? target : target.slice(0, separator),
+		creationKey: separator < 0 ? undefined : target.slice(separator + 1),
+	};
 }
 
 /**
@@ -74,12 +84,13 @@ export async function readMilestoneLinks(
 	const wayDown = [...above, milestoneLinkKey(ownerRoot, milestone.id)];
 	const projects = await resolveSubprojectTree(ownerRoot);
 	const links = await mapWorkspaceProjects(milestone.projectMilestones, async (reference) => {
-		const { treePathInOwner, milestoneId } = parseMilestoneLink(reference);
+		const link = parseMilestoneLink(reference);
+		const { treePathInOwner, milestoneId } = link;
 		const project = findLinkedProject(projects, treePathInOwner);
 		const treePath = ownerPath === "." ? treePathInOwner : `${ownerPath}/${treePathInOwner}`;
 		const key = milestoneLinkKey(project?.path ?? treePath, milestoneId);
 		if (wayDown.includes(key)) return [];
-		const target = await readLinkTarget(project, milestoneId, checkProject);
+		const target = await readLinkTarget(project, link, checkProject);
 		const links =
 			"error" in target
 				? []
@@ -93,7 +104,9 @@ export async function readMilestoneLinks(
 export function uniqueMilestoneLinks(links: MilestoneLink[]): MilestoneLink[] {
 	const found = new Map<string, MilestoneLink>();
 	for (const link of links.flatMap((top) => [top, ...uniqueMilestoneLinks(top.links)])) {
-		if (!found.has(link.key)) found.set(link.key, link);
+		// A stale link must still mark the release incomplete, even if another path links the replacement.
+		const key = "error" in link.target ? `broken:${link.key}` : link.key;
+		if (!found.has(key)) found.set(key, link);
 	}
 	return [...found.values()];
 }
@@ -118,7 +131,7 @@ export function countedMilestones(root: string, milestone: MilestoneRef, links: 
 
 async function readLinkTarget(
 	project: WorkspaceProject | undefined,
-	milestoneId: string,
+	{ milestoneId, creationKey }: ReturnType<typeof parseMilestoneLink>,
 	checkProject: ReadLinksOptions["checkProject"],
 ): Promise<LinkTarget> {
 	if (!project) return { error: "The workspace cannot find this project." };
@@ -126,13 +139,16 @@ async function readLinkTarget(
 	if (project.error) return { error: project.error };
 	const files = new FileSystem(project.path);
 	const isLinked = (milestone: Milestone) => milestoneKey(milestone.id) === milestoneKey(milestoneId);
-	const active = (await files.listMilestones()).find(isLinked);
-	const milestone = active ?? (await files.listArchivedMilestones()).find(isLinked);
+	const active = (await files.listMilestones()).filter(isLinked);
+	const archived = (await files.listArchivedMilestones()).filter(isLinked);
+	const [milestone, ...duplicates] = [...active, ...archived];
 	if (!milestone) return { error: "The project has no milestone with this ID." };
+	if (duplicates.length) return { error: "Several milestone files have this ID." };
+	if (milestone.creationKey !== creationKey) return { error: "This ID now belongs to a different milestone." };
 	try {
 		await checkProject?.(project.path);
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : String(error) };
 	}
-	return { root: project.path, milestone, archived: !active };
+	return { root: project.path, milestone, archived: archived.length > 0 };
 }
