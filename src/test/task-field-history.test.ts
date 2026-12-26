@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { mkdir, rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
@@ -8,6 +8,7 @@ import { readProjectTaskList } from "../core/workspace.ts";
 import { parseTask } from "../markdown/parser.ts";
 import * as sections from "../markdown/structured-sections.ts";
 import type { WorkflowHistoryEntry } from "../types/index.ts";
+import { formatUtcTimestamp } from "../utils/utc-timestamp.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
 describe("actual changes in task history", () => {
@@ -54,6 +55,7 @@ ${body}
 	});
 
 	afterEach(async () => {
+		setSystemTime();
 		core.disposeContentStore();
 		await safeCleanup(dir);
 	});
@@ -114,7 +116,7 @@ ${body}
 		}
 	});
 
-	it("ignores Git checkout line endings when dating task, document and decision content", async () => {
+	it("ignores Git checkout line endings when dating and comparing task, document and decision content", async () => {
 		await $`git config core.autocrlf true`.cwd(dir).quiet();
 		await $`git switch main`.cwd(dir).quiet();
 		const writeLibrary = async (version: string) => {
@@ -136,6 +138,13 @@ ${body}
 			(await core.getDocument("4"))?.title,
 			(await core.getDecision("9"))?.title,
 		]).toEqual(["Updated text", "Updated guide", "Updated rule"]);
+		await $`git merge --squash update`.cwd(dir).quiet();
+		await commit(3, "To Do", [], "## Description\n\nUpdated text");
+		await $`git switch update`.cwd(dir).quiet();
+		// The newer commit on main has the same text as the files here, so they can still be edited.
+		expect(await Bun.file(join(core.fs.docsDir, "guide.md")).text()).toContain("\r\n");
+		await core.updateDocumentFromInput({ id: "4", title: "Edited guide" }, false);
+		await core.updateDecisionFromInput("9", { title: "Edited rule" }, false);
 	});
 
 	it("keeps a task's decisions, document and dependency at its captured commit when main and the branch move", async () => {
@@ -360,6 +369,45 @@ ${body}
 		expect(project.tasks.find((item) => item.id === next.id)?.isReady).toBe(true);
 		await $`git switch feature`.cwd(dir).quiet();
 		await check();
+		// The copies on the feature branch have older, different text, so an edit of them is refused.
+		await expect(core.updateTaskFromInput(task.id, { title: "New" }, false)).rejects.toThrow('on branch "main"');
+		await expect(core.updateDocumentFromInput({ id: doc.id, title: "New" }, false)).rejects.toThrow("Edit it on main");
+		await expect(core.updateDecisionFromInput(decision.id, { title: "New" }, false)).rejects.toThrow("Edit it on main");
+	});
+
+	it("keeps an identical task, document and decision editable after a squash merge with a later commit time", async () => {
+		const { task } = await core.createTaskFromInput({ title: "Squashed" }, false);
+		const doc = await core.createDocumentFromInput({ title: "Notes" }, false);
+		const decision = await core.createDecisionFromInput({ title: "Policy" }, false);
+		const editDocument = () => core.updateDocumentFromInput({ id: doc.id, title: "Edited notes" }, false);
+		const editDecision = () => core.updateDecisionFromInput(decision.id, { title: "Edited policy" }, false);
+		await commit(1, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await $`git merge --squash feature`.cwd(dir).quiet();
+		await commit(90, "To Do"); // 30 minutes after the clock here. The computer that merged has a clock that is ahead.
+		await commit(91, "In Progress"); // Later work on main that does not touch the three records.
+		await $`git switch feature`.cwd(dir).quiet();
+		await core.updateTaskFromInput(task.id, { description: "Edited task" }, false);
+		// These two edits would get the earlier time of the clock here and stay hidden behind the copies on main.
+		await expect(editDocument()).rejects.toThrow("Edit it on main");
+		await expect(editDecision()).rejects.toThrow("Edit it on main");
+		const later = new Date(now + 92 * 60_000);
+		setSystemTime(later); // The clock here has now passed the time of the copies on main.
+		await editDocument();
+		await editDecision();
+		await commit(93, "To Do");
+		for (const branch of ["feature", "main"]) {
+			await $`git switch ${branch}`.cwd(dir).quiet();
+			expect((await core.getTask(task.id))?.description).toBe("Edited task");
+			expect((await core.getDocument(doc.id))?.title).toBe("Edited notes");
+			expect((await core.getDecision(decision.id))?.title).toBe("Edited policy");
+		}
+		// When main finishes the task, the feature branch also shows when that was.
+		await $`git switch main`.cwd(dir).quiet();
+		await core.updateTaskFromInput(task.id, { status: "Done" }, false);
+		await commit(94, "To Do");
+		await $`git switch feature`.cwd(dir).quiet();
+		expect(await core.getTask(task.id)).toMatchObject({ status: "Done", updatedDate: formatUtcTimestamp(later) });
 	});
 
 	it("shows values changed by hand in the squash commit although their old timestamps stay in the files", async () => {

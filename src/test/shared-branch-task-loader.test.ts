@@ -893,6 +893,29 @@ describe("shared immutable branch task loading", () => {
 		});
 	});
 
+	it("edits the local task when another branch has the same text with a later commit time", async () => {
+		await withRepository(async (core, root) => {
+			await Bun.write(join(root, "backlog", "tasks", "task-1 - Shared.md"), taskMarkdown("TASK-1", "Older text"));
+			await $`git add backlog`.cwd(root).quiet();
+			await $`git commit -m initial-task`.cwd(root).quiet();
+			await branch(root, "feature", 1, "Same text");
+			await branch(root, "copy", 1, "Same text");
+			await $`git switch copy`.cwd(root).quiet();
+			// The other computer's clock runs an hour ahead. The edit below must still win on every branch.
+			const ahead = new Date(Date.now() + 3_600_000).toISOString();
+			await $`git commit --amend --no-edit`
+				.cwd(root)
+				.env({ ...process.env, GIT_COMMITTER_DATE: ahead })
+				.quiet();
+			await $`git switch feature`.cwd(root).quiet();
+			expect(await core.queryTasks()).toMatchObject([{ title: "Same text", source: "local" }]);
+			await core.updateTaskFromInput("1", { description: "Edited here" }, false);
+			await $`git commit -am edited`.cwd(root).quiet();
+			await $`git switch main`.cwd(root).quiet();
+			expect((await core.getTask("1"))?.description).toBe("Edited here");
+		});
+	});
+
 	it("fetches before capturing refs and retries a changed tip before publishing", async () => {
 		await withRepository(async (core, root) => {
 			await branch(root, "feature", 1, "Old");
