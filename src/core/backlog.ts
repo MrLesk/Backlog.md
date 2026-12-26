@@ -4281,10 +4281,14 @@ export class Core {
 				);
 			});
 		} else {
-			// A task already in the target column is not moving, so it keeps its place and ordinal;
-			// only a named lane still applies to it. Everything else appends after the column as
-			// rendered.
-			const stayingIds = new Set(tasksToMove.filter((task) => task.status === targetStatus).map((task) => task.id));
+			// A single status edit keeps its ordinal. Cards dragged together into another lane
+			// arrive as a block even when they stay in the same status.
+			const inTargetLane = (task: Task): boolean => milestoneAfterDrop(task.milestone) === task.milestone;
+			const stayingIds = new Set(
+				tasksToMove
+					.filter((task) => task.status === targetStatus && (tasksToMove.length === 1 || inTargetLane(task)))
+					.map((task) => task.id),
+			);
 			const arriving = tasksToMove.filter((task) => !stayingIds.has(task.id));
 
 			if (arriving.length === 0) {
@@ -4303,8 +4307,6 @@ export class Core {
 				// scope regardless, because a named lane still has to be applied to them.
 				const sanitizeOrdinal = (task: Task): Task =>
 					task.ordinal === undefined || Number.isFinite(task.ordinal) ? task : { ...task, ordinal: undefined };
-				// A drop changes the milestone of every task from another lane, so a task that would keep its own is in this one.
-				const inTargetLane = (task: Task): boolean => milestoneAfterDrop(task.milestone) === task.milestone;
 				const columnTasks = sortByOrdinal(
 					store
 						.getTasks({ status: targetStatus })

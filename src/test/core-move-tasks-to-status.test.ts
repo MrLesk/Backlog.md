@@ -270,6 +270,27 @@ describe("Core.moveTasksToStatus", () => {
 	});
 
 	describe("milestone lanes", () => {
+		it("appends cards from another lane together even when their status stays the same", async () => {
+			for (const i of [1, 2, 3, 4]) {
+				const milestone = i % 2 ? "Winter" : "Spring";
+				await core.createTask(buildTask(`task-${i}`, "To Do", i * 1000, { milestone }), false);
+			}
+			const result = await core.moveTasksToStatus({
+				taskIds: ["task-1", "task-3"],
+				targetStatus: "To Do",
+				targetMilestone: "Spring",
+				autoCommit: false,
+			});
+			expect(result.failures).toEqual([]);
+			const spring = (await core.fs.listTasks()).filter((task) => task.milestone === "Spring");
+			expect(spring.sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0)).map((task) => task.id)).toEqual([
+				"TASK-2",
+				"TASK-4",
+				"TASK-1",
+				"TASK-3",
+			]);
+		});
+
 		it("applies the lane milestone the same way a single-task reorder does", async () => {
 			await createTasks([
 				["task-1", "To Do", 1000],
