@@ -296,17 +296,21 @@ it("moves a card on the shared board only to the columns of its own project", as
 		Api: [{ ...task, title: "Api card", status: "Inbox", acceptanceCriteriaItems: [{ index: 1, text: "Works", checked: false }] }],
 	};
 	const requests: Array<[string, unknown?]> = [];
-	let failures: Array<{ taskId: string; reason: string }> = [];
+	let failure: string | undefined;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const { pathname } = new URL(String(input), "http://localhost");
 		if (pathname === "/api/workspace") return Response.json({ mode: "workspace", projects: children });
 		if (init?.method === "POST") {
-			const body = init.body && JSON.parse(String(init.body));
-			requests.push(body ? [pathname, body] : [pathname]);
-			if (body && failures.length === 0) records[projectIdFromPath(pathname)!]![0]!.status = body.targetStatus;
-			return pathname.endsWith("/api/open")
-				? new Response(null, { status: 204 })
-				: Response.json({ success: failures.length === 0, tasks: [], changedTasks: [], failures });
+			requests.push([pathname]);
+			return new Response(null, { status: 204 });
+		}
+		if (init?.method === "PUT") {
+			const body = JSON.parse(String(init.body));
+			requests.push([pathname, body]);
+			if (failure) return Response.json({ error: failure }, { status: 404 });
+			const task = records[projectIdFromPath(pathname)!]![0]!;
+			task.status = body.status;
+			return Response.json(task);
 		}
 		const name = projectIdFromPath(pathname)!;
 		const statuses = workflows[name]!;
@@ -358,13 +362,13 @@ it("moves a card on the shared board only to the columns of its own project", as
 		expect(await drag("Web card", "Done/Completed")).toEqual({ accepted: true, dimmed: ["Building"] });
 		expect(requests).toEqual([
 			["/projects/Web/api/open"],
-			["/projects/Web/api/tasks/move", { taskIds: ["TASK-1"], targetStatus: "Done" }],
+			["/projects/Web/api/tasks/TASK-1", { status: "Done" }],
 		]);
 		// The board shows the move without waiting for a file watcher.
 		expect(columnOf("Web card")).toBe("Done/Completed");
 		expect(columnOf("Api card")).toBe("To Do/Inbox");
 		expect(await drag("Api card", "Building")).toEqual({ accepted: true, dimmed: ["Review"] });
-		expect(requests[1]).toEqual(["/projects/Api/api/tasks/move", { taskIds: ["TASK-1"], targetStatus: "Building" }]);
+		expect(requests[1]).toEqual(["/projects/Api/api/tasks/TASK-1", { status: "Building" }]);
 
 		// A column of another project and the column the card is already in take nothing.
 		expect((await drag("Web card", "Building")).accepted).toBe(false);
@@ -376,11 +380,11 @@ it("moves a card on the shared board only to the columns of its own project", as
 		await drag("Api card", "Done/Completed");
 		expect(requests).toEqual([]);
 		confirmed = true;
-		failures = [{ taskId: "TASK-1", reason: "Task TASK-1 not found." }];
+		failure = "Task TASK-1 not found.";
 		await drag("Api card", "Done/Completed");
 		expect(requests[1]).toEqual([
-			"/projects/Api/api/tasks/move",
-			{ taskIds: ["TASK-1"], targetStatus: "Completed", force: true },
+			"/projects/Api/api/tasks/TASK-1",
+			{ status: "Completed", force: true },
 		]);
 		expect(mount.querySelector('[role="alert"]')?.textContent).toBe("Api TASK-1: Task TASK-1 not found.");
 	} finally {

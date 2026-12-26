@@ -125,11 +125,10 @@ export default function WorkspaceBoard({
 		try {
 			// All tasks only reads its projects, so a project has to be opened before it is changed.
 			await client.openProject();
-			const { failures } = await client.moveTasks({ taskIds: [task.id], targetStatus, ...(force && { force }) });
-			if (failures[0]) setMoveError(`${project.name} ${task.id}: ${failures[0].reason}`);
+			await client.updateTask(task.id, { status: targetStatus, ...(force && { force }) });
 			workspace?.refreshAll();
 		} catch (error) {
-			setMoveError(error instanceof Error ? error.message : t("board.failedToMove"));
+			setMoveError(`${project.name} ${task.id}: ${error instanceof Error ? error.message : t("board.failedToMove")}`);
 		}
 	};
 

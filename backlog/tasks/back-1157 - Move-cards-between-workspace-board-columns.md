@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-26T18:48:33Z'
-updated_date: '2026-12-26T18:54:55Z'
+updated_date: '2026-12-26T19:02:39Z'
 field_updated_at:
   status: '2026-12-26T18:54:55.248Z'
-  content: '2026-12-26T18:54:55.248Z'
+  content: '2026-12-26T19:02:39.609Z'
 labels: []
 dependencies: []
 references:
@@ -63,6 +63,8 @@ Review the contributor branch against current main. Reuse shared project status 
 
 <!-- SECTION:NOTES:BEGIN -->
 Adapted Alex Chapin’s status mapping, drag handlers and regression scenario from #1383 to the current milestone lanes and project browser access. The failed drag case now passes. All 15 focused tests, types, lint, build and code hygiene passed. Chromium rejected an invalid target, moved only api::TASK-1 to Completed and left both configuration files byte-identical.
+
+Review found that the board move endpoint can assign new ordinals to existing cards. Switched to the single-task status update. The endpoint test failed before the change. Verified in Chromium with a populated destination that the neighboring file was unchanged byte for byte and the moved card kept ordinal 1000.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
