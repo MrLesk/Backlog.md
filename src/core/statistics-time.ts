@@ -140,7 +140,7 @@ function dailyActivity(
 		for (const comment of task.comments ?? []) count(parseDateSafe(comment.createdDate), "updated");
 		for (const question of task.questions ?? []) {
 			count(parseDateSafe(question.createdDate), "updated");
-			count(parseDateSafe(question.answer?.createdDate), "updated");
+			for (const answer of question.answers) count(parseDateSafe(answer.createdDate), "updated");
 		}
 	}
 	for (const decision of decisions) count(parseDateSafe(decision.updatedDate || decision.date), "decisions");

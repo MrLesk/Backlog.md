@@ -18,25 +18,33 @@ export function readTaskQuestions(body: string): TaskQuestion[] {
 	if (!content) return [];
 	const seen = new Set<number>();
 	return content.split(/\n+(?=### Q\d+\s*(?:\n|$))/).map((entry) => {
-		const [title, asked, questionBody, answered, answerBody, decisionLink, ...extra] = entry.split(/\n[\t ]*\n+/);
+		const [title, asked, questionBody, ...rest] = entry.split(/\n[\t ]*\n+/);
 		const index = Number(/^### Q([1-9]\d*)$/.exec(title ?? "")?.[1]);
-		if (!Number.isSafeInteger(index) || seen.has(index) || extra.length) {
+		if (!Number.isSafeInteger(index) || seen.has(index)) {
 			throw new Error(
 				"Invalid Questions & answers entry. Each question needs a unique numbered heading such as '### Q1'.",
 			);
 		}
+		const answers: TaskQuestionMessage[] = [];
+		while (rest[0]?.startsWith("Answered ")) {
+			answers.push(readMessage("Answered", rest.shift(), rest.shift()));
+		}
+		const [decisionLink] = rest;
 		const link =
 			decisionLink &&
-			/^(Decision|Promoting to): ((?:(?:\.|[a-z0-9][a-z0-9_-]*)::)?decision-[a-zA-Z0-9._-]+)(?: <!-- promotion: ([a-z0-9-]+) -->)?$/.exec(
+			/^(Decision|Promoting to): ((?:(?:\.|[a-z0-9][a-z0-9_-]*)::)?decision-[a-zA-Z0-9._-]+)(?: \(A([1-9]\d*)\))?(?: <!-- promotion: ([a-z0-9-]+) -->)?$/.exec(
 				decisionLink,
 			);
-		if (decisionLink && (!link || !answered)) throw new Error(`Invalid decision link for Q${index}.`);
+		const decisionAnswer = Number(link?.[3] ?? 1);
+		if (rest.length > 1 || (decisionLink && (!link || decisionAnswer > answers.length)))
+			throw new Error(`Invalid decision link for Q${index}.`);
 		seen.add(index);
 		return {
 			index,
 			...readMessage("Asked", asked, questionBody),
-			...(answered && { answer: readMessage("Answered", answered, answerBody) }),
-			...(link?.[3] && { promotionId: link[3] }),
+			answers,
+			...(link && { decisionAnswer }),
+			...(link?.[4] && { promotionId: link[4] }),
 			...(link && (link[1] === "Decision" ? { decisionId: link[2] } : { pendingDecisionId: link[2] })),
 		};
 	});
@@ -54,8 +62,9 @@ function formatQuestions(questions: TaskQuestion[]): string {
 	return questions
 		.map((q) => {
 			const blocks = [`### Q${q.index}`, formatMessage("Asked", q)];
-			if (q.answer) blocks.push(formatMessage("Answered", q.answer));
-			const tag = q.promotionId ? ` <!-- promotion: ${q.promotionId} -->` : "";
+			for (const answer of q.answers) blocks.push(formatMessage("Answered", answer));
+			const selection = q.answers.length > 1 && q.decisionAnswer ? ` (A${q.decisionAnswer})` : "";
+			const tag = selection + (q.promotionId ? ` <!-- promotion: ${q.promotionId} -->` : "");
 			if (q.decisionId) blocks.push(`Decision: ${q.decisionId}${tag}`);
 			else if (q.pendingDecisionId) blocks.push(`Promoting to: ${q.pendingDecisionId}${tag}`);
 			return blocks.join("\n\n");

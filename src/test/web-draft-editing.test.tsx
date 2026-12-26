@@ -440,7 +440,7 @@ describe("Task view status field", () => {
 					index: 1,
 					body: "Keep Markdown?",
 					createdDate: "2026-08-15 10:00",
-					answer: { body: "Yes.", createdDate: "2026-08-15 10:05" },
+					answers: [{ body: "Yes.", createdDate: "2026-08-15 10:05" }],
 					decisionId: "decision-4",
 				},
 			],

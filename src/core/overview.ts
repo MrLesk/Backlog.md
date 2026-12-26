@@ -15,7 +15,7 @@ export type OverviewTask = Task & Pick<TaskReadiness, "isReady" | "isBlocked">;
 
 export interface OverviewQuestionEntry {
 	task: OverviewTask;
-	question: TaskQuestion;
+	question: Pick<TaskQuestion, "index" | "createdDate" | "body">;
 	more: number;
 }
 

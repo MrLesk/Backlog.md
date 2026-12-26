@@ -947,7 +947,11 @@ export class ApiClient {
 		return this.fetchJson<string[]>(`${API_BASE}/decision-statuses`);
 	}
 
-	async promoteTaskAnswer(id: string, question: number, edits: { title: string; decision: string }): Promise<Decision> {
+	async promoteTaskAnswer(
+		id: string,
+		question: number,
+		edits: { title: string; decision: string; answer: number },
+	): Promise<Decision> {
 		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/promote-answer`, {
 			method: "POST",
 			body: JSON.stringify({ index: question, ...edits }),

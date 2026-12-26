@@ -11,6 +11,7 @@ import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import type { Milestone, Task } from "../types/index.ts";
 import { collectAvailableLabels } from "../utils/label-filter.ts";
 import { hasAnyPrefix } from "../utils/prefix-config.ts";
+import { needsFeedback } from "../utils/task-questions.ts";
 import { watchTasks } from "../utils/task-watcher.ts";
 import { type BoardMountedController, renderBoardTui } from "./board.ts";
 import { type FilterPopupChoice, openSingleSelectFilterPopup } from "./components/filter-popup.ts";
@@ -291,7 +292,7 @@ async function computeShellBadges(
 			core.filesystem.listDrafts(),
 			core.listDecisions(),
 		]);
-		const openQuestions = tasks.filter((t) => (t.questions ?? []).some((q) => !q.answer)).length;
+		const openQuestions = tasks.filter(needsFeedback).length;
 		const proposedDecisions = decisions.filter(
 			(d) => !d.archived && d.status.trim().toLowerCase() === "proposed",
 		).length;
