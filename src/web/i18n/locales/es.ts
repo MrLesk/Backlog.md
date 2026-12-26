@@ -38,6 +38,8 @@ export const es = {
 	"common.workspace": "Espacio de trabajo",
 	"common.breadcrumb": "Ruta de navegación",
 	"common.properties": "Propiedades",
+	"common.collapseDetails": "Ocultar detalles",
+	"common.expandDetails": "Mostrar detalles",
 	"common.onThisPage": "En esta página",
 	"common.title": "Título",
 	"common.date": "Fecha",

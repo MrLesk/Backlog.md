@@ -637,6 +637,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     display: none;
 }
 
+.record-markdown .wmde-markdown table {
+    display: block;
+}
+
 .record-markdown .wmde-markdown table,
 .record-markdown .mermaid {
     max-width: 100%;

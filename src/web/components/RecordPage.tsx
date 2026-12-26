@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import type { RecordBacklinks } from "../../types";
 import { splitProjectReference } from "../../utils/record-reference";
@@ -13,7 +13,10 @@ import {
 	Button,
 	ButtonAnchor,
 	ButtonLink,
+	ChevronLeftIcon,
+	ChevronRightIcon,
 	CloseIcon,
+	IconButton,
 	IconButtonLink,
 	PlusIcon,
 	SearchGlyphIcon,
@@ -118,6 +121,14 @@ export function RecordReader({
 	const content = useRef<HTMLDivElement>(null);
 	const scrollBody = useRef<HTMLDivElement>(null);
 	const [headings, setHeadings] = useState<HTMLElement[]>([]);
+	const detailsId = useId();
+	const hasDetails = Boolean(headings.length || properties);
+	const [collapsed, setCollapsed] = useState(() => globalThis.localStorage?.getItem("recordAsideCollapsed") === "true");
+
+	function toggleDetails() {
+		setCollapsed(!collapsed);
+		globalThis.localStorage?.setItem("recordAsideCollapsed", String(!collapsed));
+	}
 
 	useEffect(() => {
 		const reader = page.current;
@@ -162,6 +173,16 @@ export function RecordReader({
 				<Breadcrumb page={{ label: index.label, to: indexAddress }} recordId={id} />
 				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
 					{actions}
+					{hasDetails && (
+						<IconButton
+							label={t(collapsed ? "common.expandDetails" : "common.collapseDetails")}
+							aria-controls={detailsId}
+							aria-expanded={!collapsed}
+							onClick={toggleDetails}
+						>
+							{collapsed ? <ChevronLeftIcon /> : <ChevronRightIcon />}
+						</IconButton>
+					)}
 					<IconButtonLink to={indexAddress} label={closeLabel}>
 						<CloseIcon />
 					</IconButtonLink>
@@ -169,12 +190,12 @@ export function RecordReader({
 			</header>
 			<div ref={scrollBody} className="min-h-0 flex-1 overflow-y-auto">
 				<div className="flex flex-col gap-8 px-4 pt-7 pb-12 @md:px-8 @3xl:flex-row @3xl:items-start @3xl:gap-10">
-					<div ref={content} className="flex min-w-0 flex-col gap-3.5 @3xl:max-w-[720px] @3xl:flex-1">
+					<div ref={content} className={`flex min-w-0 flex-col gap-3.5 @3xl:flex-1 ${hasDetails && !collapsed ? "@3xl:max-w-[720px]" : ""}`}>
 						{children}
 					</div>
 					{/* The sidebar keeps its width beside the text, so statuses such as the German "Vorgeschlagen" stay on one line. */}
-					{(headings.length > 0 || properties) && (
-						<aside className="flex min-w-0 flex-col gap-[18px] @3xl:sticky @3xl:top-7 @3xl:w-[280px] @3xl:shrink-0">
+					{hasDetails && (
+						<aside id={detailsId} hidden={collapsed} className="flex min-w-0 flex-col gap-[18px] @3xl:sticky @3xl:top-7 @3xl:w-[280px] @3xl:shrink-0">
 							{headings.length > 0 && (
 								<nav aria-label={t("common.onThisPage")} className="flex flex-col items-start gap-2.5">
 									<h3 className="section-caption">{t("common.onThisPage")}</h3>

@@ -38,6 +38,8 @@ export const ko = {
 	"common.workspace": "워크스페이스",
 	"common.breadcrumb": "이동 경로",
 	"common.properties": "속성",
+	"common.collapseDetails": "세부 정보 접기",
+	"common.expandDetails": "세부 정보 펼치기",
 	"common.onThisPage": "이 페이지 목차",
 	"common.title": "제목",
 	"common.date": "날짜",

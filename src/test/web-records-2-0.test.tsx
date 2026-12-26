@@ -20,6 +20,7 @@ import { RecordBacklinksSection } from "../web/components/RecordPage.tsx";
 import TaskDetails from "../web/components/TaskDetails.tsx";
 import WorkspaceNavigation from "../web/components/WorkspaceNavigation.tsx";
 import WorkspaceRecords from "../web/components/WorkspaceRecords.tsx";
+import { RecordReader } from "../web/components/RecordPage.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
@@ -210,6 +211,27 @@ describe("Task architecture references", () => {
 });
 
 describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
+	it("lets readers hide details, remembers that choice and restores the outline", async () => {
+		const reader = (id: string) => (
+			<RecordReader key={id} id={id} index={{ label: "Docs", path: "/documentation" }}
+				closeLabel="Close" properties={<div>Owner</div>} outlineKey={id}>
+				<div data-record-prose><h2>Results</h2></div>
+			</RecordReader>
+		);
+		await mount(reader("doc-1"));
+		const toggle = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+		const collapse = toggle("Collapse details");
+		expect(collapse.getAttribute("aria-controls")).toBe(container.querySelector("aside")!.id);
+		await act(async () => collapse.click());
+		expect(container.querySelector("aside")?.hidden).toBe(true);
+		await mount(reader("doc-2"));
+		const expand = toggle("Expand details");
+		expect(expand.getAttribute("aria-expanded")).toBe("false");
+		await act(async () => expand.click());
+		expect(container.querySelector("aside")?.hidden).toBe(false);
+		expect(container.querySelector("aside nav button")?.textContent).toBe("Results");
+	});
+
 	it("auto-links doc-N and decision-N references outside code/paths and rewrites workspace/standalone asset URLs", () => {
 		const docs: Document[] = [
 			{

@@ -38,6 +38,8 @@ export const zhCN = {
 	"common.workspace": "工作区",
 	"common.breadcrumb": "面包屑导航",
 	"common.properties": "属性",
+	"common.collapseDetails": "收起详情",
+	"common.expandDetails": "展开详情",
 	"common.onThisPage": "本页目录",
 	"common.title": "标题",
 	"common.date": "日期",

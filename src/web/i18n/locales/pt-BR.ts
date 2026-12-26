@@ -38,6 +38,8 @@ export const ptBR = {
 	"common.workspace": "Espaço de trabalho",
 	"common.breadcrumb": "Navegação estrutural",
 	"common.properties": "Propriedades",
+	"common.collapseDetails": "Ocultar detalhes",
+	"common.expandDetails": "Mostrar detalhes",
 	"common.onThisPage": "Nesta página",
 	"common.title": "Título",
 	"common.date": "Data",
