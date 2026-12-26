@@ -99,7 +99,7 @@ async function loadPublishedTasks(core: Core, activeMilestones: Promise<Mileston
 	]);
 	const { tasks: records, archivedTasks } = taskCorpusFromSnapshot(snapshot);
 	const archivedKeys = new Set(collectArchivedMilestoneKeys(archivedMilestones, milestones));
-	const resolveMilestone = createMilestoneFilterValueResolver([...milestones, ...archivedMilestones]);
+	const resolveMilestone = createMilestoneFilterValueResolver(milestones, archivedMilestones);
 	const activeTasks = records.filter((task) => task.status.trim().toLowerCase() !== "draft").map(taskWithDetails);
 	const tasks = activeTasks.map(
 		({

@@ -507,6 +507,11 @@ describe("CLI milestone management", () => {
 			await backlog("milestone", "add", "Beta");
 			await backlog("task", "create", "Planned for the new Beta");
 			await storeMilestoneText(core, "task-2", "Beta");
+			const active = await backlog("task", "list", "-m", "Beta", "--plain");
+			expect(active.stdout).toContain("Planned for the new Beta");
+			expect(active.stdout).not.toContain("Planned for the old Beta");
+			const byId = await backlog("task", "list", "-m", "m-1", "--plain");
+			expect(byId.stdout).toBe(active.stdout);
 
 			const deleted = await backlog("milestone", "delete", "m-0");
 

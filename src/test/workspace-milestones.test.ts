@@ -485,6 +485,46 @@ describe("milestones of a workspace", () => {
 		expect(emptyMilestoneLabels).toEqual(["[billing] Audit (m-2)"]);
 	});
 
+	it("follows only the active link for a reused title and still accepts the archived ID", async () => {
+		const workspace = milestonesOf("platform");
+		await workspace.addMilestone({ name: "Sprint", linkProjects: ["billing"] });
+		await milestonesOf("billing").renameMilestone({ from: "Sprint", to: "Delivery" });
+		await addTasks("billing", "Delivery", ["To Do"]);
+		await workspace.archiveMilestone({ name: "Sprint" });
+		await milestonesOf("platform/web").addMilestone({ name: "Earlier" });
+		await workspace.addMilestone({ name: "Sprint", linkProjects: ["web"] });
+		await addTasks("platform/web", "Sprint", ["To Do"]);
+
+		expect(await linesOf("task", "list", "-m", "Sprint", "--plain")).toEqual([
+			"[web] TASK-1 - platform/web work (To Do)",
+		]);
+		expect(await linesOf("task", "list", "-m", "m-0", "--plain")).toEqual(["[billing] TASK-1 - billing work (To Do)"]);
+		const flow = await linesOf("task", "flow", "-m", "Sprint", "--plain");
+		expect(flow.join("\n")).toContain("platform/web work");
+		expect(flow.join("\n")).not.toContain("billing work");
+	});
+
+	it("counts legacy milestone values in statistics under the same release as the milestone list", async () => {
+		await milestonesOf("platform").addMilestone({ name: "Launch", linkProjects: ["web"] });
+		const web = new Core(join(platform, "web"));
+		await milestonesOf("platform/web").archiveMilestone({ name: "Launch" });
+		await milestonesOf("platform/web").addMilestone({ name: "Launch" });
+		for (const milestone of ["0", "m-00", "Launch"]) {
+			const { task } = await web.createTaskFromInput(
+				{ title: `Work ${milestone}`, status: milestone === "0" ? "Done" : "To Do" },
+				false,
+			);
+			await web.filesystem.saveTask({ ...task, milestone });
+		}
+
+		const listed = await linesOf("milestone", "list", "--plain");
+		expect(listed).toContain("  [.] m-0: Launch (1/2 done)");
+		expect(listed).toContain("  [web] m-1: Launch (0/1 done)");
+		const rows = (await loadWorkspaceStatistics(platform)).delivery.milestones;
+		expect(rows.find((row) => row.projectId === ".")).toMatchObject({ total: 2, done: 1 });
+		expect(rows.find((row) => row.projectId === "web")).toMatchObject({ id: "m-1", total: 1, done: 0 });
+	});
+
 	it("does not use the closest title when a project has the milestone only as a value in its tasks", async () => {
 		await milestonesOf("billing").addMilestone({ name: "Release 2.0" });
 		await addTasks("billing", "Release 2.0", ["To Do"]);

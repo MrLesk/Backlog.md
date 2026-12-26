@@ -158,11 +158,12 @@ export function isFiltered(filters: TaskPageFilters): boolean {
 	return filters.ready || filters.needsFeedback || filters.search.trim() !== "" || countActiveFilters(filters) > 0;
 }
 
-/**
- * The options of the shared task search for these filters. `milestones` lists active and archived milestones, so
- * a milestone filter resolves an ID or a title the way the CLI does.
- */
-export function toTaskFilterOptions(filters: TaskPageFilters, milestones: Milestone[]): TaskFilterOptions {
+/** Keep active and archived milestones separate so title filters prefer the active milestone. */
+export function toTaskFilterOptions(
+	filters: TaskPageFilters,
+	milestones: Milestone[],
+	archivedMilestones: Milestone[],
+): TaskFilterOptions {
 	return {
 		query: filters.search,
 		needsFeedback: filters.needsFeedback,
@@ -175,6 +176,6 @@ export function toTaskFilterOptions(filters: TaskPageFilters, milestones: Milest
 		type: filters.type,
 		priority: filters.priority,
 		milestone: filters.milestone === NO_MILESTONE ? NO_MILESTONE_FILTER_VALUE : filters.milestone,
-		resolveMilestoneLabel: createMilestoneFilterValueResolver(milestones),
+		resolveMilestoneLabel: createMilestoneFilterValueResolver(milestones, archivedMilestones),
 	};
 }

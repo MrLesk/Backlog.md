@@ -198,7 +198,7 @@ export function createTaskFilterMatcher(options: TaskFilterOptions, corpus: Task
 		const resolveLabel = options.resolveMilestoneLabel;
 		if (milestone === NO_MILESTONE_FILTER_VALUE) {
 			checks.push((task) => !task.milestone?.trim());
-		} else if (!resolveLabel || "resolveExactId" in resolveLabel) {
+		} else if (!resolveLabel || "resolveId" in resolveLabel) {
 			// A full resolver knows the configured milestones, so it can match ids and closest titles.
 			const matchesMilestone = createMilestoneFilterMatcher(
 				options.milestone as string,
