@@ -12,7 +12,7 @@ import { taskPageHref } from "../lib/task-links";
 import { projectPageBase } from "../lib/workspace";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin, resolveTaskReference } from "../utils/task-id-links";
-import { literalHtml, markReadingHeadings } from "../utils/reading-markdown";
+import { literalHtml, markReadingHeadings, withoutProseComments } from "../utils/reading-markdown";
 import { useRecordPanelLink } from "./RecordProjects";
 import TaskLink from "./TaskLink";
 
@@ -151,6 +151,8 @@ export default function MermaidMarkdown({ source, theme = "light", omitLeadingTi
 	const ref = useRef<HTMLDivElement | null>(null);
 	const { canWrite, projectId, workspaceRecords } = useBrowserAccess();
 	const recordLinkIndices = useRecordLinkIndices();
+	// Combined sections already hid comments before measuring their heading offsets.
+	const preview = useMemo(() => sectionHeadings ? source : withoutProseComments(source), [source, sectionHeadings]);
 	const remarkPlugins = useMemo(() => {
 		const links = createTaskIdLinkPlugin(recordLinkIndices);
 		return [
@@ -179,7 +181,7 @@ export default function MermaidMarkdown({ source, theme = "light", omitLeadingTi
 		<div key={theme} ref={ref} className="wmde-markdown" onClick={canWrite ? undefined : openPublishedHeading}>
 			<MarkdownPreview
 				key={source}
-				source={source}
+				source={preview}
 				urlTransform={canWrite ? (url, key) => liveLinkUrl(url, key, projectId, workspaceRecords) : publishedLinkUrl}
 				remarkPlugins={remarkPlugins}
 				components={MARKDOWN_COMPONENTS}

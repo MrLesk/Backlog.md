@@ -5,6 +5,39 @@ export const literalHtml: NonNullable<Options["extensions"]>[number] = {
 	disable: { null: ["htmlFlow", "htmlText"] },
 };
 
+/**
+ * A note can span links, formatting or several paragraphs. Locate both markers in prose
+ * so a code example cannot start or finish a comment. Only the preview loses the marked range.
+ */
+export function withoutProseComments(source: string): string {
+	if (!source.includes("<!--")) return source;
+	const tree = fromMarkdown(source, { extensions: [literalHtml] });
+	let visible = "";
+	let keepFrom = 0;
+	let opening: number | undefined;
+
+	function visit(node: (typeof tree)["children"][number]) {
+		if ("children" in node) node.children.forEach(visit);
+		if (node.type !== "text") return;
+		const start = node.position?.start.offset;
+		const end = node.position?.end.offset;
+		if (start === undefined || end === undefined) return;
+		for (const match of source.slice(start, end).matchAll(/(?<!\\)<!--|-->/g)) {
+			const offset = start + match.index;
+			if (match[0] === "<!--") {
+				opening ??= offset;
+			} else if (opening !== undefined) {
+				visible += source.slice(keepFrom, opening);
+				keepFrom = offset + match[0].length;
+				opening = undefined;
+			}
+		}
+	}
+
+	tree.children.forEach(visit);
+	return visible + source.slice(keepFrom);
+}
+
 interface ReadingSection {
 	title?: string;
 	body: string;
@@ -33,7 +66,7 @@ export function collectReadingSections(sections: ReadingSection[]) {
 			headings.set(source.length, title);
 			source += `## ${title}\n\n`;
 		}
-		source += `${closeFieldFence(body)}\n\n`;
+		source += `${closeFieldFence(withoutProseComments(body))}\n\n`;
 	}
 	return { source: source.trimEnd(), headings };
 }
