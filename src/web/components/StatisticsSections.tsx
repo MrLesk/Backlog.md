@@ -185,7 +185,7 @@ function refToMinimalTask(ref: StatisticsTaskRef): Task {
 		priority: ref.priority ?? undefined,
 		type: ref.type ?? undefined,
 		milestone: ref.milestone ?? undefined,
-		questions: ref.needsFeedback ? [{ index: 1, body: "", createdDate: ref.createdDate }] : undefined,
+		questions: ref.needsFeedback ? [{ index: 1, body: "", createdDate: ref.createdDate, answers: [] }] : undefined,
 	};
 }
 

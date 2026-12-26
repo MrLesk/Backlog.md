@@ -48,7 +48,9 @@ export interface TaskQuestionMessage {
 
 export interface TaskQuestion extends TaskQuestionMessage {
 	index: number;
-	answer?: TaskQuestionMessage;
+	answers: TaskQuestionMessage[];
+	/** One-based answer number for a published or pending decision. */
+	decisionAnswer?: number;
 	/** Identifies this promotion even if the task and decision IDs are later reused. */
 	promotionId?: string;
 	/** ID of the project decision created from this answer. */

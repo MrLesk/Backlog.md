@@ -10,7 +10,8 @@ import { createPopupChrome } from "./filter-popup.ts";
 async function readQuestionDecision(screen: ScreenInterface, decision: Decision, task: Task, question: TaskQuestion) {
 	const source = formatSourceQuestion({ taskId: task.id, index: question.index });
 	const decisionText = formatDecisionPlainText(decision);
-	const questionText = `${source}\n\n${question.body}\n\nAnswer\n\n${question.answer?.body ?? ""}`;
+	const answers = question.answers.map((answer, i) => `A${i + 1}\n\n${answer.body}`);
+	const questionText = [source, question.body, ...answers].join("\n\n");
 	await new Promise<void>((resolve) => {
 		let settled = false;
 		let atSource = false;
@@ -78,7 +79,7 @@ export async function openQuestionDecision(
 	core: Core,
 	task: Task,
 	question: TaskQuestion,
-	edits?: { title: string; decision: string },
+	edits?: { title: string; decision: string; answer: number },
 ): Promise<Task | null> {
 	const record = edits
 		? await core.promoteTaskAnswer(task.id, question.index, edits)

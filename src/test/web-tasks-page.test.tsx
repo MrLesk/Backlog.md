@@ -231,7 +231,7 @@ const tabStops = (scope: Element | null | undefined) =>
 
 const answerAll = (task: Task): Task => ({
 	...task,
-	questions: task.questions?.map((question) => ({ ...question, answer: { body: "Done", createdDate: "2026-03-02" } })),
+	questions: task.questions?.map((question) => ({ ...question, answers: [{ body: "Done", createdDate: "2026-03-02" }] })),
 });
 
 const search = () => new URLSearchParams(window.location.search);
@@ -259,7 +259,7 @@ describe("Tasks page layouts", () => {
 		const start = createTask({
 			id: "task-1", title: "Prepare", milestone: "m-1", status: "In Progress",
 			priority: "now", assignee: ["@alice", "@bob"],
-			questions: [{ index: 1, body: "Which version?", createdDate: "2026-01-02" }],
+			questions: [{ index: 1, body: "Which version?", createdDate: "2026-01-02", answers: [] }],
 			acceptanceCriteriaItems: [
 				{ index: 1, text: "Build", checked: true },
 				{ index: 2, text: "Test", checked: false },
@@ -541,7 +541,7 @@ describe("Tasks page layouts", () => {
 	});
 
 	it("shows each task needing feedback once and removes it when the last answer arrives", async () => {
-		const question = { index: 1, body: "Which date?", createdDate: "2026-03-01" };
+		const question = { index: 1, body: "Which date?", createdDate: "2026-03-01", answers: [] };
 		const task = createTask({ id: "task-115", questions: [question, { ...question, index: 2 }] });
 		const other = createTask({ id: "task-116" });
 		const container = renderPage("/tasks?needsFeedback=true", { tasks: [task, other] });
@@ -550,14 +550,14 @@ describe("Tasks page layouts", () => {
 		await click(container.querySelector('a[href^="/board"]')!);
 		expect(window.location.search).toBe("?needsFeedback=true");
 		expect(boardTaskIds(container)).toEqual([task.id]);
-		renderTaskRoutes({ tasks: [{ ...task, questions: task.questions?.map(q => ({ ...q, answer: { body: "Today", createdDate: "2026-03-02" } })) }, other] });
+		renderTaskRoutes({ tasks: [{ ...task, questions: task.questions?.map(q => ({ ...q, answers: [{ body: "Today", createdDate: "2026-03-02" }] })) }, other] });
 		expect(boardTaskIds(container)).toEqual([]);
 		await click(button(container, "Clear filters"));
 		expect(boardTaskIds(container).sort()).toEqual([task.id, other.id]);
 	});
 
 	it("marks the row and the card of a task waiting for an answer until its last question is answered", async () => {
-		const question = { index: 1, body: "Which date?", createdDate: "2026-03-01" };
+		const question = { index: 1, body: "Which date?", createdDate: "2026-03-01", answers: [] };
 		const waiting = createTask({ id: "task-115", title: "Pick a date", questions: [question, { ...question, index: 2 }] });
 		const other = createTask({ id: "task-116", title: "Ship it" });
 		const container = renderPage("/tasks", { tasks: [waiting, other] });
@@ -589,14 +589,14 @@ describe("Tasks page layouts", () => {
 	});
 
 	it("shows the newest open question of each Needs feedback row and how many more are open", async () => {
-		const asked = (index: number, body: string) => ({ index, body, createdDate: "2026-03-01" });
+		const asked = (index: number, body: string) => ({ index, body, createdDate: "2026-03-01", answers: [] });
 		// Listed out of number order, with Q2 answered: Q3 is the newest open question, the one the task lists first.
 		const waiting = createTask({
 			id: "task-115",
 			questions: [
 				asked(1, "Which date?"),
 				asked(3, "Which time zone?"),
-				{ ...asked(2, "Which year?"), answer: { body: "2026", createdDate: "2026-03-02" } },
+				{ ...asked(2, "Which year?"), answers: [{ body: "2026", createdDate: "2026-03-02" }] },
 			],
 		});
 		const single = createTask({ id: "task-117", questions: [asked(1, "Who reviews it?")] });

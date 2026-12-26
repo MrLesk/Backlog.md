@@ -3248,12 +3248,11 @@ export class Core {
 				const { index } = input.answerQuestion;
 				const question = questions.find((q) => q.index === index);
 				if (!question) throw new Error(`Question Q${index} not found on ${task.id}.`);
-				if (question.answer) throw new Error(`Question Q${index} already has an answer.`);
-				task.questions = questions.map((q) => (q === question ? { ...q, answer: message } : q));
+				task.questions = questions.map((q) => (q === question ? { ...q, answers: [...q.answers, message] } : q));
 			} else {
 				const index = questions.reduce((highest, q) => Math.max(highest, q.index), 0) + 1;
 				if (!Number.isSafeInteger(index)) throw new Error("No question number is available on this task.");
-				task.questions = [...questions, { index, ...message }];
+				task.questions = [...questions, { index, ...message, answers: [] }];
 			}
 			mutated = true;
 		}
@@ -5457,7 +5456,7 @@ export class Core {
 	async promoteTaskAnswer(
 		taskId: string,
 		index: number,
-		edits: { title?: string; decision?: string } = {},
+		edits: { title?: string; decision?: string; answer?: number } = {},
 		autoCommit?: boolean,
 		options: TaskReadOptions = {},
 	): Promise<Decision> {
@@ -5474,7 +5473,19 @@ export class Core {
 			this.fs.withTaskLock(sourceTask, async () => {
 				const task = await loadSource("locked");
 				const question = task.questions?.find((entry) => entry.index === index);
-				if (!question?.answer) throw new RecordRefusedError(`Task ${task.id} has no answered question Q${index}.`);
+				if (!question?.answers.length)
+					throw new RecordRefusedError(`Task ${task.id} has no answered question Q${index}.`);
+				if (question.answers.length > 1 && edits.answer === undefined) {
+					throw new RecordRefusedError(`Q${index} has several answers. Choose one with --answer <number>.`);
+				}
+				const decisionAnswer = edits.answer === undefined ? 1 : edits.answer;
+				const answer = question.answers[decisionAnswer - 1];
+				if (!Number.isSafeInteger(decisionAnswer) || !answer) {
+					throw new RecordRefusedError(`Q${index} has no answer A${decisionAnswer}.`);
+				}
+				if (question.decisionAnswer && question.decisionAnswer !== decisionAnswer) {
+					throw new RecordRefusedError(`Q${index} already links a decision to A${question.decisionAnswer}.`);
+				}
 				const source = { taskId: task.id, index };
 				const ref = formatSourceQuestion(source);
 				if (question.decisionId) {
@@ -5500,7 +5511,7 @@ export class Core {
 					decision = pending;
 					decisionPath = this.fs.contentRecordFilePath("decision", pending);
 				} else {
-					const text = edits.decision ?? question.answer.body;
+					const text = edits.decision ?? answer.body;
 					if (typeof text !== "string" || !text.trim()) throw new RecordRefusedError("Decision text cannot be empty.");
 					decision = await this.newDecision({
 						title: edits.title ?? question.body.split(/\r?\n/, 1)[0] ?? question.body,
@@ -5509,12 +5520,18 @@ export class Core {
 					if (commit) await this.checkDecisionCommitPath(decision);
 					decision.promotionId = question.promotionId ?? crypto.randomUUID();
 					if (question.pendingDecisionId !== decision.id || !question.promotionId)
-						await saveQuestion({ ...question, pendingDecisionId: decision.id, promotionId: decision.promotionId });
+						await saveQuestion({
+							...question,
+							decisionAnswer,
+							pendingDecisionId: decision.id,
+							promotionId: decision.promotionId,
+						});
 					decision.sourceQuestion = source;
 					decisionPath = (await this.fs.saveDecision(decision)).filepath;
 				}
 				const taskPath = await saveQuestion({
 					...question,
+					decisionAnswer,
 					pendingDecisionId: undefined,
 					decisionId: decision.id,
 					promotionId: decision.promotionId,

@@ -16,12 +16,14 @@ function QuestionDecisionLink({
 	id,
 	taskId,
 	index,
+	answer,
 	created,
 	resolved,
 }: {
 	id: string;
 	taskId: string;
 	index: number;
+	answer?: number;
 	created?: Decision;
 	resolved?: ResolvedTaskQuestion;
 }) {
@@ -83,7 +85,7 @@ function QuestionDecisionLink({
 			suffix={`?${query}`}
 			className="rounded font-medium text-accent-text underline-offset-2 hover:underline focus-ring"
 		>
-			{validTarget.id} · {validTarget.title}
+			{answer && `A${answer} · `}{validTarget.id} · {validTarget.title}
 		</RecordLink>
 	);
 }
@@ -104,12 +106,13 @@ export function QuestionDecision({
 }) {
 	const { apiClient, sections } = useBrowserAccess();
 	const { t } = useI18n();
-	const [edit, setEdit] = useState<{ title: string; decision: string } | null>(null);
+	const [edit, setEdit] = useState<{ title: string; decision: string; answer: number } | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState("");
 	const [created, setCreated] = useState<Decision>();
 	const decisionInputId = useId();
 	const titleInput = useRef<HTMLInputElement>(null);
+	const selected = useRef(1);
 	const promoteButton = useRef<HTMLButtonElement>(null);
 	const opened = useRef(false);
 	const editing = edit !== null;
@@ -118,7 +121,7 @@ export function QuestionDecision({
 		else if (opened.current) promoteButton.current?.focus();
 		opened.current = editing;
 	}, [editing]);
-	if (!question.answer || !sections.decisions) return null;
+	if (!question.answers.length || !sections.decisions) return null;
 	const decisionId = question.decisionId ?? created?.id;
 	if (decisionId)
 		return (
@@ -126,6 +129,7 @@ export function QuestionDecision({
 				key={decisionId}
 				id={decisionId}
 				index={question.index}
+				answer={question.answers.length > 1 ? question.decisionAnswer ?? selected.current : undefined}
 				taskId={taskId}
 				created={created}
 				resolved={resolved}
@@ -134,17 +138,27 @@ export function QuestionDecision({
 	if (!canWrite || (resolved && !resolved.canPromote)) return null;
 	if (!edit)
 		return (
-			<Button
-				ref={promoteButton}
-				variant="secondary"
-				className="text-accent-text"
-				onClick={() => {
-					setEdit({ title: (question.body.split("\n", 1)[0] ?? "").trim(), decision: question.answer?.body ?? "" });
-					setError("");
-				}}
-			>
-				{t("taskDetails.promoteToDecision")}
-			</Button>
+			<div className="flex flex-wrap gap-2">
+				{question.answers.map((answer, i) => {
+					const number = i + 1;
+					if (question.decisionAnswer && question.decisionAnswer !== number) return null;
+					return (
+						<Button
+							key={number}
+							ref={number === selected.current ? promoteButton : undefined}
+							variant="secondary"
+							className="text-accent-text"
+							onClick={() => {
+								selected.current = number;
+								setEdit({ title: (question.body.split("\n", 1)[0] ?? "").trim(), decision: answer.body, answer: number });
+								setError("");
+							}}
+						>
+							{question.answers.length > 1 && `A${number} · `}{t("taskDetails.promoteToDecision")}
+						</Button>
+					);
+				})}
+			</div>
 		);
 
 	return (

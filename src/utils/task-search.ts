@@ -78,7 +78,7 @@ export function buildTaskSearchBodyText(record: Task): string {
 	}
 	for (const question of task.questions ?? []) {
 		parts.push(question.body);
-		if (question.answer) parts.push(question.answer.body);
+		for (const answer of question.answers) parts.push(answer.body);
 	}
 	if (task.labels?.length) parts.push(task.labels.join("\n"));
 	if (task.assignee?.length) parts.push(task.assignee.join("\n"));

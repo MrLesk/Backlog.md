@@ -119,22 +119,37 @@ export async function editTaskQuestions(screen: ScreenInterface, core: Core, tas
 			{ value: "ask", label: "Ask a question" },
 			...questions.map((question) => ({
 				value: String(question.index),
-				label: question.decisionId
-					? `Open ${question.decisionId} · Q${question.index}`
-					: `${question.answer ? "Promote answer to project decision" : "Answer"} Q${question.index} · ${blessed.helpers.escape(question.body.split("\n")[0] ?? "")}`,
+				label: `Answer Q${question.index} · ${blessed.helpers.escape(question.body.split("\n")[0] ?? "")}`,
 			})),
+			...questions.flatMap((question) =>
+				question.answers.flatMap((answer, i) => {
+					const number = i + 1;
+					if (question.decisionAnswer && question.decisionAnswer !== number) return [];
+					const action = question.decisionId ? `Open ${question.decisionId}` : "Promote to project decision";
+					return [
+						{
+							value: `${question.index}:${number}`,
+							label: `${action} · Q${question.index} A${number} · ${blessed.helpers.escape(answer.body.split("\n")[0] ?? "")}`,
+						},
+					];
+				}),
+			),
 		],
 	});
 	if (choice === null) return null;
-	const question = questions.find((entry) => entry.index === Number(choice));
-	if (question?.answer) {
+	const [index, selected] = choice.split(":");
+	const question = questions.find((entry) => entry.index === Number(index));
+	if (question && selected) {
 		if (question.decisionId) return openQuestionDecision(screen, core, task, question);
+		const answer = Number(selected);
 		const title = await promptForText(screen, "Project decision title", {
 			initial: (question.body.split("\n", 1)[0] ?? "").trim(),
 		});
 		if (title === null) return null;
-		const decision = await promptForText(screen, "Create project decision", { initial: question.answer.body });
-		return decision === null ? null : openQuestionDecision(screen, core, task, question, { title, decision });
+		const decision = await promptForText(screen, "Create project decision", {
+			initial: question.answers[answer - 1]?.body,
+		});
+		return decision === null ? null : openQuestionDecision(screen, core, task, question, { title, decision, answer });
 	}
 
 	const body = question

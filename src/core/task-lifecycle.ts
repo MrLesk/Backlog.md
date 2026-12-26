@@ -96,7 +96,7 @@ function resolveSingleQuestion(
 	archivedDecisions: Decision[],
 	canEdit: boolean,
 ): ResolvedTaskQuestion {
-	if (!question.answer) {
+	if (!question.answers.length) {
 		return {
 			index: question.index,
 			status: "open",
@@ -109,7 +109,7 @@ function resolveSingleQuestion(
 		return {
 			index: question.index,
 			status: "answered",
-			canAnswer: false,
+			canAnswer: canEdit,
 			canPromote: canEdit,
 		};
 	}
@@ -128,7 +128,7 @@ function resolveSingleQuestion(
 		return {
 			index: question.index,
 			status: "orphaned",
-			canAnswer: false,
+			canAnswer: canEdit,
 			canPromote: false,
 		};
 	}
@@ -136,7 +136,7 @@ function resolveSingleQuestion(
 	return {
 		index: question.index,
 		status: "promoted",
-		canAnswer: false,
+		canAnswer: canEdit,
 		canPromote: false,
 		linkedDecision: {
 			id: matched.id,

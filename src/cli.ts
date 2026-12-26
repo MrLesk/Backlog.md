@@ -3314,7 +3314,7 @@ addHelpSchema(taskCmd.command("answer <taskId> <number> <answer>"), {
 	],
 	examples: ['backlog task answer {{TASK_ID:1}} 1 "Order ID and total." --author @alex'],
 })
-	.description("answer an open question to record a choice on this task")
+	.description("append an answer to a task question. The first answer clears its open state")
 	.option("--author <name>", "name to record with the answer")
 	.action(async (id: string, number: string, body: string, options: { author?: string }) => {
 		const index = await reportRefusal(() =>
@@ -3411,20 +3411,29 @@ addHelpSchema(taskCmd.command("promote-answer <taskId> <number>"), {
 	markdownFlag: "decision",
 	notes: [
 		"Only promote an answer that sets a rule for future work. Task-specific choices stay in Questions and Answers.",
-		"Links the project decision to the answer. The initial status is proposed when configured. Repeating the command returns the same record.",
+		"Links one project decision per question. If several answers are listed, select one with --answer 2 for A2. The initial status is proposed when configured. Repeating the command returns the same record.",
 	],
 	examples: ['backlog task promote-answer {{TASK_ID:1}} 2 --title "Use UTC for all exports"'],
 })
 	.description("propose a project decision from a task answer")
 	.option("-t, --title <title>", "override the decision title (defaults to question first line)")
+	.option("--answer <number>", "1-based answer number shown by task view")
 	.option("--decision <text>", "override the decision text (defaults to the answer)")
-	.action(async (id: string, number: string, edits: { title?: string; decision?: string }) => {
+	.action(async (id: string, number: string, edits: { title?: string; decision?: string; answer?: string }) => {
 		const index = await reportRefusal(() =>
 			readPositiveIntegerOption(number, "Question number", "backlog task promote-answer --help"),
 		);
 		if (index === undefined) return;
+		const { answer, ...overrides } = edits;
+		const selection =
+			answer === undefined
+				? undefined
+				: await reportRefusal(() =>
+						readPositiveIntegerOption(answer, "Answer number", "backlog task promote-answer --help"),
+					);
+		if (answer !== undefined && selection === undefined) return;
 		const core = new Core(await requireProjectRoot());
-		const record = await core.promoteTaskAnswer(id, index, edits);
+		const record = await core.promoteTaskAnswer(id, index, { ...overrides, answer: selection });
 		console.log(`${record.id} - ${record.title}`);
 	});
 

@@ -142,7 +142,7 @@ function unblockerQueueSnapshot(inProgressStatus = "In Progress") {
 			task("T-5", "Rewrite the importer", ["T-1"], { status: inProgressStatus }),
 			task("T-6", "Remove the old importer", ["T-5", "T-2"]),
 			task("T-7", "Choose the archive format", [], {
-				questions: [{ index: 1, body: "Which format?", createdDate: "2026-12-02" }],
+				questions: [{ index: 1, body: "Which format?", createdDate: "2026-12-02", answers: [] }],
 			}),
 			task("T-8", "Archive old invoices", ["T-7"], { milestone: longMilestone }),
 		],
@@ -344,11 +344,13 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 							body: "Split axes?",
 							author: "@agent",
 							createdDate: "2026-12-02 10:00",
-							answer: {
-								body: "Yes",
-								author: "@alex",
-								createdDate: "2026-12-02 14:00",
-							},
+							answers: [
+								{
+									body: "Yes",
+									author: "@alex",
+									createdDate: "2026-12-02 14:00",
+								},
+							],
 						},
 					],
 				},
