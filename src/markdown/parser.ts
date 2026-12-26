@@ -240,11 +240,13 @@ export function parseDocument(content: string, path?: string): Document {
 export function parseMilestone(content: string): Milestone {
 	const { frontmatter, content: rawContent } = parseMarkdown(content);
 	const projectMilestones = frontmatter.project_milestones;
+	const creationKey = frontmatter.creation_key;
 
 	return {
 		id: String(frontmatter.id || ""),
 		title: String(frontmatter.title || ""),
 		dueDate: normalizeDueDate(frontmatter.due_date, "due_date"),
+		...(typeof creationKey === "string" && { creationKey }),
 		...(Array.isArray(projectMilestones) && { projectMilestones: projectMilestones.map(String) }),
 		description: extractSection(rawContent, "Description") || "",
 		rawContent,
