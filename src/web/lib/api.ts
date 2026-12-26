@@ -1143,6 +1143,12 @@ export class ApiClient {
 		return this.fetchJson<MilestoneRow[]>(`/workspace/api/milestones${query}`);
 	}
 
+	/** The folders a milestone in this nested workspace can link to. */
+	async fetchMilestoneProjectPaths(scope: string): Promise<string[]> {
+		const query = new URLSearchParams({ scope, projects: "true" });
+		return this.fetchJson<string[]>(`/workspace/api/milestones?${query}`);
+	}
+
 	/** The rows of `backlog milestone list --archived` for the same workspace. */
 	async fetchArchivedWorkspaceMilestones(scopeId?: string): Promise<ArchivedMilestoneRow[]> {
 		const query = new URLSearchParams({ archived: "true", ...(scopeId && { scope: scopeId }) });

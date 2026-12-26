@@ -18,8 +18,8 @@ export interface ProjectChoice {
 
 interface ProjectFieldOptions<Project> {
 	nameOf: (project: Project) => string;
-	/** Projects that the caller has in its list, but that no milestone of the workspace can be linked to. */
-	cannotBeLinked?: (project: Project) => boolean;
+	/** Whether the workspace that owns the milestone can link to this project. */
+	canBeLinked?: (project: Project) => boolean;
 }
 
 /**
@@ -62,12 +62,12 @@ export function findLinkedProject<Project extends WorkspaceProject>(
 export function milestoneProjectField<Project extends WorkspaceProject>(
 	projects: Project[],
 	links: Pick<LinkedMilestoneRow, "subproject" | "treePath" | "projectName">[],
-	{ nameOf, cannotBeLinked = () => false }: ProjectFieldOptions<Project>,
+	{ nameOf, canBeLinked = (project) => !project.error }: ProjectFieldOptions<Project>,
 ): ProjectField {
 	const projectOf = ({ treePath }: { treePath: string }) => findLinkedProject(projects, treePath);
 	const linkedProjects = new Set(links.map(projectOf));
 	const choices = projects
-		.filter((project) => linkedProjects.has(project) || (!project.error && !cannotBeLinked(project)))
+		.filter((project) => linkedProjects.has(project) || canBeLinked(project))
 		.map((project) => ({ value: project.path, id: project.id, name: nameOf(project) }));
 	const withoutProject = links
 		.filter((link) => !projectOf(link))
