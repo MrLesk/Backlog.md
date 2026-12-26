@@ -29,7 +29,7 @@ interface WorkspaceMilestonesProps {
 export default function WorkspaceMilestones({ projects, scopeId }: WorkspaceMilestonesProps) {
 	const { canWrite } = useBrowserAccess();
 	const { t } = useI18n();
-	const { rows, archivedRows = [], error, reload } = useWorkspaceMilestones(projects, scopeId, { withArchived: true });
+	const { rows, archivedRows = [], projectPaths, error, reload } = useWorkspaceMilestones(projects, scopeId, { withArchived: true });
 	const [isCompletedOpen, setIsCompletedOpen] = useState(false);
 	const [isArchivedOpen, setIsArchivedOpen] = useState(false);
 
@@ -62,7 +62,7 @@ export default function WorkspaceMilestones({ projects, scopeId }: WorkspaceMile
 						<MilestoneActionsMenu
 							milestone={row}
 							actions={actions}
-							onEdit={() => actions.openEdit(row, projectField(projects, scopeId, row.linkedMilestones))}
+							onEdit={() => actions.openEdit(row, projectField(projects, scopeId, projectPaths, row.linkedMilestones))}
 						/>
 					)
 				}
@@ -140,11 +140,11 @@ export default function WorkspaceMilestones({ projects, scopeId }: WorkspaceMile
 	return (
 		<div className="flex min-h-full flex-col">
 			<PageHeader title={t("nav.allMilestones")} count={error ? undefined : rows?.length}>
-				{canWrite && (
+				{canWrite && (!scopeId || projectPaths) && (
 					<div className="flex justify-end">
 						<NewButton
 							label={t("milestones.newMilestone")}
-							onClick={() => actions.openNew(projectField(projects, scopeId))}
+							onClick={() => actions.openNew(projectField(projects, scopeId, projectPaths))}
 						/>
 					</div>
 				)}

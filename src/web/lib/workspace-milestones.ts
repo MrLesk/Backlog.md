@@ -94,17 +94,13 @@ export function findWorkspaceMilestone(
 /** The field "Projects" of the milestone dialog. `links` are the linked milestones of the milestone's row. */
 export function projectField(
 	projects: WorkspaceProjectView[],
-	scopeId?: string,
+	scopeId: string | undefined,
+	projectPaths: string[] | undefined,
 	links: LinkedMilestoneRow[] = [],
 ): ProjectField {
-	// Two levels can have a project with the same key, and a page of a nested workspace has both among its projects: only
-	// the one below the nested workspace can be linked. A project that both workspaces list is one project. It is not
-	// below the nested one but can be linked, so this looks for a second project with the same key.
-	const isBelowScope = ({ ancestors }: WorkspaceProjectView) => ancestors?.some(({ id }) => id === scopeId);
-	const isOfAnotherLevel = (project: WorkspaceProjectView) =>
-		!isBelowScope(project) && projects.some((other) => other.id === project.id && isBelowScope(other));
 	return milestoneProjectField(projects, links, {
 		nameOf: projectNamer(projects, scopeId),
-		cannotBeLinked: (project) => project.id === (scopeId ?? ".") || isOfAnotherLevel(project),
+		canBeLinked: (project) =>
+			projectPaths ? projectPaths.includes(project.path) : !project.error && project.id !== ".",
 	});
 }

@@ -338,11 +338,15 @@ export class BacklogServer {
 	 */
 	private async listWorkspaceMilestones(
 		workspaceRoot: string,
-		{ scope, archived }: { scope?: string; archived: boolean },
-	): Promise<MilestoneRow[] | ArchivedMilestoneRow[]> {
+		{ scope, archived, projects }: { scope?: string; archived: boolean; projects: boolean },
+	): Promise<MilestoneRow[] | ArchivedMilestoneRow[] | string[]> {
 		const root = scope
 			? requireWorkspaceProject(await readWorkspaceProjects(workspaceRoot), scope, workspaceRoot).path
 			: workspaceRoot;
+		// A folder can be a valid choice here even when a project at another level takes its name in the outer workspace.
+		if (projects) {
+			return (await readWorkspaceProjects(root)).filter((project) => !project.error).map((project) => project.path);
+		}
 		const listed = { workspace: { root, namedFrom: workspaceRoot }, ownRecordsOnly: false };
 		if (archived) return await listArchivedMilestones(listed);
 		const openProjects = new Map([...this.projects.values()].map(({ core }) => [core.filesystem.rootDir, core]));
@@ -436,7 +440,8 @@ export class BacklogServer {
 						const params = new URL(req.url).searchParams;
 						const scope = params.get("scope")?.trim() || undefined;
 						const archived = params.get("archived") === "true";
-						return Response.json(await this.listWorkspaceMilestones(workspaceTarget, { scope, archived }));
+						const projects = params.get("projects") === "true";
+						return Response.json(await this.listWorkspaceMilestones(workspaceTarget, { scope, archived, projects }));
 					} catch (error) {
 						console.error("Error getting workspace milestones:", error);
 						return Response.json(

@@ -612,9 +612,6 @@ describe("milestones of a workspace", () => {
 	});
 
 	it("links the projects that a browser page of a nested workspace names", async () => {
-		await milestonesOf("platform/shop").addMilestone({ name: "Release 1.0", linkProjects: ["web"] });
-		await milestonesOf("platform/shop").addMilestone({ name: "Old plan" });
-		await milestonesOf("platform/shop").archiveMilestone({ name: "Old plan" });
 		for (const _ of ["m-0", "m-1"]) await new Core(join(root, "billing")).createMilestone("Release 3.0");
 		const file = join(platform, "backlog", "config.yml");
 		const server = new BacklogServer({ root: platform, file, projects: await readWorkspaceProjects(platform) });
@@ -628,17 +625,25 @@ describe("milestones of a workspace", () => {
 			const [release]: MilestoneRow[] = await read("/workspace/api/milestones?scope=shop");
 			const [shop, ...ownProjects] = subtreeProjectsOfScope(labelWorkspaceProjects(projects), "shop");
 			const shopProjects = shop ? [{ ...shop, error: errorOfShop }, ...ownProjects] : [];
-			return projectField(shopProjects, "shop", release?.linkedMilestones);
+			const paths: string[] = await read("/workspace/api/milestones?scope=shop&projects=true");
+			return projectField(shopProjects, "shop", paths, release?.linkedMilestones);
 		};
 		try {
-			const { choices, linked } = await readShopProjectField();
-			// The workspace's own project called web is not one of the shop, so neither its folder nor its name is offered.
+			const { choices } = await readShopProjectField();
+			// A new link has no saved project to supply the choice. Only the web inside shop belongs here.
 			const [pay, shopWeb] = [join(platform, "shop/pay"), join(platform, "shop/web")];
 			expect(choices).toMatchObject([
 				{ value: pay, name: "Pay" },
 				{ value: shopWeb, name: "web" },
 			]);
-			expect(linked).toEqual([shopWeb]);
+			const created = await send("POST", "/projects/shop/api/milestones", {
+				title: "Release 1.0",
+				linkedProjects: [choices[1]?.value],
+			});
+			expect(created.status, await created.text()).toBe(201);
+			expect((await readShopProjectField()).linked).toEqual([shopWeb]);
+			await milestonesOf("platform/shop").addMilestone({ name: "Old plan" });
+			await milestonesOf("platform/shop").archiveMilestone({ name: "Old plan" });
 			// A page adds an error to a project that it could not load. The link still leads to the same folder.
 			expect((await readShopProjectField("Failed to fetch")).linked).toEqual([shopWeb]);
 

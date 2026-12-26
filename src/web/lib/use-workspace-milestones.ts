@@ -9,6 +9,8 @@ interface WorkspaceMilestoneRows {
 	rows?: MilestoneRow[];
 	/** The rows of `backlog milestone list --archived`, for a page that asks for them. */
 	archivedRows?: ArchivedMilestoneRow[];
+	/** Link choices for the milestone form of a nested workspace. */
+	projectPaths?: string[];
 	/** Why the last request failed. The rows are still those of the request before. */
 	error?: Error;
 }
@@ -43,9 +45,10 @@ export function useWorkspaceMilestones(
 		Promise.all([
 			apiClient.fetchWorkspaceMilestones(scopeId),
 			withArchived ? apiClient.fetchArchivedWorkspaceMilestones(scopeId) : undefined,
+			withArchived && scopeId ? apiClient.fetchMilestoneProjectPaths(scopeId) : undefined,
 		]).then(
-			([rows, archivedRows]) => {
-				if (isCurrent) setMilestones({ rows, archivedRows });
+			([rows, archivedRows, projectPaths]) => {
+				if (isCurrent) setMilestones({ rows, archivedRows, projectPaths });
 			},
 			(cause) => {
 				const error = cause instanceof Error ? cause : new Error(String(cause));
