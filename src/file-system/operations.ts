@@ -414,6 +414,13 @@ export class BacklogDirectoryChangedError extends Error {
 	}
 }
 
+/** Git switched the branch during an edit. A new edit must start from the records of the new branch. */
+export class CheckoutChangedError extends Error {
+	constructor() {
+		super("The checkout changed during this edit. Open the task again.");
+	}
+}
+
 export class FileSystem {
 	private pinnedBacklogDirectory?: string;
 	private resolvedBacklogDir: string;
@@ -812,7 +819,7 @@ export class FileSystem {
 		const directory = this.backlogDir;
 		return async () => {
 			if (directory !== this.backlogDir || expected !== (await stableCheckoutVersion(checkout)))
-				throw new Error("The checkout changed during this edit. Open the task again.");
+				throw new CheckoutChangedError();
 		};
 	}
 
@@ -1978,12 +1985,23 @@ export class FileSystem {
 		return result;
 	}
 
+	/** The folders of all tasks and drafts, including completed and archived work. */
+	private async taskAndDraftFolders() {
+		return [
+			{ directory: this.tasksDir, draft: false },
+			{ directory: this.completedTasksDir, draft: false },
+			{ directory: this.archiveTasksDir, draft: false },
+			{ directory: await this.getDraftsDir(), draft: true },
+			{ directory: await this.getArchiveDraftsDir(), draft: true },
+		];
+	}
+
 	/** Find every local task or draft that can survive a move, including completed and archived work.
 	 * An unreadable directory cannot be assumed to have no links. */
 	async taskFilesForRecordMove() {
 		const prefix = (await this.loadConfig())?.prefixes?.task ?? "task";
 		const files: { path: string; draft: boolean }[] = [];
-		const scan = async (directory: string, draft: boolean) => {
+		for (const { directory, draft } of await this.taskAndDraftFolders()) {
 			const pattern = buildGlobPattern(draft ? "draft" : prefix.toLowerCase());
 			try {
 				for await (const name of new Bun.Glob(pattern).scan({ cwd: directory, followSymlinks: true })) {
@@ -1992,9 +2010,7 @@ export class FileSystem {
 			} catch (error) {
 				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 			}
-		};
-		for (const directory of [this.tasksDir, this.completedTasksDir, this.archiveTasksDir]) await scan(directory, false);
-		for (const directory of [await this.getDraftsDir(), await this.getArchiveDraftsDir()]) await scan(directory, true);
+		}
 		return files;
 	}
 
@@ -2341,6 +2357,15 @@ export class FileSystem {
 		return [...active, ...archived];
 	}
 
+	/** Every folder with tasks, drafts or documents, for `readStableDirectories`. The subfolders of documents
+	 * are included, because a move from one subfolder to another does not change the folder above them. */
+	async taskAndDocumentFolders(): Promise<string[]> {
+		const taskFolders = await this.taskAndDraftFolders();
+		const active = await this.findDocumentFiles(this.docsDir, this.archiveDocsDir);
+		const archived = await this.findDocumentFiles(this.archiveDocsDir, this.docsDir);
+		return [...taskFolders.map(({ directory }) => directory), ...active.folders, ...archived.folders];
+	}
+
 	/**
 	 * Reads the documents stored under one of the two document folders. `path` on each document is
 	 * relative to `directory`. The archive contains only managed records.
@@ -2349,7 +2374,8 @@ export class FileSystem {
 		const archived = directory === this.archiveDocsDir;
 		const otherDocumentsDir = archived ? this.docsDir : this.archiveDocsDir;
 		const docs: Document[] = [];
-		for (const relativePath of await this.findDocumentFiles(directory, otherDocumentsDir, unreadable)) {
+		const { files } = await this.findDocumentFiles(directory, otherDocumentsDir, unreadable);
+		for (const relativePath of files) {
 			try {
 				const bytes = await readFile(join(directory, ...relativePath.split("/")));
 				const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -2370,7 +2396,7 @@ export class FileSystem {
 	 * Finds the Markdown files under one of the two document folders, as paths relative to
 	 * `directory` with forward slashes. Hidden files and folders are skipped, see
 	 * `isDocumentFileSelector`. A folder that cannot be read is collected in `unreadable`, as its
-	 * relative path.
+	 * relative path. `folders` are the absolute paths of the folders that were searched.
 	 *
 	 * The rule for folder links: a folder inside `directory` is read under its own path and never
 	 * through a link, and a folder outside it is read once.
@@ -2400,7 +2426,7 @@ export class FileSystem {
 		directory: string,
 		otherDocumentsDir: string,
 		unreadable?: string[],
-	): Promise<string[]> {
+	): Promise<{ files: string[]; folders: string[] }> {
 		const realDirectory = await realpath(directory).catch(() => null);
 		const otherRealDirectory = await realpath(otherDocumentsDir).catch(() => null);
 		const foreignDirectory =
@@ -2447,7 +2473,7 @@ export class FileSystem {
 				}
 			}
 		}
-		return files;
+		return { files, folders: [...foldersRead] };
 	}
 
 	/**
