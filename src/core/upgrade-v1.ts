@@ -20,8 +20,8 @@ type UpgradeMode = "startup" | "init";
 /** One round is enough when no file moves. Files that still move after ten rounds may never stop. */
 const MAX_ROUNDS = 10;
 
-/** What to change in one record. Plan no change for a record that is already upgraded: the upgrade plans again until no
- * change is left. */
+/** What to change in one record. Plan no change when nothing is left to write, also for a task that waits for a repair:
+ * the upgrade plans again until no change is left. */
 interface RecordChange {
 	kind: "task" | "draft" | "document";
 	id: string;
@@ -95,50 +95,61 @@ async function readProjectRecords(fs: FileSystem) {
 }
 
 type ProjectRecords = Awaited<ReturnType<typeof readProjectRecords>>;
+type TaskRecord = ProjectRecords["tasks"][number];
 
-/** Either the file name or the stored ID can occupy the destination ID. Count a file only once. */
-function recordClaims(claims: Map<string, Set<string>>, id: string, path: string) {
-	for (const claimed of [id, extractTaskIdFromFilename(basename(path))]) {
-		if (!claimed) continue;
-		const key = canonicalTaskId(claimed);
-		const paths = claims.get(key) ?? new Set<string>();
-		paths.add(path);
-		claims.set(key, paths);
-	}
+/** The upgrade locks a record by its ID, so it cannot change a record without one. */
+function requireId({ path, frontmatter }: Pick<TaskRecord, "path" | "frontmatter">): string {
+	const id = String(frontmatter.id ?? "");
+	if (!id) throw new Error(`Cannot upgrade a record without an ID: ${path}`);
+	return id;
 }
 
-function checkCompletedTargets(changes: RecordChange[], claims: Map<string, Set<string>>) {
-	for (const { id, path, completedPath } of changes) {
-		if (!completedPath) continue;
-		const fileId = extractTaskIdFromFilename(basename(path));
-		if (fileId && canonicalTaskId(fileId) !== canonicalTaskId(id)) {
-			throw new Error(
-				`Cannot move ${path}. The filename claims ${fileId} but the record contains ${id}. Resolve the ID mismatch first.`,
-			);
+/** Plans which finished tasks move from `archive/tasks`, where version 1.x left them, to `completed`.
+ * A task stays when its ID is not clear: another file has the same ID, inside or in its filename, or its own filename has
+ * another ID. It also stays when its filename is already taken in `completed`. A person must repair these tasks first.
+ * Only the move waits: `planTasks` still converts the 1.x fields of a task that stays. */
+function planCompletedMoves(fs: FileSystem, config: BacklogConfig, records: TaskRecord[]) {
+	const tasks = records.filter(({ draft }) => !draft);
+	const finished = tasks.filter(
+		({ path, frontmatter }) =>
+			dirname(path) === fs.archiveTasksDir && isTerminalStatus(String(frontmatter.status), config.statuses),
+	);
+	const storedId = ({ frontmatter }: TaskRecord) => canonicalTaskId(String(frontmatter.id ?? ""));
+	// A filename without a title part, such as `task-2.md`, is not read as an ID. The ID inside the file counts instead.
+	const filenameId = (task: TaskRecord) =>
+		canonicalTaskId(extractTaskIdFromFilename(basename(task.path)) ?? storedId(task));
+	const tasksByStoredId = Map.groupBy(tasks, storedId);
+	const tasksByFilenameId = Map.groupBy(tasks, filenameId);
+
+	const completedPaths = new Map<string, string>();
+	const duplicateIds = new Set<string>();
+	const filenameConflicts: string[] = [];
+	for (const task of finished) {
+		const id = canonicalTaskId(requireId(task));
+		const sameStoredId = tasksByStoredId.get(id) ?? [];
+		if (sameStoredId.length > 1) {
+			duplicateIds.add(id);
+			continue;
 		}
-		const paths = claims.get(canonicalTaskId(id)) ?? new Set<string>();
+
+		const completedPath = join(fs.completedTasksDir, basename(task.path));
+		const files = new Set([task, ...(tasksByFilenameId.get(id) ?? [])].map(({ path }) => path));
 		// When another program moved the task itself, the archived file is gone by now. That is no conflict.
-		if (existsSync(completedPath) && existsSync(path)) paths.add(completedPath);
-		if (paths.size > 1) {
-			throw new Error(
-				`Cannot move ${id} to completed. Resolve the conflicting records first: ${[...paths].join(", ")}. Run 'backlog --project . doctor' in this project to review them.`,
-			);
-		}
+		if (existsSync(completedPath) && existsSync(task.path)) files.add(completedPath);
+		if (files.size > 1 || filenameId(task) !== id) filenameConflicts.push(`${id} (${[...files].join(", ")})`);
+		else completedPaths.set(task.path, completedPath);
 	}
+	return { completedPaths, duplicateIds: [...duplicateIds], filenameConflicts };
 }
 
-function planTasks(fs: FileSystem, config: BacklogConfig, records: ProjectRecords["tasks"]) {
+function planTasks(fs: FileSystem, config: BacklogConfig, records: TaskRecord[], completedPaths: Map<string, string>) {
 	const changes: RecordChange[] = [];
 	const categories = new Set<string>();
-	const claims = new Map<string, Set<string>>();
 	for (const { path, draft, before, header, frontmatter } of records) {
-		const id = String(frontmatter.id ?? "");
-		if (!draft) recordClaims(claims, id, path);
 		const project = typeof frontmatter.project === "string" ? frontmatter.project.trim() : "";
-		const completed =
-			!draft && dirname(path) === fs.archiveTasksDir && isTerminalStatus(String(frontmatter.status), config.statuses);
-		if (!project && !completed) continue;
-		if (!id) throw new Error(`Cannot upgrade a record without an ID: ${path}`);
+		const completedPath = completedPaths.get(path);
+		if (!project && !completedPath) continue;
+		const id = requireId({ path, frontmatter });
 
 		let after = before;
 		if (project) {
@@ -148,16 +159,8 @@ function planTasks(fs: FileSystem, config: BacklogConfig, records: ProjectRecord
 				patchFrontmatter(header, { project: undefined, labels }, { keepEntryPositions: true }) +
 				before.slice(header.length);
 		}
-		changes.push({
-			kind: draft ? "draft" : "task",
-			id,
-			path,
-			before,
-			after,
-			completedPath: completed ? join(fs.completedTasksDir, basename(path)) : undefined,
-		});
+		changes.push({ kind: draft ? "draft" : "task", id, path, before, after, completedPath });
 	}
-	checkCompletedTargets(changes, claims);
 	return { changes, settings: categorySettings(fs, config, categories) };
 }
 
@@ -228,18 +231,28 @@ export function isProjectDataCurrent(config: BacklogConfig | null | undefined): 
 	return dataVersionAtLeast(config?.dataVersion, BACKLOG_DATA_VERSION);
 }
 
-/** Reads all records and plans what to change in them and in the config. */
+/** Reads all records and plans what to change in them and in the config. `pending` says what a person must repair
+ * before the upgrade can finish. */
 async function planV1Upgrade(fs: FileSystem, configPath: string, configText: string, mode: UpgradeMode) {
 	const config = fs.parseConfig(configText, "1.x");
 	if (isV1UpgradeComplete(config)) return { changes: [], settings: undefined, pending: undefined };
 	const { tasks, documents, unreadable } = await readProjectRecords(fs);
 	// Plan after the read. During the read, a task that moves from `archive/tasks` to `completed` looks like a conflict.
-	const { changes, settings } = planTasks(fs, config, tasks);
+	const { completedPaths, duplicateIds, filenameConflicts } = planCompletedMoves(fs, config, tasks);
+	const { changes, settings } = planTasks(fs, config, tasks, completedPaths);
 	changes.push(...planDocuments(documents));
-	const pending = unreadable.length
-		? `Cannot finish the 2.0 upgrade. Run 'backlog doctor' to check unreadable documents: ${unreadable.join(", ") || fs.docsDir}.`
-		: undefined;
-	// Init saves the config as upgraded, so it cannot leave a document for the next command.
+
+	// Without `--project .`, doctor asks for a project while the config lists old categories or workspace projects.
+	const doctor = "Run 'backlog --project . doctor' there to check";
+	const repairs: string[] = [];
+	if (unreadable.length) repairs.push(`${doctor} unreadable documents: ${unreadable.join(", ") || fs.docsDir}.`);
+	if (duplicateIds.length) repairs.push(`${doctor} duplicate task IDs: ${duplicateIds.join(", ")}.`);
+	if (filenameConflicts.length) {
+		// `doctor` does not find these conflicts, so the warning names the files.
+		repairs.push(`Check these tasks with conflicting filenames or IDs: ${filenameConflicts.join(", ")}.`);
+	}
+	const pending = repairs.length ? `Cannot finish the 2.0 upgrade in ${fs.rootDir}. ${repairs.join(" ")}` : undefined;
+	// Init saves the config as upgraded, so it cannot leave a repair for the next command.
 	if (pending && mode === "init") throw new Error(pending);
 	if ((await readFile(configPath, "utf8")) !== configText) {
 		throw new Error(`${configPath} changed during upgrade. Run the command again.`);
