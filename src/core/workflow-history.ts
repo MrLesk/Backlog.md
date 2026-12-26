@@ -10,7 +10,7 @@ import { formatUtcTimestamp } from "../utils/utc-timestamp.ts";
 /*
  * Workflow history: one entry per Backlog command that put a task on the board or changed its status
  * or checkboxes. Every interface saves tasks through core, and core calls these functions, so each
- * recording rule lives here and nowhere else. An entry never names who ran the command.
+ * recording rule lives here and nowhere else.
  */
 
 /**
@@ -22,8 +22,10 @@ export function statusBefore(previous: Task, visible?: Task, input?: TaskUpdateI
 }
 
 /** A created task or a promoted draft starts on the board. There is no status before it. */
-export function recordEnteredBoard(task: Task): void {
-	task.workflowHistory = [...(task.workflowHistory ?? []), { at: formatUtcTimestamp(), status: task.status }];
+export function recordEnteredBoard(task: Task, author?: string): void {
+	const entry: WorkflowHistoryEntry = { at: formatUtcTimestamp(), status: task.status };
+	if (author) entry.author = author;
+	task.workflowHistory = [...(task.workflowHistory ?? []), entry];
 }
 
 /**
@@ -32,15 +34,15 @@ export function recordEnteredBoard(task: Task): void {
  * are the displayed task and the requested edit, when the command has them.
  */
 export function recordWorkflowChanges(previous: Task, task: Task, visible?: Task, input?: TaskUpdateInput): void {
-	appendChange(previous, task, statusBefore(previous, visible, input), task.status);
+	appendChange(previous, task, statusBefore(previous, visible, input), task.status, input?.author);
 }
 
 /**
  * Demotion takes a task off the board even when the draft keeps its status for a later promotion.
  * The entry starts from the status the person saw.
  */
-export function recordMovedToDrafts(previous: Task, draft: Task, visible: Task): void {
-	appendChange(previous, draft, visible.status, "Draft");
+export function recordMovedToDrafts(previous: Task, draft: Task, visible: Task, author?: string): void {
+	appendChange(previous, draft, visible.status, "Draft", author);
 }
 
 /** Show the entries of every displayed copy of a task once, oldest first. */
@@ -58,12 +60,13 @@ export function mergeWorkflowHistories(
 	return merged.length ? merged : undefined;
 }
 
-function appendChange(previous: Task, task: Task, from: string, status: string): void {
+function appendChange(previous: Task, task: Task, from: string, status: string, author?: string): void {
 	const ac = checklistFlips(previous.acceptanceCriteriaItems, task.acceptanceCriteriaItems);
 	const dod = checklistFlips(previous.definitionOfDoneItems, task.definitionOfDoneItems);
 
 	// Entries never carry undefined values: the YAML writer would not round-trip them.
 	const entry: WorkflowHistoryEntry = { at: formatUtcTimestamp() };
+	if (author) entry.author = author;
 	if (from !== status) {
 		entry.from = from;
 		entry.status = status;

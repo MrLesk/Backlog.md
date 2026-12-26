@@ -356,7 +356,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 				priority: "high",
 				type: "feature",
 				createdDate: "2026-11-20",
-				questions: [{ index: 1, body: "Which auth token format?", createdDate: "2026-11-28" }],
+				questions: [{ index: 1, body: "Which auth token format?", createdDate: "2026-11-28", answers: [] }],
 				acceptanceCriteriaItems: [
 					{ index: 1, text: "Token validated", checked: true },
 					{ index: 2, text: "Refresh handled", checked: false },
@@ -884,7 +884,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 				assignee: ["@alice"],
 				createdDate: "2026-11-10",
 				updatedDate: "2026-11-13",
-				questions: [{ index: 1, body: "Approve migration schema?", createdDate: "2026-11-13" }],
+				questions: [{ index: 1, body: "Approve migration schema?", createdDate: "2026-11-13", answers: [] }],
 			}),
 			// Live Blocked task created 45 days ago (outside 30d and 14d)
 			makeTask({
@@ -1034,10 +1034,10 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 							index: 1,
 							body: "Answered earlier",
 							createdDate: "2026-12-05T10:00:00Z",
-							answer: { body: "Yes", createdDate: "2026-12-05T16:00:00Z" },
+							answers: [{ body: "Yes", createdDate: "2026-12-05T16:00:00Z" }],
 						},
-						{ index: 2, body: "Recent follow-up?", createdDate: "2026-12-07T12:00:00Z" },
-						{ index: 3, body: "Oldest open question?", createdDate: "2026-12-01T12:00:00Z" },
+						{ index: 2, body: "Recent follow-up?", createdDate: "2026-12-07T12:00:00Z", answers: [] },
+						{ index: 3, body: "Oldest open question?", createdDate: "2026-12-01T12:00:00Z", answers: [] },
 					],
 					updatedDate: "2026-12-07",
 				}),
@@ -1261,7 +1261,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 		// An open question on T-2 changes its label, not its rank: it still cannot start before T-1 is done.
 		const questionOnMiddle = tasks.map((task) =>
 			task.id === "T-2"
-				? { ...task, questions: [{ index: 1, body: "Which schema?", createdDate: "2026-12-01" }] }
+				? { ...task, questions: [{ index: 1, body: "Which schema?", createdDate: "2026-12-01", answers: [] }] }
 				: task,
 		);
 		const withQuestion = computeProjectStatistics({ tasks: questionOnMiddle, referenceDate: refDate });
@@ -1280,7 +1280,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 					id: "T-4",
 					title: "Question while waiting on T-1",
 					dependencies: ["T-1"],
-					questions: [{ index: 1, body: "Which endpoint?", createdDate: "2026-12-01" }],
+					questions: [{ index: 1, body: "Which endpoint?", createdDate: "2026-12-01", answers: [] }],
 				}),
 				makeTask({ id: "T-5", title: "Needs T-4", dependencies: ["T-4"] }),
 			],

@@ -242,14 +242,13 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 		lines.push("## Questions and Answers");
 		for (const question of task.questions) {
 			lines.push(formatEntryHeader(`Q${question.index}`, question), transformCodePathsPlain(question.body));
-			if (question.answer) {
-				lines.push(formatEntryHeader("Answer", question.answer), transformCodePathsPlain(question.answer.body));
-				if (question.decisionId) {
+			if (!question.answers.length) lines.push("Unanswered");
+			for (const [i, answer] of question.answers.entries()) {
+				lines.push(formatEntryHeader(`A${i + 1}`, answer), transformCodePathsPlain(answer.body));
+				if (question.decisionId && question.decisionAnswer === i + 1) {
 					const linked = task.questionDecisionLinks?.[question.index];
 					lines.push(linked ? `Project decision: ${linked}` : "Project decision unavailable");
 				}
-			} else {
-				lines.push("Unanswered");
 			}
 			lines.push("");
 		}
@@ -296,5 +295,6 @@ function formatWorkflowHistoryLine(entry: WorkflowHistoryEntry): string {
 	}
 	if (entry.checked) changes.push(formatItemNumbers("Checked", entry.checked));
 	if (entry.unchecked) changes.push(formatItemNumbers("Unchecked", entry.unchecked));
+	if (entry.author) changes.push(`reported by ${entry.author}`);
 	return `- ${formatUtcDateForPlainText(entry.at)}: ${changes.join(" | ")}`;
 }

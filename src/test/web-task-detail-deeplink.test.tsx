@@ -1417,11 +1417,15 @@ describe("task detail routes", () => {
 
 	it("cancels only the promote form on Escape and returns to the answer", async () => {
 		const task = tasks[0]!;
-		task.questions = [{ index: 1, body: "Which date?", createdDate: "2026-03-01", answer: { body: "Today", createdDate: "2026-03-02" } }];
+		task.questions = [{ index: 1, body: "Which **date**?", createdDate: "2026-03-01", answers: [{ body: "Today", createdDate: "2026-03-02" }, { body: "Use `UTC` tomorrow", createdDate: "2026-03-03" }] }];
 		try {
 			const container = await renderApp("/tasks?task=BACK-101");
-			const promote = () => Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Promote to project decision");
+			const promote = () => Array.from(container.querySelectorAll("button")).find(button => button.textContent === "A2 · Promote to project decision");
+			expect(container.querySelector("#q1 strong")?.textContent).toBe("date");
+			expect(container.querySelector("#q1 code")?.textContent).toBe("UTC");
+			expect(container.querySelector("#q1 textarea[aria-label='Answer Q1']")).toBeTruthy();
 			await click(promote()!);
+			expect(container.querySelector<HTMLTextAreaElement>("form[aria-label='Promote to project decision'] textarea")?.value).toBe("Use `UTC` tomorrow");
 			const title = container.querySelector<HTMLInputElement>("form[aria-label='Promote to project decision'] input")!;
 			expect(document.activeElement).toBe(title);
 			await press(title, "Escape");
@@ -1435,7 +1439,7 @@ describe("task detail routes", () => {
 
 	it("keeps a typed answer on Escape until the answer is empty", async () => {
 		const task = tasks[0]!;
-		task.questions = [{ index: 1, body: "Which date?", createdDate: "2026-03-01" }];
+		task.questions = [{ index: 1, body: "Which date?", createdDate: "2026-03-01", answers: [] }];
 		try {
 			const container = await renderApp("/tasks?task=BACK-101");
 			const answer = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Answer Q1']")!;
@@ -1455,7 +1459,7 @@ describe("task detail routes", () => {
 		const task = tasks[0];
 		const savedResult = searchResults[0];
 		if (!task || !savedResult) throw new Error("Missing test task");
-		const question = { index: 1, body: "Which date?", createdDate: "2026-03-01" };
+		const question = { index: 1, body: "Which date?", createdDate: "2026-03-01", answers: [] };
 		task.questions = [question];
 		try {
 			const container = await renderApp("/tasks?needsFeedback=true");
@@ -1468,7 +1472,7 @@ describe("task detail routes", () => {
 			// Beside its title the open task shows the open-questions mark as a button named in the wording of rows and cards.
 			const buttonNames = Array.from(taskPageOf(container)?.querySelectorAll("button") ?? [], (button) => button.textContent);
 			expect(buttonNames).toContain("1 open question");
-			searchResults[0] = { type: "task", task: { ...task, questions: [{ ...question, answer: { body: "Today", createdDate: "2026-03-02" } }] }, score: 1 };
+			searchResults[0] = { type: "task", task: { ...task, questions: [{ ...question, answers: [{ body: "Today", createdDate: "2026-03-02" }] }] }, score: 1 };
 			await runOperation("refreshed feedback", [expectFetch("search", "/api/search")], () => getAppDataWebSocket().deliver("tasks-updated"));
 			expect(opener.isConnected).toBe(false);
 			await travel("back");

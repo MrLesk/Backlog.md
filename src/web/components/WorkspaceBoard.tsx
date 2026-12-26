@@ -7,7 +7,7 @@ import { createTaskHierarchy } from "../../utils/task-subtasks";
 import { BrowserAccessProvider, useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import type { ApiClient } from "../lib/api";
+import { type ApiClient, ApiError } from "../lib/api";
 import { DEFAULT_LANE_KEY, type LaneMode, sortTasksForStatus } from "../lib/lanes";
 import { type SubtaskLevels, type TaskNesting, useSubtaskLevelsByProject } from "../lib/task-nesting";
 import { useMilestoneLanes } from "../lib/use-milestone-lanes";
@@ -125,7 +125,18 @@ export default function WorkspaceBoard({
 		try {
 			// All tasks only reads its projects, so a project has to be opened before it is changed.
 			await client.openProject();
-			await client.updateTask(task.id, { status: targetStatus, ...(force && { force }) });
+			const move = (confirmedHook?: string) =>
+				client.updateTask(task.id, { status: targetStatus, ...(force && { force }), workspaceMove: { confirmedHook } });
+			try {
+				await move();
+			} catch (error) {
+				if (!(error instanceof ApiError)) throw error;
+				const { data } = error;
+				if (!data || typeof data !== "object" || !("code" in data) || data.code !== "STATUS_COMMAND") throw error;
+				if (!("revision" in data) || typeof data.revision !== "string") throw error;
+				if (!window.confirm(`${project.name} ${task.id}: ${error.message}`)) return;
+				await move(data.revision);
+			}
 			workspace?.refreshAll();
 		} catch (error) {
 			setMoveError(`${project.name} ${task.id}: ${error instanceof Error ? error.message : t("board.failedToMove")}`);

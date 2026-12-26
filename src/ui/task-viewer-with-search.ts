@@ -2037,17 +2037,16 @@ function generateDetailContent(record: Task | TaskDetail, options: TaskDetailCon
 	if (task.questions?.length) {
 		bodyContent.push(formatHeading("Questions & answers", 2));
 		for (const question of task.questions) {
-			const state = question.answer ? "Answered" : "Open";
+			const state = question.answers.length ? "Answered" : "Open";
 			const askedBy = question.author ? ` · ${blessed.helpers.escape(question.author)}` : "";
 			bodyContent.push(
 				`{bold}Q${question.index} · ${state}{/bold}${askedBy} · ${formatDateForDisplay(question.createdDate, { dateFormat })}`,
 			);
 			bodyContent.push(blessed.helpers.escape(question.body));
-			if (question.answer) {
-				const answer = question.answer;
+			for (const [i, answer] of question.answers.entries()) {
 				const answeredBy = answer.author ? ` · ${blessed.helpers.escape(answer.author)}` : "";
 				bodyContent.push(
-					`{cyan-fg}Answer{/}${answeredBy} · ${formatDateForDisplay(answer.createdDate, { dateFormat })}`,
+					`{cyan-fg}A${i + 1}{/}${answeredBy} · ${formatDateForDisplay(answer.createdDate, { dateFormat })}`,
 				);
 				bodyContent.push(blessed.helpers.escape(answer.body));
 			}

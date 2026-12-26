@@ -808,13 +808,13 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			harness.typeText("y");
 			expect(await answer.closed).toBeNull();
 
-			const promote = await openPrompt(1, "Project decision title");
+			const promote = await openPrompt(4, "Project decision title");
 			harness.press("escape");
 			expect(await promote.closed).toBeNull();
 			expect(harness.getText()).not.toContain("Keep editing");
 
 			const questions = (await core.filesystem.loadTask(task.id))?.questions ?? [];
-			expect(questions.map((question) => [question.body, question.answer?.body])).toEqual([
+			expect(questions.map((question) => [question.body, question.answers[0]?.body])).toEqual([
 				["Clear codes on quantity change?", "Keep them with a warning."],
 				["Which currency first?", undefined],
 				["Ship to Canada?", undefined],

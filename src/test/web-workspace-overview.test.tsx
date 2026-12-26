@@ -95,12 +95,12 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 	const questions: Record<string, TaskQuestion[]> = {
 		// Out of number order, with Q2 answered: Q3 is the newest open question, the one the task lists first.
 		"TASK-1": [
-			{ index: 1, body: "Which storage?", createdDate: localDaysAgo(10) },
-			{ index: 3, body: "Which region?", createdDate: localDaysAgo(3) },
-			{ index: 2, body: "Which format?", createdDate: localDaysAgo(9), answer: { body: "Markdown", createdDate: localDaysAgo(8) } },
+			{ index: 1, body: "Which storage?", createdDate: localDaysAgo(10), answers: [] },
+			{ index: 3, body: "Which region?", createdDate: localDaysAgo(3), answers: [] },
+			{ index: 2, body: "Which format?", createdDate: localDaysAgo(9), answers: [{ body: "Markdown", createdDate: localDaysAgo(8) }] },
 		],
 		// Every question has its answer, so nothing waits.
-		"TASK-3": [{ index: 1, body: "Who owns it?", createdDate: localDaysAgo(5), answer: { body: "We do", createdDate: localDaysAgo(4) } }],
+		"TASK-3": [{ index: 1, body: "Who owns it?", createdDate: localDaysAgo(5), answers: [{ body: "We do", createdDate: localDaysAgo(4) }] }],
 	};
 	// Older than a week, so its row shows the date itself, in the configured dd/mm/yyyy.
 	const oldestDraftDate = localDaysAgo(40);
@@ -297,6 +297,7 @@ it("moves a card on the shared board only to the columns of its own project", as
 	};
 	const requests: Array<[string, unknown?]> = [];
 	let failure: string | undefined;
+	let needsHook = false;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const { pathname } = new URL(String(input), "http://localhost");
 		if (pathname === "/api/workspace") return Response.json({ mode: "workspace", projects: children });
@@ -308,6 +309,9 @@ it("moves a card on the shared board only to the columns of its own project", as
 			const body = JSON.parse(String(init.body));
 			requests.push([pathname, body]);
 			if (failure) return Response.json({ error: failure }, { status: 404 });
+			if (needsHook && body.workspaceMove?.confirmedHook !== "current") {
+				return Response.json({ code: "STATUS_COMMAND", error: "Run the status command?", revision: "current" }, { status: 409 });
+			}
 			const task = records[projectIdFromPath(pathname)!]![0]!;
 			task.status = body.status;
 			return Response.json(task);
@@ -362,13 +366,13 @@ it("moves a card on the shared board only to the columns of its own project", as
 		expect(await drag("Web card", "Done/Completed")).toEqual({ accepted: true, dimmed: ["Building"] });
 		expect(requests).toEqual([
 			["/projects/Web/api/open"],
-			["/projects/Web/api/tasks/TASK-1", { status: "Done" }],
+			["/projects/Web/api/tasks/TASK-1", { status: "Done", workspaceMove: {} }],
 		]);
 		// The board shows the move without waiting for a file watcher.
 		expect(columnOf("Web card")).toBe("Done/Completed");
 		expect(columnOf("Api card")).toBe("To Do/Inbox");
 		expect(await drag("Api card", "Building")).toEqual({ accepted: true, dimmed: ["Review"] });
-		expect(requests[1]).toEqual(["/projects/Api/api/tasks/TASK-1", { status: "Building" }]);
+		expect(requests[1]).toEqual(["/projects/Api/api/tasks/TASK-1", { status: "Building", workspaceMove: {} }]);
 
 		// A column of another project and the column the card is already in take nothing.
 		expect((await drag("Web card", "Building")).accepted).toBe(false);
@@ -384,9 +388,18 @@ it("moves a card on the shared board only to the columns of its own project", as
 		await drag("Api card", "Done/Completed");
 		expect(requests[1]).toEqual([
 			"/projects/Api/api/tasks/TASK-1",
-			{ status: "Completed", force: true },
+			{ status: "Completed", force: true, workspaceMove: {} },
 		]);
 		expect(mount.querySelector('[role="alert"]')?.textContent).toBe("Api TASK-1: Task TASK-1 not found.");
+
+		failure = undefined;
+		needsHook = true;
+		confirmed = false;
+		await drag("Web card", "Review");
+		expect(columnOf("Web card")).toBe("Done/Completed");
+		confirmed = true;
+		await drag("Web card", "Review");
+		expect(columnOf("Web card")).toBe("Review");
 	} finally {
 		close();
 	}
@@ -776,7 +789,7 @@ it("renders 3-level nested Domain Roll-Up Cards, scoped downward attribution, an
 			isReady: false,
 			isBlocked: false,
 			...(questionBody
-				? { questions: [{ index: 1, body: questionBody, createdDate: localDaysAgo(1) }] }
+				? { questions: [{ index: 1, body: questionBody, createdDate: localDaysAgo(1), answers: [] }] }
 				: {}),
 		};
 		return {
@@ -793,7 +806,7 @@ it("renders 3-level nested Domain Roll-Up Cards, scoped downward attribution, an
 			upNext: [],
 			upNextTotal: 0,
 			questionEntries: questionBody
-				? [{ task, question: { index: 1, body: questionBody, createdDate: localDaysAgo(1) }, more: 0 }]
+				? [{ task, question: { index: 1, body: questionBody, createdDate: localDaysAgo(1), answers: [] }, more: 0 }]
 				: [],
 			proposed: [],
 			drafts: null,
@@ -946,7 +959,7 @@ it("collapses and expands draft rows inside Waiting for you and persists the tog
 					labels: [],
 					dependencies: [],
 					createdDate: "2026-12-01",
-					questions: [{ index: 1, body: "Use passkeys?", createdDate: localDaysAgo(1) }],
+					questions: [{ index: 1, body: "Use passkeys?", createdDate: localDaysAgo(1), answers: [] }],
 				},
 			],
 			openTasks: 1,

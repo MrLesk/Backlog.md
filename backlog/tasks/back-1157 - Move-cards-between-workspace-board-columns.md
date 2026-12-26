@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-26T18:48:33Z'
-updated_date: '2026-12-26T19:02:39Z'
+updated_date: '2026-12-26T19:08:42Z'
 field_updated_at:
-  status: '2026-12-26T18:54:55.248Z'
-  content: '2026-12-26T19:02:39.609Z'
+  status: '2026-12-26T19:08:42.811Z'
+  content: '2026-12-26T19:08:42.811Z'
 labels: []
 dependencies: []
 references:
@@ -22,6 +22,13 @@ modified_files:
   - src/test/workspace-board.test.ts
   - src/web/components/BoardColumn.tsx
   - src/web/components/WorkspaceBoard.tsx
+  - src/core/backlog.ts
+  - src/types/index.ts
+  - src/utils/status-callback.ts
+  - src/core/task-lifecycle.ts
+  - src/server/project.ts
+  - src/test/server-tasks-spa-fallback.test.ts
+  - src/web/lib/api.ts
 type: feature
 ordinal: 700000
 workflow_history:
@@ -31,6 +38,12 @@ workflow_history:
     from: In Progress
     status: Done
     checked: {ac: [1, 2, 3], dod: [1, 2, 3]}
+  - at: '2026-12-26T19:06:38Z'
+    from: Done
+    status: In Progress
+  - at: '2026-12-26T19:08:42Z'
+    from: In Progress
+    status: Done
 ---
 
 ## Description
@@ -57,6 +70,8 @@ A workspace user can change a task status by dragging its card to a column avail
 
 <!-- SECTION:PLAN:BEGIN -->
 Review the contributor branch against current main. Reuse shared project status and task update rules, and verify drag, invalid destinations and write failures on a mixed-project board.
+
+Ask for confirmation when a workspace drop runs a status command. Tie approval to the project, task, status and configured command. Verify that cancelling preserves task state.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -65,6 +80,8 @@ Review the contributor branch against current main. Reuse shared project status 
 Adapted Alex Chapin’s status mapping, drag handlers and regression scenario from #1383 to the current milestone lanes and project browser access. The failed drag case now passes. All 15 focused tests, types, lint, build and code hygiene passed. Chromium rejected an invalid target, moved only api::TASK-1 to Completed and left both configuration files byte-identical.
 
 Review found that the board move endpoint can assign new ordinals to existing cards. Switched to the single-task status update. The endpoint test failed before the change. Verified in Chromium with a populated destination that the neighboring file was unchanged byte for byte and the moved card kept ordinal 1000.
+
+A workspace move asks before running a project or task status command. The regression initially returned success without a prompt. Now consent is tied to the exact command and move, and changing the command requires fresh consent. Chromium verified cancel, approve and correct final status with sibling and settings unchanged. Passed 58 focused tests, types, Biome, build and Code Hygiene review on current main.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

@@ -101,7 +101,7 @@ describe("Statistics TUI 2.0 responsive layout, analytical builders, and in-memo
 							index: 1,
 							body: "Answered Q",
 							createdDate: "2026-12-06T10:00:00Z",
-							answer: { body: "Approved", createdDate: "2026-12-06T14:00:00Z" },
+							answers: [{ body: "Approved", createdDate: "2026-12-06T14:00:00Z" }],
 						},
 					],
 					createdDate: "2026-12-05",

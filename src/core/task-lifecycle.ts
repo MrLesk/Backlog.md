@@ -96,7 +96,7 @@ function resolveSingleQuestion(
 	archivedDecisions: Decision[],
 	canEdit: boolean,
 ): ResolvedTaskQuestion {
-	if (!question.answer) {
+	if (!question.answers.length) {
 		return {
 			index: question.index,
 			status: "open",
@@ -109,7 +109,7 @@ function resolveSingleQuestion(
 		return {
 			index: question.index,
 			status: "answered",
-			canAnswer: false,
+			canAnswer: canEdit,
 			canPromote: canEdit,
 		};
 	}
@@ -128,7 +128,7 @@ function resolveSingleQuestion(
 		return {
 			index: question.index,
 			status: "orphaned",
-			canAnswer: false,
+			canAnswer: canEdit,
 			canPromote: false,
 		};
 	}
@@ -136,7 +136,7 @@ function resolveSingleQuestion(
 	return {
 		index: question.index,
 		status: "promoted",
-		canAnswer: false,
+		canAnswer: canEdit,
 		canPromote: false,
 		linkedDecision: {
 			id: matched.id,
@@ -300,9 +300,7 @@ function normalizeCommentsPayload(updates: Record<string, unknown>): TaskComment
 	}
 
 	const author =
-		typeof updates.commentAuthor === "string" && updates.commentAuthor.trim().length > 0
-			? updates.commentAuthor.trim()
-			: undefined;
+		typeof updates.author === "string" && updates.author.trim().length > 0 ? updates.author.trim() : undefined;
 	return updates.commentsAppend.map((body) => ({
 		body: String(body ?? "").trim(),
 		...(author ? { author } : {}),
@@ -332,6 +330,13 @@ export function normalizeTaskUpdatePayload(
 	if (!dueDate.ok) return dueDate;
 
 	const updateInput: TaskUpdateInput = {};
+	if ("workspaceMove" in payload) {
+		const move = payload.workspaceMove;
+		if (!isPlainRecord(move) || (move.confirmedHook !== undefined && typeof move.confirmedHook !== "string")) {
+			return { ok: false, error: "Invalid workspace move confirmation." };
+		}
+		updateInput.workspaceMove = { confirmedHook: move.confirmedHook };
+	}
 	if (payload.force === true) updateInput.force = true;
 	if ("takeOver" in payload) {
 		if (typeof payload.takeOver !== "string" || !payload.takeOver || !Array.isArray(payload.assignee)) {
@@ -376,9 +381,6 @@ export function normalizeTaskUpdatePayload(
 	}
 
 	const appendComments = normalizeCommentsPayload(payload);
-	if (payload.commentAuthor !== undefined && !appendComments?.length) {
-		return { ok: false, error: "Comment text is required." };
-	}
 	if (appendComments !== undefined) {
 		updateInput.appendComments = appendComments;
 	}
@@ -398,5 +400,18 @@ export function normalizeTaskUpdatePayload(
 		}));
 	}
 
+	if (payload.author !== undefined) {
+		if (typeof payload.author !== "string") return { ok: false, error: "The author must be text." };
+		if (
+			!appendComments?.length &&
+			!updateInput.status &&
+			!updateInput.acceptanceCriteria &&
+			!updateInput.checkDefinitionOfDone?.length &&
+			!updateInput.uncheckDefinitionOfDone?.length
+		) {
+			return { ok: false, error: "An author requires a comment, status or checklist change." };
+		}
+		updateInput.author = payload.author.replace(/\s+/g, " ").trim();
+	}
 	return { ok: true, input: updateInput };
 }

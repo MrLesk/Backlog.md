@@ -1,4 +1,19 @@
+import { createHash } from "node:crypto";
 import { spawn } from "bun";
+
+export class StatusCommandConflict extends Error {
+	constructor(readonly revision: string) {
+		super(
+			"This move runs a local command configured in the task or project. Continue only if you trust it. Run the command and move this task?",
+		);
+	}
+}
+
+/** Confirm the command for this particular move without sending command contents to the browser. */
+export function confirmWorkspaceCommand(options: StatusCallbackOptions, confirmedHook?: string): void {
+	const revision = createHash("sha256").update(JSON.stringify(options)).digest("hex");
+	if (confirmedHook !== revision) throw new StatusCommandConflict(revision);
+}
 
 export interface StatusCallbackOptions {
 	command: string;

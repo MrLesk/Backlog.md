@@ -372,7 +372,7 @@ describe("Task details navigation with unsaved edits", () => {
 			await typeInto(comment, "Corrected");
 			await click(button("Save"));
 			expect(writes).toEqual([expect.objectContaining({
-				title: task.title + " with unsaved work", commentsAppend: ["Corrected"], commentAuthor: "Alex",
+				title: task.title + " with unsaved work", commentsAppend: ["Corrected"], author: "Alex",
 			})]);
 			expect(comment.value).toBe("");
 			expect(container.querySelector("article")?.textContent).toContain("Corrected");

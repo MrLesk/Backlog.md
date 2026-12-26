@@ -115,7 +115,11 @@ import {
 	getCanonicalStatus as resolveCanonicalStatus,
 	getValidStatuses as resolveValidStatuses,
 } from "../utils/status.ts";
-import { executeStatusCallback } from "../utils/status-callback.ts";
+import {
+	confirmWorkspaceCommand,
+	executeStatusCallback,
+	type StatusCallbackOptions,
+} from "../utils/status-callback.ts";
 import { buildDefinitionOfDoneItems, stringArraysEqual, validateDependencies } from "../utils/task-builders.ts";
 import { commentInputError } from "../utils/task-comment.ts";
 import {
@@ -2577,7 +2581,7 @@ export class Core {
 		await this.recordIds.collect(type, config, true);
 	}
 
-	private async writePreparedTask(task: Task, isDraft: boolean): Promise<string> {
+	private async writePreparedTask(task: Task, isDraft: boolean, author?: string): Promise<string> {
 		if (isDraft) {
 			task.status = "Draft";
 			normalizeAssignee(task);
@@ -2585,7 +2589,7 @@ export class Core {
 		}
 
 		normalizeAssignee(task);
-		recordEnteredBoard(task);
+		recordEnteredBoard(task, author);
 		return await this.fs.saveTask(task);
 	}
 
@@ -2776,7 +2780,7 @@ export class Core {
 			if (!isDraft) this.checkTaskCompletion(task, config?.statuses ?? DEFAULT_STATUSES, input.force);
 			const targetPath = await this.fs.getTaskWritePath(task, isDraft);
 			const previousIndexEntries = autoCommitEnabled ? await this.git.getIndexEntries(targetPath) : undefined;
-			const filePath = await this.writePreparedTask(task, isDraft);
+			const filePath = await this.writePreparedTask(task, isDraft, input.author);
 			const createdContent = await readFile(filePath);
 			const write: CreatedTaskWrite = {
 				filePath,
@@ -2915,7 +2919,15 @@ export class Core {
 		this.checkContentEdit(task, originalTask, edit.visible);
 		const oldStatus = statusBefore(originalTask, edit.visible, edit.input);
 		const newStatus = task.status ?? "";
-		const statusChanged = oldStatus !== newStatus;
+		let callback: StatusCallbackOptions | undefined;
+		if (oldStatus !== newStatus) {
+			const command = task.onStatusChange ?? (await this.fs.loadConfig())?.onStatusChange;
+			if (command) {
+				callback = { command, taskId: task.id, oldStatus, newStatus, taskTitle: task.title, cwd: this.fs.rootDir };
+				const move = edit.input?.workspaceMove;
+				if (move) confirmWorkspaceCommand(callback, move.confirmedHook);
+			}
+		}
 
 		if (recordFieldChanges(originalTask, task, edit?.visible, edit?.input)) {
 			task.updatedDate = formatUtcTimestamp();
@@ -2944,10 +2956,7 @@ export class Core {
 			}
 		}
 
-		// Fire status change callback if status changed
-		if (statusChanged) {
-			await this.executeStatusChangeCallback(task, oldStatus, newStatus);
-		}
+		if (callback) await this.executeStatusChangeCallback(callback);
 
 		return filePath;
 	}
@@ -3248,12 +3257,11 @@ export class Core {
 				const { index } = input.answerQuestion;
 				const question = questions.find((q) => q.index === index);
 				if (!question) throw new Error(`Question Q${index} not found on ${task.id}.`);
-				if (question.answer) throw new Error(`Question Q${index} already has an answer.`);
-				task.questions = questions.map((q) => (q === question ? { ...q, answer: message } : q));
+				task.questions = questions.map((q) => (q === question ? { ...q, answers: [...q.answers, message] } : q));
 			} else {
 				const index = questions.reduce((highest, q) => Math.max(highest, q.index), 0) + 1;
 				if (!Number.isSafeInteger(index)) throw new Error("No question number is available on this task.");
-				task.questions = [...questions, { index, ...message }];
+				task.questions = [...questions, { index, ...message, answers: [] }];
 			}
 			mutated = true;
 		}
@@ -3713,7 +3721,7 @@ export class Core {
 	private async promoteDraftFile(
 		reference: DraftFileReference,
 		autoCommit: boolean | undefined,
-		{ edits, force }: { edits?: TaskUpdateInput; force?: boolean },
+		{ edits, force, author }: { edits?: TaskUpdateInput; force?: boolean; author?: string },
 	): Promise<TaskEditResult | null> {
 		const requested = edits?.status ? await this.requireCanonicalStatus(edits.status.trim()) : undefined;
 		await this.prepareAllocation(EntityType.Task);
@@ -3744,7 +3752,7 @@ export class Core {
 			// Validate against the allocated identity, including dangling references that now resolve.
 			await validateDependencies(task.dependencies ?? [], this, task);
 			normalizeAssignee(task);
-			recordEnteredBoard(task);
+			recordEnteredBoard(task, edits?.author ?? author);
 			return this.moveTaskOrDraft(draft, task, "task", cleanup, autoCommit);
 		});
 	}
@@ -3753,6 +3761,7 @@ export class Core {
 		selection: TaskSelection,
 		input: TaskUpdateInput | undefined,
 		autoCommit?: boolean,
+		author = input?.author,
 	): Promise<TaskEditResult> {
 		const { task, requestedId: taskId } = selection;
 		// The move reports its own failures. Only a later lock release needs tagging here.
@@ -3787,7 +3796,7 @@ export class Core {
 						await validateDependencies(draft.dependencies, this, draft, graph);
 					}
 					normalizeAssignee(draft);
-					recordMovedToDrafts(original, draft, visible);
+					recordMovedToDrafts(original, draft, visible, author);
 					const result = await this.moveTaskOrDraft(original, draft, "draft", cleanup, autoCommit);
 					moveFinished = true;
 					return result;
@@ -3841,40 +3850,21 @@ export class Core {
 		}
 	}
 
-	/**
-	 * Execute the onStatusChange callback if configured.
-	 * Per-task callback takes precedence over global config.
-	 * Failures are logged but don't block the status change.
-	 */
-	private async executeStatusChangeCallback(task: Task, oldStatus: string, newStatus: string): Promise<void> {
-		const config = await this.fs.loadConfig();
-
-		// Per-task callback takes precedence over global config
-		const callbackCommand = task.onStatusChange ?? config?.onStatusChange;
-		if (!callbackCommand) {
-			return;
-		}
-
+	/** A callback failure never rolls back the saved status. */
+	private async executeStatusChangeCallback(callback: StatusCallbackOptions): Promise<void> {
 		try {
-			const result = await executeStatusCallback({
-				command: callbackCommand,
-				taskId: task.id,
-				oldStatus,
-				newStatus,
-				taskTitle: task.title,
-				cwd: this.fs.rootDir,
-			});
+			const result = await executeStatusCallback(callback);
 
 			if (!result.success) {
-				console.error(`Status change callback failed for ${task.id}: ${result.error ?? "Unknown error"}`);
+				console.error(`Status change callback failed for ${callback.taskId}: ${result.error ?? "Unknown error"}`);
 				if (result.output) {
 					console.error(`Callback output: ${result.output}`);
 				}
 			} else if (process.env.DEBUG && result.output) {
-				console.log(`Status change callback output for ${task.id}: ${result.output}`);
+				console.log(`Status change callback output for ${callback.taskId}: ${result.output}`);
 			}
 		} catch (error) {
-			console.error(`Failed to execute status change callback for ${task.id}:`, error);
+			console.error(`Failed to execute status change callback for ${callback.taskId}:`, error);
 		}
 	}
 
@@ -5007,7 +4997,7 @@ export class Core {
 	async promoteDraft(
 		draftId: string,
 		autoCommit?: boolean,
-		options: { force?: boolean } = {},
+		options: { force?: boolean; author?: string } = {},
 	): Promise<TaskEditResult | null> {
 		// Whole-file operation: filename binding decides which file is promoted, so resolution
 		// goes through the file resolver and frontmatter equivalence is not required.
@@ -5023,12 +5013,12 @@ export class Core {
 	async demoteTask(
 		taskId: string,
 		autoCommit?: boolean,
-		options: TaskReadOptions = {},
+		options: TaskReadOptions & { author?: string } = {},
 	): Promise<(TaskEditResult & { previousId: string }) | null> {
 		const selection = await this.selectActiveTask(taskId, options);
 		if (!selection) return null;
 		const { task } = selection;
-		const moved = await this.demoteTaskWithUpdates(selection, undefined, autoCommit);
+		const moved = await this.demoteTaskWithUpdates(selection, undefined, autoCommit, options.author);
 		return { ...moved, previousId: task.id };
 	}
 
@@ -5456,7 +5446,7 @@ export class Core {
 	async promoteTaskAnswer(
 		taskId: string,
 		index: number,
-		edits: { title?: string; decision?: string } = {},
+		edits: { title?: string; decision?: string; answer?: number } = {},
 		autoCommit?: boolean,
 		options: TaskReadOptions = {},
 	): Promise<Decision> {
@@ -5473,7 +5463,19 @@ export class Core {
 			this.fs.withTaskLock(sourceTask, async () => {
 				const task = await loadSource("locked");
 				const question = task.questions?.find((entry) => entry.index === index);
-				if (!question?.answer) throw new RecordRefusedError(`Task ${task.id} has no answered question Q${index}.`);
+				if (!question?.answers.length)
+					throw new RecordRefusedError(`Task ${task.id} has no answered question Q${index}.`);
+				if (question.answers.length > 1 && edits.answer === undefined) {
+					throw new RecordRefusedError(`Q${index} has several answers. Choose one with --answer <number>.`);
+				}
+				const decisionAnswer = edits.answer === undefined ? 1 : edits.answer;
+				const answer = question.answers[decisionAnswer - 1];
+				if (!Number.isSafeInteger(decisionAnswer) || !answer) {
+					throw new RecordRefusedError(`Q${index} has no answer A${decisionAnswer}.`);
+				}
+				if (question.decisionAnswer && question.decisionAnswer !== decisionAnswer) {
+					throw new RecordRefusedError(`Q${index} already links a decision to A${question.decisionAnswer}.`);
+				}
 				const source = { taskId: task.id, index };
 				const ref = formatSourceQuestion(source);
 				if (question.decisionId) {
@@ -5499,7 +5501,7 @@ export class Core {
 					decision = pending;
 					decisionPath = this.fs.contentRecordFilePath("decision", pending);
 				} else {
-					const text = edits.decision ?? question.answer.body;
+					const text = edits.decision ?? answer.body;
 					if (typeof text !== "string" || !text.trim()) throw new RecordRefusedError("Decision text cannot be empty.");
 					decision = await this.newDecision({
 						title: edits.title ?? question.body.split(/\r?\n/, 1)[0] ?? question.body,
@@ -5508,12 +5510,18 @@ export class Core {
 					if (commit) await this.checkDecisionCommitPath(decision);
 					decision.promotionId = question.promotionId ?? crypto.randomUUID();
 					if (question.pendingDecisionId !== decision.id || !question.promotionId)
-						await saveQuestion({ ...question, pendingDecisionId: decision.id, promotionId: decision.promotionId });
+						await saveQuestion({
+							...question,
+							decisionAnswer,
+							pendingDecisionId: decision.id,
+							promotionId: decision.promotionId,
+						});
 					decision.sourceQuestion = source;
 					decisionPath = (await this.fs.saveDecision(decision)).filepath;
 				}
 				const taskPath = await saveQuestion({
 					...question,
+					decisionAnswer,
 					pendingDecisionId: undefined,
 					decisionId: decision.id,
 					promotionId: decision.promotionId,

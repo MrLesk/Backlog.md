@@ -463,9 +463,14 @@ function parseMilestoneTaskHandling(value: string | undefined): MilestoneRemoveA
 	return null;
 }
 
+function readAuthor(name: string): string {
+	return name.replace(/\s+/g, " ").trim();
+}
+
 function hasCreateFieldFlags(options: Record<string, unknown>): boolean {
 	return Boolean(
 		options.description !== undefined ||
+			options.author !== undefined ||
 			options.desc !== undefined ||
 			options.assignee !== undefined ||
 			options.status !== undefined ||
@@ -530,7 +535,7 @@ function hasEditFieldFlags(options: Record<string, unknown>): boolean {
 			options.plan !== undefined ||
 			options.notes !== undefined ||
 			options.comment !== undefined ||
-			options.commentAuthor !== undefined ||
+			options.author !== undefined ||
 			options.finalSummary !== undefined ||
 			options.appendPlan !== undefined ||
 			options.appendNotes !== undefined ||
@@ -580,7 +585,6 @@ const PER_TASK_ONLY_EDIT_FLAGS: ReadonlyArray<CliFlag> = [
 	{ option: "appendFinalSummary", flag: "--append-final-summary" },
 	{ option: "clearFinalSummary", flag: "--clear-final-summary" },
 	{ option: "comment", flag: "--comment" },
-	{ option: "commentAuthor", flag: "--comment-author" },
 	{ option: "ordinal", flag: "--ordinal" },
 	{ option: "modifiedFile", flag: "--modified-file" },
 	{ option: "addModifiedFile", flag: "--add-modified-file" },
@@ -1745,6 +1749,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	.option("-d, --description <text>", "why the task exists and non-obvious context")
 	.option("--desc <text>", "alias for --description")
 	.option("-s, --status <status>", "set task status")
+	.option("--author <name>", "self-reported author for the initial workflow entry", readAuthor)
 	.option("--force", FORCE_COMPLETION_HELP)
 	.option("--priority <priority>", "set task priority")
 	.option("--type <type>", "set task type")
@@ -1869,6 +1874,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 			const criteria = processAcceptanceCriteriaOptions(options);
 			const { task, filePath } = await core.createTaskFromInput({
 				title: title ?? "",
+				author: options.author,
 				description: options.description || options.desc ? String(options.description || options.desc) : undefined,
 				status: createAsDraft ? "Draft" : options.status ? String(options.status) : undefined,
 				force: options.force,
@@ -3030,8 +3036,8 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	if (commentsAppendValues.length > 0) {
 		editArgs.commentsAppend = commentsAppendValues;
 	}
-	if (typeof options.commentAuthor === "string") {
-		editArgs.commentAuthor = String(options.commentAuthor);
+	if (typeof options.author === "string") {
+		editArgs.author = String(options.author);
 	}
 	if (typeof options.finalSummary === "string") {
 		editArgs.finalSummary = String(options.finalSummary);
@@ -3189,7 +3195,7 @@ function configureEditCommand(cmd: Command) {
 			"append a comment (standalone '---' lines are reserved; repeatable)",
 			createMultiValueAccumulator(),
 		)
-		.option("--comment-author <author>", "author for all appended comments (requires --comment)")
+		.option("--author <name>", "self-reported author for comments and workflow changes", readAuthor)
 		.option(
 			"--modified-file <path>",
 			"replace the complete list of changed project-relative paths",
@@ -3308,7 +3314,7 @@ addHelpSchema(taskCmd.command("answer <taskId> <number> <answer>"), {
 	],
 	examples: ['backlog task answer {{TASK_ID:1}} 1 "Order ID and total." --author @alex'],
 })
-	.description("answer an open question to record a choice on this task")
+	.description("append an answer to a task question. The first answer clears its open state")
 	.option("--author <name>", "name to record with the answer")
 	.action(async (id: string, number: string, body: string, options: { author?: string }) => {
 		const index = await reportRefusal(() =>
@@ -3405,20 +3411,29 @@ addHelpSchema(taskCmd.command("promote-answer <taskId> <number>"), {
 	markdownFlag: "decision",
 	notes: [
 		"Only promote an answer that sets a rule for future work. Task-specific choices stay in Questions and Answers.",
-		"Links the project decision to the answer. The initial status is proposed when configured. Repeating the command returns the same record.",
+		"Links one project decision per question. If several answers are listed, select one with --answer 2 for A2. The initial status is proposed when configured. Repeating the command returns the same record.",
 	],
 	examples: ['backlog task promote-answer {{TASK_ID:1}} 2 --title "Use UTC for all exports"'],
 })
 	.description("propose a project decision from a task answer")
 	.option("-t, --title <title>", "override the decision title (defaults to question first line)")
+	.option("--answer <number>", "1-based answer number shown by task view")
 	.option("--decision <text>", "override the decision text (defaults to the answer)")
-	.action(async (id: string, number: string, edits: { title?: string; decision?: string }) => {
+	.action(async (id: string, number: string, edits: { title?: string; decision?: string; answer?: string }) => {
 		const index = await reportRefusal(() =>
 			readPositiveIntegerOption(number, "Question number", "backlog task promote-answer --help"),
 		);
 		if (index === undefined) return;
+		const { answer, ...overrides } = edits;
+		const selection =
+			answer === undefined
+				? undefined
+				: await reportRefusal(() =>
+						readPositiveIntegerOption(answer, "Answer number", "backlog task promote-answer --help"),
+					);
+		if (answer !== undefined && selection === undefined) return;
 		const core = new Core(await requireProjectRoot());
-		const record = await core.promoteTaskAnswer(id, index, edits);
+		const record = await core.promoteTaskAnswer(id, index, { ...overrides, answer: selection });
 		console.log(`${record.id} - ${record.title}`);
 	});
 
@@ -3519,11 +3534,12 @@ addHelpSchema(taskCmd.command("demote <taskId>"), {
 	examples: ["backlog task demote {{TASK_ID:1}}"],
 })
 	.description("move a task back to drafts")
-	.action(async (taskId: string) => {
+	.option("--author <name>", "self-reported author for the workflow entry", readAuthor)
+	.action(async (taskId: string, options: { author?: string }) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
-			const demotion = await core.demoteTask(taskId);
+			const demotion = await core.demoteTask(taskId, undefined, { author: options.author });
 			if (demotion) {
 				console.log(`Demoted task ${demotion.previousId} to draft ${demotion.task.id}`);
 				const cleanupMessage = formatVacatedIdCleanupMessage(demotion.previousId, demotion);
@@ -3816,12 +3832,13 @@ addHelpSchema(draftCmd.command("promote <taskId>"), {
 })
 	.description("promote draft to task")
 	.option("--force", FORCE_COMPLETION_HELP)
-	.action(async (taskId: string, options: { force?: boolean }) => {
+	.option("--author <name>", "self-reported author for the workflow entry", readAuthor)
+	.action(async (taskId: string, options: { force?: boolean; author?: string }) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
 			// Same as archive: the argument selects the file, so it must not be re-resolved by ID.
-			const promoted = await core.promoteDraft(taskId, undefined, { force: options.force });
+			const promoted = await core.promoteDraft(taskId, undefined, { force: options.force, author: options.author });
 			if (promoted) {
 				const id = normalizeId(taskId, DRAFT_PREFIX);
 				console.log(`Promoted draft ${id} to task ${promoted.task.id}`);

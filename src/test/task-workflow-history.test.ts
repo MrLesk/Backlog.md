@@ -78,6 +78,38 @@ describe("task workflow history", () => {
 		]);
 	});
 
+	it("records only self-reported CLI authors across comments, workflow changes and moves", async () => {
+		await runCli("task", "create", "Review", "-a", "@dev", "--ac", "Tests", "--author", "Planner");
+		await runCli(
+			"task",
+			"edit",
+			"1",
+			"-s",
+			"In Progress",
+			"--check-ac",
+			"1",
+			"--comment",
+			"Checked",
+			"--author",
+			"@qa",
+		);
+		await runCli("task", "edit", "1", "-s", "In Progress", "--author", "Not a change");
+		const view = JSON.parse(await runCli("task", "view", "1", "--json"));
+		expect(view.task.workflowHistory).toMatchObject([
+			{ status: "To Do", author: "Planner" },
+			{ status: "In Progress", author: "@qa", checked: { ac: [1] } },
+		]);
+		expect(view.task.comments[0].author).toBe("@qa");
+		expect(await runCli("task", "view", "1", "--plain")).toContain("reported by @qa");
+		await runCli("task", "demote", "1", "--author", "Reviewer");
+		await runCli("draft", "edit", "DRAFT-1", "--comment", "Ready", "--author", "Editor");
+		await runCli("draft", "promote", "DRAFT-1", "--author", "Publisher");
+		const saved = await core.fs.loadTask("TASK-1");
+		expect(saved?.assignee).toEqual(["@dev"]);
+		expect(saved?.comments?.at(-1)?.author).toBe("Editor");
+		expect(saved?.workflowHistory?.map((entry) => entry.author)).toEqual(["Planner", "@qa", "Reviewer", "Publisher"]);
+	});
+
 	it("checks the resulting checklists before recording completion in a custom workflow", async () => {
 		const config = await core.fs.loadConfig();
 		if (!config) throw new Error("Missing configuration");
@@ -185,6 +217,7 @@ describe("task workflow history", () => {
 		const at = (await savedHistory(cliTask))?.[2]?.at;
 		expect(view.task.workflowHistory[2]).toEqual({
 			at,
+			author: null,
 			from: null,
 			status: null,
 			checked: { ac: [2], dod: [1] },

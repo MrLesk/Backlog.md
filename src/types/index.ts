@@ -48,7 +48,9 @@ export interface TaskQuestionMessage {
 
 export interface TaskQuestion extends TaskQuestionMessage {
 	index: number;
-	answer?: TaskQuestionMessage;
+	answers: TaskQuestionMessage[];
+	/** One-based answer number for a published or pending decision. */
+	decisionAnswer?: number;
 	/** Identifies this promotion even if the task and decision IDs are later reused. */
 	promotionId?: string;
 	/** ID of the project decision created from this answer. */
@@ -77,9 +79,11 @@ export interface ChecklistItemNumbers {
 
 /**
  * One Backlog command that put a task on the board or changed its status or checkboxes. The rules
- * that write entries live in `src/core/workflow-history.ts`. An entry never names who ran the command.
+ * that write entries live in `src/core/workflow-history.ts`.
  */
 export interface WorkflowHistoryEntry {
+	/** Optional self-reported name, independent of the assignee. */
+	author?: string;
 	/** When the command saved the task, UTC to the second. */
 	at: string;
 	/**
@@ -213,6 +217,7 @@ export function isReadOnlyTask(task: Task): boolean {
 }
 
 export interface TaskCreateInput {
+	author?: string;
 	force?: boolean;
 	title: string;
 	dueDate?: string;
@@ -240,6 +245,9 @@ export interface TaskCreateInput {
 }
 
 export interface TaskUpdateInput {
+	/** A move from the workspace overview needs consent before running a project command. */
+	workspaceMove?: { confirmedHook?: string };
+	author?: string;
 	force?: boolean;
 	takeOver?: string;
 	expectedRevision?: string;

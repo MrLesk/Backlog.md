@@ -480,7 +480,7 @@ describe("BacklogServer search endpoint", () => {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ title: "Keep original", status: "To Do" }),
 		});
-		for (const comment of [{ commentsAppend: ["Good", " "] }, { commentAuthor: "Alex" }, { commentsAppend: ["---"] }]) {
+		for (const comment of [{ commentsAppend: ["Good", " "] }, { author: "Alex" }, { commentsAppend: ["---"] }]) {
 			const result = await fetch(`http://127.0.0.1:${serverPort}/api/tasks/${created.id}`, {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
@@ -508,7 +508,7 @@ describe("BacklogServer search endpoint", () => {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
 				commentsAppend: ["server-comment-token body"],
-				commentAuthor: "@web",
+				author: "@web",
 			}),
 		});
 

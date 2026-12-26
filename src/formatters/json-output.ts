@@ -32,7 +32,7 @@ import { sortByTaskId } from "../utils/task-sorting.ts";
  * The `schemaVersion` every `--json` output prints. Removing, renaming or retyping a documented field, or
  * changing what it means, needs a new version; CLI-INSTRUCTIONS.md lists what changed since version 1.
  */
-export const JSON_SCHEMA_VERSION = 2;
+export const JSON_SCHEMA_VERSION = 3;
 
 /** Fields shared by draft and task list entries. Only tasks carry readiness and feedback fields. */
 type CompactTaskJson = {
@@ -85,6 +85,7 @@ type TaskEntryJson = {
 type ChecklistItemNumbersJson = { ac: number[]; dod: number[] };
 
 type WorkflowHistoryEntryJson = {
+	author: string | null;
 	at: string;
 	from: string | null;
 	status: string | null;
@@ -120,7 +121,14 @@ type TaskDetailsJson = TaskSummaryJson & {
 	implementationPlan: string | null;
 	implementationNotes: string | null;
 	comments: Array<TaskEntryJson & { index: number }>;
-	questions: Array<TaskEntryJson & { index: number; answer: TaskEntryJson | null; decisionId?: string }>;
+	questions: Array<
+		TaskEntryJson & {
+			index: number;
+			answers: Array<TaskEntryJson & { index: number }>;
+			decisionId?: string;
+			decisionAnswer?: number;
+		}
+	>;
 	finalSummary: string | null;
 	workflowHistory: WorkflowHistoryEntryJson[];
 };
@@ -268,6 +276,7 @@ function toItemNumbersJson(numbers: ChecklistItemNumbers | undefined): Checklist
 function toWorkflowHistoryEntryJson(entry: WorkflowHistoryEntry): WorkflowHistoryEntryJson {
 	return {
 		at: entry.at,
+		author: nullable(entry.author),
 		from: nullable(entry.from),
 		status: nullable(entry.status),
 		checked: toItemNumbersJson(entry.checked),
@@ -299,8 +308,11 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 		questions: (task.questions ?? []).map((question) => ({
 			index: question.index,
 			...toTaskEntryJson(question),
-			answer: question.answer ? toTaskEntryJson(question.answer) : null,
-			...(task.questionDecisionLinks?.[question.index] && { decisionId: task.questionDecisionLinks[question.index] }),
+			answers: question.answers.map((answer, i) => ({ index: i + 1, ...toTaskEntryJson(answer) })),
+			...(task.questionDecisionLinks?.[question.index] && {
+				decisionId: task.questionDecisionLinks[question.index],
+				decisionAnswer: question.decisionAnswer,
+			}),
 		})),
 		finalSummary: nullable(task.finalSummary),
 		workflowHistory: (task.workflowHistory ?? []).map(toWorkflowHistoryEntryJson),

@@ -134,12 +134,12 @@ export interface MilestoneDeleteResponse extends VacatedIdCleanupReport {
 }
 
 export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &
-	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion" | "takeOver" | "force"> & {
+	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion" | "takeOver" | "force" | "workspaceMove"> & {
 		expectedRevision?: string;
 		milestone?: string | null;
 		dueDate?: string | null;
 		commentsAppend?: string[];
-		commentAuthor?: string;
+		author?: string;
 	};
 
 export interface InitializationStatus {
@@ -947,7 +947,11 @@ export class ApiClient {
 		return this.fetchJson<string[]>(`${API_BASE}/decision-statuses`);
 	}
 
-	async promoteTaskAnswer(id: string, question: number, edits: { title: string; decision: string }): Promise<Decision> {
+	async promoteTaskAnswer(
+		id: string,
+		question: number,
+		edits: { title: string; decision: string; answer: number },
+	): Promise<Decision> {
 		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/promote-answer`, {
 			method: "POST",
 			body: JSON.stringify({ index: question, ...edits }),
