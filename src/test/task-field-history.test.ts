@@ -410,6 +410,36 @@ ${body}
 		expect(await core.getTask(task.id)).toMatchObject({ status: "Done", updatedDate: formatUtcTimestamp(later) });
 	});
 
+	it("keeps a document and decision edited and committed in the same second as an identical squash", async () => {
+		now = Date.parse("2025-02-01T10:00:00Z");
+		setSystemTime(new Date(now));
+		const doc = await core.createDocumentFromInput({ title: "Notes" }, false);
+		const decision = await core.createDecisionFromInput({ title: "Policy" }, false);
+		await commit(1, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await $`git merge --squash feature`.cwd(dir).quiet();
+		await commit(2, "To Do");
+
+		await $`git switch feature`.cwd(dir).quiet();
+		setSystemTime(new Date(now + 2 * 60_000));
+		await core.updateDocumentFromInput({ id: doc.id, title: "Edited notes" }, false);
+		await core.updateDecisionFromInput(decision.id, { title: "Edited policy" }, false);
+		await commit(2, "To Do");
+		for (const branch of ["main", "feature"]) {
+			await $`git switch ${branch}`.cwd(dir).quiet();
+			expect([(await core.getDocument(doc.id))?.title, (await core.getDecision(decision.id))?.title]).toEqual([
+				"Edited notes",
+				"Edited policy",
+			]);
+		}
+		await core.updateDocumentFromInput({ id: doc.id, title: "Final notes" }, false);
+		await core.updateDecisionFromInput(decision.id, { title: "Final policy" }, false);
+		await commit(2, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		expect((await core.getDocument(doc.id))?.title).toBe("Final notes");
+		expect((await core.getDecision(decision.id))?.title).toBe("Final policy");
+	});
+
 	it("shows values changed by hand in the squash commit although their old timestamps stay in the files", async () => {
 		const created = "2025-02-01T09:00:00Z";
 		const updated = "2025-02-01T10:00:00Z";
