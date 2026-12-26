@@ -3,7 +3,7 @@ import StatusMark from "./StatusMark";
 
 /**
  * How a board looks, without what it does: the row of columns, the frame of one column and the text of an empty one.
- * The project board (Board, TaskColumn) and the read-only workspace board (WorkspaceBoard) are both built from these.
+ * The project board (Board, TaskColumn) and the workspace board (WorkspaceBoard) are both built from these.
  */
 
 /** The row of columns. It scrolls sideways when the columns do not fit. */
@@ -44,6 +44,7 @@ interface BoardColumnFrameProps {
 	dropEvents?: Pick<ComponentProps<"div">, "onDrop" | "onDragOver" | "onDragEnter" | "onDragLeave">;
 	/** Highlights the column that a dragged card would move to. */
 	isDropTarget?: boolean;
+	isDimmed?: boolean;
 	/** Makes the frame as low as its header on a phone, for an empty column that hides its content there. */
 	headerOnlyOnMobile?: boolean;
 	children: ReactNode;
@@ -57,6 +58,7 @@ export function BoardColumnFrame({
 	actions,
 	dropEvents,
 	isDropTarget = false,
+	isDimmed = false,
 	headerOnlyOnMobile = false,
 	children,
 }: BoardColumnFrameProps) {
@@ -67,7 +69,7 @@ export function BoardColumnFrame({
 			aria-labelledby={headingId}
 			className={`flex min-h-24 min-w-0 flex-col gap-2 rounded-panel border p-2 transition-colors duration-200 ${headerOnlyOnMobile ? "max-sm:min-h-0 max-sm:py-1" : ""} ${
 				isDropTarget ? "border-accent-strong bg-hover" : "border-line-soft bg-surface-2/70"
-			}`}
+			} ${isDimmed ? "opacity-40" : ""}`}
 			{...dropEvents}
 		>
 			{/* At least as high as its buttons. A title that needs several lines makes it higher, and a long column shrinks

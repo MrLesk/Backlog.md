@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { MilestoneRow } from "../core/milestone-progress.ts";
 import { withReadiness } from "../core/task-detail.ts";
-import type { TaskQuestion } from "../types";
+import type { Task, TaskQuestion } from "../types";
 import SuperprojectTasksView from "../web/components/SuperprojectTasksView";
 import WorkspaceOverview from "../web/components/WorkspaceOverview";
 import WorkspacePage from "../web/components/WorkspacePage";
@@ -283,7 +283,129 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 	}
 });
 
-it("shows the tasks of all projects on one read-only board with merged columns", async () => {
+it("moves a card on the shared board only to the columns of its own project", async () => {
+	const { mount, root, close } = openWorkspacePage();
+	const workflows: Record<string, string[]> = {
+		Web: ["To Do", "Review", "Done"],
+		Api: ["Inbox", "Building", "Completed"],
+	};
+	const children = Object.keys(workflows).map((id) => ({ id, path: `./${id}` }));
+	const task = { id: "TASK-1", createdDate: localDaysAgo(1), labels: [], assignee: [], dependencies: [] };
+	const records: Record<string, Task[]> = {
+		Web: [{ ...task, title: "Web card", status: "To Do" }, { ...task, id: "TASK-2", title: "Branch card", status: "To Do", branch: "other" }],
+		Api: [{ ...task, title: "Api card", status: "Inbox", acceptanceCriteriaItems: [{ index: 1, text: "Works", checked: false }] }],
+	};
+	const requests: Array<[string, unknown?]> = [];
+	let failure: string | undefined;
+	let needsHook = false;
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const { pathname } = new URL(String(input), "http://localhost");
+		if (pathname === "/api/workspace") return Response.json({ mode: "workspace", projects: children });
+		if (init?.method === "POST") {
+			requests.push([pathname]);
+			return new Response(null, { status: 204 });
+		}
+		if (init?.method === "PUT") {
+			const body = JSON.parse(String(init.body));
+			requests.push([pathname, body]);
+			if (failure) return Response.json({ error: failure }, { status: 404 });
+			if (needsHook && body.workspaceMove?.confirmedHook !== "current") {
+				return Response.json({ code: "STATUS_COMMAND", error: "Run the status command?", revision: "current" }, { status: 409 });
+			}
+			const task = records[projectIdFromPath(pathname)!]![0]!;
+			task.status = body.status;
+			return Response.json(task);
+		}
+		const name = projectIdFromPath(pathname)!;
+		const statuses = workflows[name]!;
+		const tasks = records[name]!;
+		return Response.json({
+			config: { projectName: name, statuses },
+			openTasks: tasks.length,
+			statusCounts: statuses.map((status) => [status, 0]),
+			tasks: withReadiness(tasks, { tasks, statuses, archivedTasks: [] }),
+			decisions: [],
+			drafts: [],
+		});
+	}) as typeof fetch;
+
+	const columns = () => [...mount.querySelectorAll<HTMLElement>('main [role="group"]')].filter((column) => column.querySelector("h3"));
+	const titleOf = (column: HTMLElement) => column.querySelector("h3")!.textContent!;
+	const columnOf = (title: string) => titleOf(columns().find((column) => column.contains(cardOf(title)))!);
+	const cardOf = (title: string) =>
+		[...mount.querySelectorAll<HTMLElement>("main div:has(> div > h4)")].find((card) => card.textContent?.includes(title))!;
+	const fire = async (target: HTMLElement, type: string) => {
+		const event = new window.Event(type, { bubbles: true, cancelable: true });
+		Object.assign(event, { dataTransfer: { setData() {} } });
+		await act(async () => { target.dispatchEvent(event); });
+		return event.defaultPrevented;
+	};
+	/** Drags a card over a column and drops it if the column takes it, as a browser does. */
+	const drag = async (title: string, columnTitle: string) => {
+		requests.length = 0;
+		await fire(cardOf(title), "dragstart");
+		const dimmed = columns().filter((column) => column.classList.contains("opacity-40")).map(titleOf);
+		const target = columns().find((column) => titleOf(column) === columnTitle)!;
+		const accepted = await fire(target, "dragover");
+		if (accepted) await fire(target, "drop");
+		await fire(cardOf(title), "dragend");
+		expect(columns().some((column) => column.classList.contains("opacity-40"))).toBe(false);
+		return { accepted, dimmed };
+	};
+	let confirmed = false;
+	window.confirm = () => confirmed;
+
+	try {
+		await act(async () => {
+			root.render(<WorkspaceProvider projects={children}><WorkspacePage /></WorkspaceProvider>);
+		});
+		await act(async () => [...mount.querySelectorAll<HTMLButtonElement>("main button")].find((b) => b.textContent === "Board")!.click());
+		expect(columns().map(titleOf)).toEqual(["To Do/Inbox", "Review", "Building", "Done/Completed"]);
+
+		// Both projects have a TASK-1. The joined column gives the task the status of its own project.
+		expect(await drag("Web card", "Done/Completed")).toEqual({ accepted: true, dimmed: ["Building"] });
+		expect(requests).toEqual([
+			["/projects/Web/api/open"],
+			["/projects/Web/api/tasks/TASK-1", { status: "Done", workspaceMove: {} }],
+		]);
+		// The board shows the move without waiting for a file watcher.
+		expect(columnOf("Web card")).toBe("Done/Completed");
+		expect(columnOf("Api card")).toBe("To Do/Inbox");
+		expect(await drag("Api card", "Building")).toEqual({ accepted: true, dimmed: ["Review"] });
+		expect(requests[1]).toEqual(["/projects/Api/api/tasks/TASK-1", { status: "Building", workspaceMove: {} }]);
+
+		// A column of another project and the column the card is already in take nothing.
+		expect((await drag("Web card", "Building")).accepted).toBe(false);
+		expect((await drag("Web card", "Done/Completed")).accepted).toBe(false);
+		expect(requests).toEqual([]);
+		expect(cardOf("Branch card").getAttribute("draggable")).toBe("false");
+
+		// Unchecked criteria ask before the last status, and declining changes nothing.
+		await drag("Api card", "Done/Completed");
+		expect(requests).toEqual([]);
+		confirmed = true;
+		failure = "Task TASK-1 not found.";
+		await drag("Api card", "Done/Completed");
+		expect(requests[1]).toEqual([
+			"/projects/Api/api/tasks/TASK-1",
+			{ status: "Completed", force: true, workspaceMove: {} },
+		]);
+		expect(mount.querySelector('[role="alert"]')?.textContent).toBe("Api TASK-1: Task TASK-1 not found.");
+
+		failure = undefined;
+		needsHook = true;
+		confirmed = false;
+		await drag("Web card", "Review");
+		expect(columnOf("Web card")).toBe("Done/Completed");
+		confirmed = true;
+		await drag("Web card", "Review");
+		expect(columnOf("Web card")).toBe("Review");
+	} finally {
+		close();
+	}
+});
+
+it("shows the tasks of all projects on one board with merged columns", async () => {
 	const { mount, root, close } = openWorkspacePage();
 	const workflows: Record<string, string[]> = {
 		Platform: ["To Do", "Review", "Done"],
@@ -354,7 +476,7 @@ it("shows the tasks of all projects on one read-only board with merged columns",
 			["Building", "Api TASK-1.1"],
 			["REVIEW/Done", "Api TASK-2", "Api TASK-1"],
 		]);
-		expect(mount.querySelector('main [draggable="true"]')).toBeNull();
+		expect(mount.querySelector('main [draggable="true"]')).toBeTruthy();
 
 		// Opening the subtasks of TASK-1 in one project leaves TASK-1 of the other project closed.
 		const launchCard = (project: string) =>
@@ -496,7 +618,7 @@ it("filters All tasks by milestone and groups the board in milestone lanes", asy
 			["Release 1.0, shop", "true", "shop TASK-1"],
 			["Completed milestones", "false"],
 		]);
-		expect(mount.querySelector('main [draggable="true"]')).toBeNull();
+		expect(mount.querySelector('main [draggable="true"]')).toBeTruthy();
 		// The filter shows the open lane of a completed milestone and hides the lanes without a match.
 		await selectComboboxOption(filter(), "web::m-0");
 		expect(lanes()).toEqual([["Old site, web", "true", "web TASK-2"]]);

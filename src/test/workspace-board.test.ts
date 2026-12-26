@@ -27,12 +27,15 @@ describe("workspace board columns", () => {
 	it("finds the column of a task from the position of its status in its own project", () => {
 		const first = ["a", "b", "c", "d", "e"];
 		const second = ["b", "a", "c"];
-		const { titles, columnOf } = mergeWorkspaceBoardColumns([first, second]);
+		const { titles, columnOf, statusIn } = mergeWorkspaceBoardColumns([first, second]);
 		expect(titles).toEqual(["a/b", "b", "c", "d", "a", "c/e"]);
 		expect(first.map((status) => columnOf(status, first))).toEqual([0, 1, 2, 3, 5]);
 		expect(second.map((status) => columnOf(status.toUpperCase(), second))).toEqual([0, 4, 5]);
 		// Only the first project configures "d".
 		expect(columnOf("d", second)).toBeNull();
+		// The other way around, a column gives the status that the project itself has there.
+		expect(titles.map((_, column) => statusIn(column, first))).toEqual(["a", "b", "c", "d", null, "e"]);
+		expect(titles.map((_, column) => statusIn(column, second))).toEqual(["b", null, null, null, "a", "c"]);
 	});
 
 	it("counts the only status of a project as its last one", () => {

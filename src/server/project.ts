@@ -37,6 +37,7 @@ import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { getTaskPrefixError, isDraftId } from "../utils/prefix-config.ts";
 import { getValidStatuses } from "../utils/status.ts";
+import { StatusCommandConflict } from "../utils/status-callback.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { TaskChangedError } from "../utils/task-revision.ts";
@@ -602,6 +603,12 @@ export class BrowserProject {
 			result = await this.core.editTaskOrDraft(taskId, normalized.input);
 		} catch (error) {
 			if (error instanceof TaskCompletionConflict) return completionConflict(error);
+			if (error instanceof StatusCommandConflict) {
+				return Response.json(
+					{ error: error.message, code: "STATUS_COMMAND", revision: error.revision },
+					{ status: 409 },
+				);
+			}
 			if (error instanceof TaskAssignmentConflict) {
 				return Response.json({ error: error.prompt, code: "TASK_ASSIGNED", revision: error.revision }, { status: 409 });
 			}

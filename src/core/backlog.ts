@@ -115,7 +115,11 @@ import {
 	getCanonicalStatus as resolveCanonicalStatus,
 	getValidStatuses as resolveValidStatuses,
 } from "../utils/status.ts";
-import { executeStatusCallback } from "../utils/status-callback.ts";
+import {
+	confirmWorkspaceCommand,
+	executeStatusCallback,
+	type StatusCallbackOptions,
+} from "../utils/status-callback.ts";
 import { buildDefinitionOfDoneItems, stringArraysEqual, validateDependencies } from "../utils/task-builders.ts";
 import { commentInputError } from "../utils/task-comment.ts";
 import {
@@ -2915,7 +2919,15 @@ export class Core {
 		this.checkContentEdit(task, originalTask, edit.visible);
 		const oldStatus = statusBefore(originalTask, edit.visible, edit.input);
 		const newStatus = task.status ?? "";
-		const statusChanged = oldStatus !== newStatus;
+		let callback: StatusCallbackOptions | undefined;
+		if (oldStatus !== newStatus) {
+			const command = task.onStatusChange ?? (await this.fs.loadConfig())?.onStatusChange;
+			if (command) {
+				callback = { command, taskId: task.id, oldStatus, newStatus, taskTitle: task.title, cwd: this.fs.rootDir };
+				const move = edit.input?.workspaceMove;
+				if (move) confirmWorkspaceCommand(callback, move.confirmedHook);
+			}
+		}
 
 		if (recordFieldChanges(originalTask, task, edit?.visible, edit?.input)) {
 			task.updatedDate = formatUtcTimestamp();
@@ -2944,10 +2956,7 @@ export class Core {
 			}
 		}
 
-		// Fire status change callback if status changed
-		if (statusChanged) {
-			await this.executeStatusChangeCallback(task, oldStatus, newStatus);
-		}
+		if (callback) await this.executeStatusChangeCallback(callback);
 
 		return filePath;
 	}
@@ -3841,40 +3850,21 @@ export class Core {
 		}
 	}
 
-	/**
-	 * Execute the onStatusChange callback if configured.
-	 * Per-task callback takes precedence over global config.
-	 * Failures are logged but don't block the status change.
-	 */
-	private async executeStatusChangeCallback(task: Task, oldStatus: string, newStatus: string): Promise<void> {
-		const config = await this.fs.loadConfig();
-
-		// Per-task callback takes precedence over global config
-		const callbackCommand = task.onStatusChange ?? config?.onStatusChange;
-		if (!callbackCommand) {
-			return;
-		}
-
+	/** A callback failure never rolls back the saved status. */
+	private async executeStatusChangeCallback(callback: StatusCallbackOptions): Promise<void> {
 		try {
-			const result = await executeStatusCallback({
-				command: callbackCommand,
-				taskId: task.id,
-				oldStatus,
-				newStatus,
-				taskTitle: task.title,
-				cwd: this.fs.rootDir,
-			});
+			const result = await executeStatusCallback(callback);
 
 			if (!result.success) {
-				console.error(`Status change callback failed for ${task.id}: ${result.error ?? "Unknown error"}`);
+				console.error(`Status change callback failed for ${callback.taskId}: ${result.error ?? "Unknown error"}`);
 				if (result.output) {
 					console.error(`Callback output: ${result.output}`);
 				}
 			} else if (process.env.DEBUG && result.output) {
-				console.log(`Status change callback output for ${task.id}: ${result.output}`);
+				console.log(`Status change callback output for ${callback.taskId}: ${result.output}`);
 			}
 		} catch (error) {
-			console.error(`Failed to execute status change callback for ${task.id}:`, error);
+			console.error(`Failed to execute status change callback for ${callback.taskId}:`, error);
 		}
 	}
 

@@ -10,6 +10,8 @@ export interface WorkspaceBoardColumns {
 	 * not show it in the browser either, but in the terminal it gets an extra column.
 	 */
 	columnOf(status: string, projectStatuses: readonly string[]): number | null;
+	/** The status of a project that belongs in a column of `titles`. Null when the project has no status there. */
+	statusIn(column: number, projectStatuses: readonly string[]): string | null;
 }
 
 /**
@@ -36,15 +38,19 @@ export function mergeWorkspaceBoardColumns(workflows: ReadonlyArray<readonly str
 	const lastTitle = [...last.filter(isMiddle), ...last.filter(isNotMiddle)].join("/");
 	const titles = [firstTitle, ...middle, lastTitle].filter((title) => title !== "");
 
+	const columnOf: WorkspaceBoardColumns["columnOf"] = (status, projectStatuses) => {
+		if (isTerminalStatus(status, projectStatuses)) return titles.length - 1;
+		if (isInitialStatus(status, projectStatuses)) return 0;
+		if (indexOfStatus(projectStatuses, status) === -1) return null;
+		// A project with a middle status also has a first one, so the first column is always there.
+		return 1 + indexOfStatus(middle, status);
+	};
+
 	return {
 		titles,
-		columnOf(status, projectStatuses) {
-			if (isTerminalStatus(status, projectStatuses)) return titles.length - 1;
-			if (isInitialStatus(status, projectStatuses)) return 0;
-			if (indexOfStatus(projectStatuses, status) === -1) return null;
-			// A project with a middle status also has a first one, so the first column is always there.
-			return 1 + indexOfStatus(middle, status);
-		},
+		columnOf,
+		statusIn: (column, projectStatuses) =>
+			projectStatuses.find((status) => columnOf(status, projectStatuses) === column) ?? null,
 	};
 }
 

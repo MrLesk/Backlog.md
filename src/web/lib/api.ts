@@ -134,7 +134,7 @@ export interface MilestoneDeleteResponse extends VacatedIdCleanupReport {
 }
 
 export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &
-	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion" | "takeOver" | "force"> & {
+	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion" | "takeOver" | "force" | "workspaceMove"> & {
 		expectedRevision?: string;
 		milestone?: string | null;
 		dueDate?: string | null;

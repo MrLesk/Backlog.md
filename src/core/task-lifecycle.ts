@@ -330,6 +330,13 @@ export function normalizeTaskUpdatePayload(
 	if (!dueDate.ok) return dueDate;
 
 	const updateInput: TaskUpdateInput = {};
+	if ("workspaceMove" in payload) {
+		const move = payload.workspaceMove;
+		if (!isPlainRecord(move) || (move.confirmedHook !== undefined && typeof move.confirmedHook !== "string")) {
+			return { ok: false, error: "Invalid workspace move confirmation." };
+		}
+		updateInput.workspaceMove = { confirmedHook: move.confirmedHook };
+	}
 	if (payload.force === true) updateInput.force = true;
 	if ("takeOver" in payload) {
 		if (typeof payload.takeOver !== "string" || !payload.takeOver || !Array.isArray(payload.assignee)) {

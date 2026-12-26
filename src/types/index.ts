@@ -245,6 +245,8 @@ export interface TaskCreateInput {
 }
 
 export interface TaskUpdateInput {
+	/** A move from the workspace overview needs consent before running a project command. */
+	workspaceMove?: { confirmedHook?: string };
 	author?: string;
 	force?: boolean;
 	takeOver?: string;
