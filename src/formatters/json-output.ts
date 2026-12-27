@@ -101,6 +101,7 @@ type DependencyGraphJson = {
 };
 
 type TaskDetailsJson = TaskSummaryJson & {
+	revision: string;
 	path: string | null;
 	description: string | null;
 	/**
@@ -287,6 +288,7 @@ function toWorkflowHistoryEntryJson(entry: WorkflowHistoryEntry): WorkflowHistor
 function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJson {
 	return {
 		...toTaskSummaryJson({ ...task, isReady: task.readiness.isReady, isBlocked: task.readiness.isBlocked }),
+		revision: task.revision,
 		path: toProjectRelativePath(projectRoot, task.filePath),
 		description: nullableDescription(task.description),
 		dependencyGraph: toDependencyGraphJson(task.dependencyGraph),
@@ -465,6 +467,7 @@ export function decisionViewJson(input: Decision | DecisionDetail) {
 		kind: "decision-view" as const,
 		decision: {
 			...toDecisionSummaryJson(decision),
+			revision: decision.revision,
 			...(decision.sourceQuestion && { sourceQuestion: decision.sourceQuestion }),
 			updatedAt: normalizePublicDate(decision.updatedDate),
 			archived: Boolean(decision.archived),
@@ -480,6 +483,7 @@ export function documentViewJson(detail: DocumentDetail, projectRoot: string, do
 		kind: "document-view" as const,
 		document: {
 			...toDocumentSummaryJson(detail.document, projectRoot, docsDir),
+			revision: detail.document.revision,
 			archived: Boolean(detail.document.archived),
 			content: detail.document.rawContent,
 			capabilities: detail.capabilities,

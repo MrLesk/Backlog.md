@@ -3,7 +3,6 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import type { TaskDetail } from "../core/task-detail.ts";
 import { toTaskDetail } from "../core/task-detail.ts";
 import type { Task } from "../types/index.ts";
 import type { VacatedIdCleanupReport } from "../utils/task-links.ts";
@@ -12,6 +11,7 @@ import TaskDetails from "../web/components/TaskDetails.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
 import type { ReportDependencyCleanup } from "../web/hooks/useDependencyCleanupNotice.tsx";
+import type { BrowserTaskDetail } from "../web/lib/api.ts";
 import { taskRouteOf } from "../web/lib/task-links.ts";
 import { comboboxValue, findCombobox, readComboboxChoices } from "./react-dom-input.ts";
 
@@ -29,6 +29,10 @@ function draft(id: string, title: string): Task {
 		dependencies: [],
 		createdDate: "2026-08-15 10:00",
 	};
+}
+
+function detailOf(task: Task): BrowserTaskDetail {
+	return toTaskDetail(task, { tasks: [task], archivedTasks: [], statuses: STATUSES });
 }
 
 function setupDom(): HTMLElement {
@@ -326,7 +330,7 @@ describe("Web drafts list", () => {
 });
 
 describe("Task view status field", () => {
-	async function renderPage(task: Task): Promise<HTMLElement> {
+	async function renderPage(task: BrowserTaskDetail): Promise<HTMLElement> {
 		const container = setupDom();
 		activeRoot = createRoot(container);
 		await act(async () => {
@@ -355,7 +359,7 @@ describe("Task view status field", () => {
 
 	it("shows the status a draft actually has, and offers no other", async () => {
 		serveStatuses();
-		const container = await renderPage(draft("DRAFT-1", "Draft under review"));
+		const container = await renderPage(detailOf(draft("DRAFT-1", "Draft under review")));
 
 		// A draft is promoted with Promote to task on the Drafts page, so its status here is shown, not a second way to promote.
 		expect(container.querySelector("[role='combobox'][aria-label='Task status']")).toBeNull();
@@ -365,15 +369,7 @@ describe("Task view status field", () => {
 
 	it("offers only the configured statuses for a task", async () => {
 		serveStatuses();
-		const container = await renderPage({
-			id: "TASK-1",
-			title: "Ordinary task",
-			status: "To Do",
-			assignee: [],
-			labels: [],
-			dependencies: [],
-			createdDate: "2026-08-15 10:00",
-		});
+		const container = await renderPage(detailOf({ ...draft("TASK-1", "Ordinary task"), status: "To Do" }));
 
 		const { options, selected, disabled } = statusField(container);
 		expect(options).toEqual(["To Do", "In Progress", "Done"]);
@@ -445,7 +441,7 @@ describe("Task view status field", () => {
 				},
 			],
 		};
-		const detail: TaskDetail = {
+		const detail: BrowserTaskDetail = {
 			...toTaskDetail(baseTask, { tasks: [], archivedTasks: [baseTask], statuses: STATUSES }),
 			resolvedQuestions: [
 				{

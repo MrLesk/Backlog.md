@@ -14,6 +14,8 @@ import { formatDependencyGraphLines } from "./dependency-graph-text.ts";
 
 export type TaskPlainTextOptions = {
 	filePathOverride?: string;
+	/** For the view commands: their reader can pass the revision to an edit. The terminal UI does not need it. */
+	showRevision?: boolean;
 };
 
 export function formatDateForDisplay(dateStr: string, options: UtcDateDisplayOptions = {}): string {
@@ -146,6 +148,7 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 	lines.push(`# ${task.id} - ${task.title}`);
 	lines.push(formatPrimaryMetadataLine(task));
 	lines.push(formatDatesLine(task));
+	if (options.showRevision) lines.push(`Revision: ${task.revision}`);
 
 	if (task.labels?.length) {
 		lines.push(`Labels: ${task.labels.join(", ")}`);

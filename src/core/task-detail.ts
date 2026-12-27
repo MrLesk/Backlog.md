@@ -23,6 +23,7 @@ import type { Library } from "./content-reader.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
 import { type MilestoneRef, resolveMilestoneId } from "./milestone-lifecycle.ts";
 import { evaluateTaskGoverningDecisions, resolveTaskDocuments } from "./record-links.ts";
+import { taskRevision } from "./task-fields.ts";
 import {
 	type ResolvedTaskQuestion,
 	resolveTaskCapabilities,
@@ -92,6 +93,11 @@ export type TaskListItem = Task & {
  * on `Task`.
  */
 export type TaskDetail = Task & {
+	/**
+	 * The revision of the task as it is shown, see `taskRevision`. A person or an agent that read this version passes it
+	 * to an edit. The edit is refused when the shown task has another revision by then.
+	 */
+	revision: string;
 	dependencyGraph: DependencyGraph;
 	readiness: TaskReadiness;
 	capabilities: TaskCapabilities;
@@ -105,7 +111,8 @@ export type TaskDetail = Task & {
 };
 
 /**
- * Attach the derived relationships using a corpus the caller already holds.
+ * Attach the derived relationships using a corpus the caller already holds. The result has no `revision`:
+ * `loadTaskDetail` adds it for readers that can send it back with an edit.
  *
  * Readiness and the dependency graph are answered from the same corpus in the same call, so the
  * two can never describe different records of the same project.
@@ -119,7 +126,7 @@ export function toTaskDetail(
 		milestones?: MilestoneRef[];
 		archivedMilestones?: MilestoneRef[];
 	} = {},
-): TaskDetail {
+): Omit<TaskDetail, "revision"> {
 	const capabilities = resolveTaskCapabilities(task, options);
 	const milestone =
 		task.milestone && resolveTaskMilestone(task.milestone, options.milestones ?? [], options.archivedMilestones ?? []);
@@ -255,7 +262,10 @@ export async function loadTaskDetail(
 		? await Promise.all([core.fs.listMilestones(), core.fs.listArchivedMilestones()])
 		: [[], []];
 	const dependencies = source ? corpus : await includeDraftDependencies(core, task, corpus);
-	const detail = toTaskDetail(task, dependencies, { isDraft: options.isDraft, milestones, archivedMilestones });
+	const detail: TaskDetail = {
+		...toTaskDetail(task, dependencies, { isDraft: options.isDraft, milestones, archivedMilestones }),
+		revision: taskRevision(task),
+	};
 	const linked = await linkedProjects(core, task);
 	if (task.documentation?.length) {
 		const documents = related?.documents ?? [

@@ -37,13 +37,13 @@ import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { getTaskPrefixError, isDraftId } from "../utils/prefix-config.ts";
 import { createReadinessGraph } from "../utils/readiness.ts";
+import { RecordChangedError } from "../utils/revision.ts";
 import { getValidStatuses } from "../utils/status.ts";
 import { StatusCommandConflict } from "../utils/status-callback.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
-import { TaskChangedError } from "../utils/task-revision.ts";
 import { projectPageBase } from "../web/lib/workspace.ts";
-import { openInEditor, projectFileErrorResponse, readMovedState } from "./record-responses.ts";
+import { openInEditor, projectFileErrorResponse, readMovedState, recordChangedResponse } from "./record-responses.ts";
 import { BrowserRecords } from "./record-routes.ts";
 import { duplicateGroupRows, statisticsWithTaskRows, taskRow } from "./task-rows.ts";
 
@@ -650,9 +650,7 @@ export class BrowserProject {
 			if (error instanceof TaskAssignmentConflict) {
 				return Response.json({ error: error.prompt, code: "TASK_ASSIGNED", revision: error.revision }, { status: 409 });
 			}
-			if (error instanceof TaskChangedError) {
-				return Response.json({ error: error.message, code: "TASK_CHANGED" }, { status: 409 });
-			}
+			if (error instanceof RecordChangedError) return recordChangedResponse(error);
 			const message = formatErrorForWeb(error instanceof Error ? error.message : "Failed to update task");
 			// Editing a task into the Draft status demotes it, so the same "already moved" report the
 			// demote endpoint makes applies here: refresh, and do not invite a retry.

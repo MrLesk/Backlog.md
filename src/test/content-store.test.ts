@@ -114,7 +114,7 @@ describe("ContentStore", () => {
 
 	beforeEach(async () => {
 		// Saves attach a revision or path to their input. A new fixture has neither.
-		delete sampleTask.revision;
+		delete sampleTask.fileRevision;
 		delete sampleDocument.path;
 		delete sampleDecision.path;
 		TEST_DIR = createUniqueTestDir("test-content-store");

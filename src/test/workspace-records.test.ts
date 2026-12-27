@@ -493,10 +493,10 @@ describe("workspace-owned records", () => {
 				path,
 				before,
 				after,
-				id,
+				record,
 			) {
 				// A text editor can change a file outside Backlog's locks, even after its link was updated.
-				if (id === last.task.id && after.includes(".::doc-1")) {
+				if (record === `Task ${last.task.id}` && after.includes(".::doc-1")) {
 					if (conflict === "before source removal") {
 						await writeFile(secondPath, `${previous}\nSeparate edit\n`);
 					} else {
@@ -506,7 +506,7 @@ describe("workspace-owned records", () => {
 						}
 					}
 				}
-				return original.call(this, path, before, after, id);
+				return original.call(this, path, before, after, record);
 			});
 			try {
 				const move = promoteWorkspaceDocument(folder, "api", doc.id);

@@ -13,7 +13,7 @@ let boardFile: string;
 /** The file keeps its name. A temporary file takes its place, as in every save. */
 async function save(path: string, change: (text: string) => string) {
 	const text = await readFile(path, "utf8");
-	await core.fs.writeRecordIfUnchanged(path, text, change(text), "TASK-1");
+	await core.fs.writeRecordIfUnchanged(path, text, change(text), "Task TASK-1");
 }
 
 /** A read notices a change by the new time of the folder. Some file systems store times in steps of several milliseconds,

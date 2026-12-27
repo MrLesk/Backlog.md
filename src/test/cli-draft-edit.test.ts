@@ -56,7 +56,7 @@ describe("CLI draft edit", () => {
 				.quiet();
 		const output = normalizeCliOutput(result.stdout.toString());
 		expect(result.exitCode).toBe(0);
-		expect(output).toBe(`Updated draft ${draft.id}\n`);
+		expect(output).toMatch(new RegExp(`^Updated draft ${draft.id}\nRevision: \\S+\n$`));
 
 		const core = new Core(TEST_DIR);
 		const reloaded = await core.filesystem.loadDraft(draft.id);

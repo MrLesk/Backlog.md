@@ -237,6 +237,13 @@ describe("Backlog 2.0 server records, assets, and workspace routes", () => {
 	});
 
 	it.each([
+		[
+			"task",
+			"tasks/TASK-1",
+			"description",
+			"tasks/task-1 - Export.md",
+			"---\nid: TASK-1\ntitle: Export\nstatus: To Do\n---\n\n## Description\n\nFirst line.\n",
+		],
 		["document", "docs/doc-1", "content", "docs/guide.md", "---\nid: doc-1\ntitle: Guide\n---\n\nFirst line.\n"],
 		["Markdown file", "document-files?path=notes.md", "content", "docs/notes.md", "First line.\n"],
 		[
@@ -265,7 +272,7 @@ describe("Backlog 2.0 server records, assets, and workspace routes", () => {
 			for (const typed of ["Second version.", "Third version."]) {
 				const saved = await jsonRequest(url, "PUT", { [field]: typed, expectedRevision: await readRevision() });
 				expect(saved.status).toBe(200);
-				// The document page saves again with the revision in this answer. The decision page reads the decision first.
+				// The task and document pages save again with the revision in this answer. The decision page reads the decision first.
 				if (kind !== "decision") expect((await saved.json()).revision).toBe(await readRevision());
 			}
 			expect(await readFile(path, "utf8")).toContain("Third version.");

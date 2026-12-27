@@ -27,7 +27,8 @@ interface Move {
 interface Edit {
 	core: Core;
 	path: string;
-	id: string;
+	/** The record as an error message names it, for example "Task TASK-7". */
+	record: string;
 	before: string;
 	after: string;
 	lock: (apply: () => Promise<void>) => Promise<void>;
@@ -139,7 +140,7 @@ async function taskEdit(
 	return {
 		core,
 		path,
-		id,
+		record: `${draft ? "Draft" : "Task"} ${id}`,
 		before,
 		after,
 		lock: (apply) =>
@@ -183,7 +184,7 @@ async function projectEdits(core: Core, project: RecordProject, move: Move, rewr
 		edits.push({
 			core,
 			path,
-			id,
+			record: `${kind === "document" ? "Document" : "Decision"} ${id}`,
 			before,
 			after,
 			lock: (apply) => core.fs.withContentRecordLock(kind, id, apply, file),
@@ -204,7 +205,7 @@ async function updateLinks(edits: Edit[], removeSource: () => Promise<void>) {
 		try {
 			for (const edit of ordered) {
 				if (edit.before === edit.after) continue;
-				await edit.core.fs.writeRecordIfUnchanged(edit.path, edit.before, edit.after, edit.id);
+				await edit.core.fs.writeRecordIfUnchanged(edit.path, edit.before, edit.after, edit.record);
 				written.push(edit);
 			}
 			// A text editor can save over an earlier link while we are still writing later files.
@@ -218,7 +219,7 @@ async function updateLinks(edits: Edit[], removeSource: () => Promise<void>) {
 			const unresolved: string[] = [];
 			for (const edit of written.reverse()) {
 				try {
-					await edit.core.fs.writeRecordIfUnchanged(edit.path, edit.after, edit.before, edit.id);
+					await edit.core.fs.writeRecordIfUnchanged(edit.path, edit.after, edit.before, edit.record);
 				} catch {
 					unresolved.push(edit.path);
 				}

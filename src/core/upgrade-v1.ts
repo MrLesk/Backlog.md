@@ -181,7 +181,8 @@ function planDocuments(records: ProjectRecords["documents"]) {
 async function applyChange(fs: FileSystem, change: RecordChange) {
 	const { id, kind, path, before, after, completedPath } = change;
 	const apply = async () => {
-		if (before !== after) await fs.writeRecordIfUnchanged(path, before, after, id);
+		const record = `${{ task: "Task", draft: "Draft", document: "Document" }[kind]} ${id}`;
+		if (before !== after) await fs.writeRecordIfUnchanged(path, before, after, record);
 		if (completedPath) {
 			await mkdir(dirname(completedPath), { recursive: true });
 			await fs.withRecordMove(async () => {
@@ -289,7 +290,7 @@ export async function upgradeV1Project(root: string, mode: UpgradeMode = "startu
 			// The task project fields are evidence for the config change. Keep them until it succeeds.
 			if (plan.settings) {
 				const converted = patchConfigValues(configText, configPath, plan.settings);
-				await fs.writeRecordIfUnchanged(configPath, configText, converted, "projects");
+				await fs.writeRecordIfUnchanged(configPath, configText, converted, "The project configuration");
 				configText = converted;
 			}
 			records += await writeChanges(fs, plan.changes);
@@ -301,7 +302,7 @@ export async function upgradeV1Project(root: string, mode: UpgradeMode = "startu
 		// tries again.
 		if (!plan.pending && plan.quiet && mode === "startup") {
 			const completed = patchConfigValues(configText, configPath, { backlog_data_version: BACKLOG_DATA_VERSION });
-			await fs.writeRecordIfUnchanged(configPath, configText, completed, "backlog_data_version");
+			await fs.writeRecordIfUnchanged(configPath, configText, completed, "The project configuration");
 			configText = completed;
 		}
 		return { records, changedConfig: configText !== source, pending: plan.pending };

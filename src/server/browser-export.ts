@@ -104,7 +104,7 @@ async function loadPublishedTasks(core: Core, activeMilestones: Promise<Mileston
 	const tasks = activeTasks.map(
 		({
 			filePath: _filePath,
-			revision: _revision,
+			fileRevision: _fileRevision,
 			fieldSources: _fieldSources,
 			onStatusChange: _onStatusChange,
 			...task

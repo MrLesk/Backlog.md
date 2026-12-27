@@ -177,7 +177,7 @@ export class BranchTaskLoader {
 					branch: tip.name,
 					commit: tip.commit,
 					worktree: tip.worktree,
-					revision: parsed?.revision,
+					fileRevision: parsed?.fileRevision,
 				};
 				const task: Task | undefined = parsed && {
 					...parsed,
