@@ -3,6 +3,7 @@ import { type Task } from '../../types';
 import { openQuestionCount as countOpenQuestions } from '../../utils/task-questions';
 import { useI18n } from '../contexts/I18nContext';
 import { readSubtaskLevel, type SubtaskLevels, type TaskNesting } from '../lib/task-nesting';
+import { taskMotionKey } from '../lib/task-motion';
 import { getAcceptanceCriteriaProgressCounts } from '../../core/task-detail';
 import AcceptanceCriteriaProgress from './AcceptanceCriteriaProgress';
 import OpenQuestionsMark from './OpenQuestionsMark';
@@ -204,7 +205,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
   } : { draggable: false };
 
   return (
-    <div className="relative">
+    <div data-motion-task={taskMotionKey(task.id, project?.id)} className="relative">
       {/* Shown when a read-only card from another branch is dragged. */}
       {showBranchTooltip && isFromOtherBranch && (
         <div className="absolute -top-12 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-control bg-ink px-3 py-2 text-xs text-on-ink shadow-lg">

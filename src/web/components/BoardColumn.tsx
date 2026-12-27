@@ -65,6 +65,7 @@ export function BoardColumnFrame({
 	const headingId = useId();
 	return (
 		<div
+			data-motion-group={title}
 			role="group"
 			aria-labelledby={headingId}
 			className={`flex min-h-24 min-w-0 flex-col gap-2 rounded-panel border p-2 transition-colors duration-200 ${headerOnlyOnMobile ? "max-sm:min-h-0 max-sm:py-1" : ""} ${

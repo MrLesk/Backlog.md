@@ -1,5 +1,5 @@
 import { taskRow } from "../server/task-rows.ts";
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -1023,5 +1023,77 @@ describe("List task links", () => {
 		} finally {
 			apiClient.fetchTasks = originalFetchTasks;
 		}
+	});
+});
+
+describe("Tasks that move to another status in the background", () => {
+	let animated: Element[] = [];
+
+	/** JSDOM has no layout and no animations: every element gets a line of its own, and animate() only records. */
+	const renderPageThatMoves = (path: string, options: PageOptions = {}) => {
+		const container = renderPage(path, options);
+		const elements = () => Array.from(document.querySelectorAll("*"));
+		Object.defineProperty(document, "visibilityState", { value: "visible" });
+		document.elementFromPoint = (_x, y) => elements()[Math.floor(y / 10)] ?? null;
+		window.Element.prototype.getBoundingClientRect = function () {
+			return new window.DOMRect(0, elements().indexOf(this) * 10, 100, 10);
+		};
+		animated = [];
+		window.Element.prototype.animate = function () {
+			animated.push(this);
+			return { cancel() {} } as Animation;
+		};
+		return container;
+	};
+	const setStatus = (tasks: Task[], ids: string[], status: string) =>
+		tasks.map((task) => (ids.includes(task.id) ? { ...task, status } : task));
+	const travellingTaskIds = () =>
+		Array.from(document.querySelectorAll(".task-copy a[aria-label^='Open ']"), (title) => idOf(title.getAttribute("aria-label")));
+	const pressKey = () => window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Shift" }));
+
+	const originalCss = globalThis.CSS;
+	beforeAll(() => {
+		globalThis.CSS = { escape: (value: string) => value } as typeof CSS;
+	});
+	afterAll(() => {
+		globalThis.CSS = originalCss;
+	});
+
+	it("travel to their new column until the person does something", () => {
+		renderPageThatMoves("/board");
+		renderTaskRoutes({ tasks: setStatus(TASKS, ["task-101"], "In Progress") });
+		expect(travellingTaskIds()).toEqual(["task-101"]);
+
+		pressKey();
+		expect(travellingTaskIds()).toEqual([]);
+	});
+
+	it("travel in the list, also into a closed group", () => {
+		const container = renderPageThatMoves("/tasks");
+		renderTaskRoutes({ tasks: setStatus(TASKS, ["task-102"], "Done") });
+		expect(listRow(container, "task-102")).toBeUndefined();
+		expect(travellingTaskIds()).toEqual(["task-102"]);
+		// The status mark in the header of the group answers when the task arrives.
+		const closedGroup = container.querySelector("h3 button[aria-expanded='false']");
+		expect(animated.some((element) => closedGroup?.contains(element))).toBe(true);
+	});
+
+	it("stay still right after a key, with reduced motion and when many change at once", () => {
+		renderPageThatMoves("/board");
+		pressKey();
+		renderTaskRoutes({ tasks: setStatus(TASKS, ["task-101"], "In Progress") });
+		expect(travellingTaskIds()).toEqual([]);
+		act(() => activeRoot?.unmount());
+
+		renderPageThatMoves("/board");
+		window.matchMedia = () => ({ matches: true }) as MediaQueryList;
+		renderTaskRoutes({ tasks: setStatus(TASKS, ["task-101"], "In Progress") });
+		expect(travellingTaskIds()).toEqual([]);
+		act(() => activeRoot?.unmount());
+
+		const manyTasks = Array.from({ length: 9 }, (_, index) => createTask({ id: `task-${index + 1}` }));
+		renderPageThatMoves("/board", { tasks: manyTasks });
+		renderTaskRoutes({ tasks: setStatus(manyTasks, manyTasks.map((task) => task.id), "Done") });
+		expect(travellingTaskIds()).toEqual([]);
 	});
 });

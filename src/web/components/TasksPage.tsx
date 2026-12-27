@@ -7,7 +7,7 @@ import { collectAvailableLabels } from "../../utils/label-filter.ts";
 import { applyTaskFilters } from "../../utils/task-search.ts";
 import { createTaskHierarchy } from "../../utils/task-subtasks.ts";
 import { needsFeedback } from "../../utils/task-questions.ts";
-import { isTerminalStatus } from "../../utils/terminal-status.ts";
+import { createStatusResolver, isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -23,6 +23,7 @@ import {
 } from "../lib/task-filters.ts";
 import { taskRouteOf } from "../lib/task-links.ts";
 import type { TaskNesting } from "../lib/task-nesting.ts";
+import { taskMotionKey } from "../lib/task-motion";
 import { rememberTaskLayout, type TaskLayout } from "../lib/task-view.ts";
 import { useLaneMode } from "../lib/use-lane-mode.ts";
 import Board from "./Board";
@@ -35,6 +36,7 @@ import { SuccessToast } from "./SuccessToast";
 import TaskFilterPanel, { MilestoneFilter } from "./TaskFilterPanel";
 import TaskFlowView from "./TaskFlowView";
 import TaskList from "./TaskList";
+import TaskMotion from "./TaskMotion";
 import TaskToolbar from "./TaskToolbar";
 import { Button, Collapsible, SelectPopover } from "./ui";
 
@@ -234,6 +236,11 @@ export default function TasksPage({
 	const showsEmptyOnboarding =
 		recordState === "active" && !filtered && !effectiveLoading && !effectiveError && sourceTasks.length === 0;
 
+	const taskStatuses = useMemo(() => {
+		const resolveStatus = createStatusResolver(statuses);
+		return new Map(tasks.map((task) => [taskMotionKey(task.id), resolveStatus(task.status)]));
+	}, [tasks, statuses]);
+
 	const openCleanup = canWrite && recordState === "active" ? () => setIsCleanupOpen(true) : undefined;
 	const handleCleanupSuccess = async (message: string) => {
 		setIsCleanupOpen(false);
@@ -255,25 +262,27 @@ export default function TasksPage({
 	const showQuickChips = layout !== "flow" && !isFilterPanelOpen && !effectiveLoading && sourceTasks.length > 0;
 
 	const renderBoard = () => (
-		<Board
-			tasks={tasks}
-			visibleTasks={visibleTasks}
-			nesting={nesting}
-			onOpenTask={onOpenTask}
-			onRefreshData={onRefreshData}
-			onTasksUpdated={onTasksUpdated}
-			statuses={statuses}
-			isLoading={isLoading}
-			milestoneEntities={milestoneEntities}
-			archivedMilestones={archivedMilestones}
-			laneMode={laneMode}
-			filterKey={filtered ? writeTaskFilters(new URLSearchParams(), filters).toString() : ""}
-			focusMilestone={Boolean(filters.milestone)}
-			availablePriorities={availablePriorities}
-			hideEmptyColumns={hideEmptyColumns}
-			dateFormat={dateFormat}
-			onCleanup={openCleanup}
-		/>
+		<TaskMotion statuses={taskStatuses}>
+			<Board
+				tasks={tasks}
+				visibleTasks={visibleTasks}
+				nesting={nesting}
+				onOpenTask={onOpenTask}
+				onRefreshData={onRefreshData}
+				onTasksUpdated={onTasksUpdated}
+				statuses={statuses}
+				isLoading={isLoading}
+				milestoneEntities={milestoneEntities}
+				archivedMilestones={archivedMilestones}
+				laneMode={laneMode}
+				filterKey={filtered ? writeTaskFilters(new URLSearchParams(), filters).toString() : ""}
+				focusMilestone={Boolean(filters.milestone)}
+				availablePriorities={availablePriorities}
+				hideEmptyColumns={hideEmptyColumns}
+				dateFormat={dateFormat}
+				onCleanup={openCleanup}
+			/>
+		</TaskMotion>
 	);
 
 	// From md up the head stays in place and only the tasks below it scroll, so keyboard focus can never sit under it.
@@ -463,21 +472,23 @@ export default function TasksPage({
 									/>
 								)
 							) : layout === "list" ? (
-								<TaskList
-									tasks={visibleTasks}
-									recordState={recordState}
-									nesting={nesting}
-									statuses={statuses}
-									priorities={availablePriorities}
-									finalGroupOpenByDefault={
-										recordState !== "active" || filters.statuses.some((status) => isTerminalStatus(status, statuses))
-									}
-									isLoading={effectiveLoading}
-									dateFormat={dateFormat}
-									showNewestOpenQuestion={filters.needsFeedback}
-									onOpenTask={onOpenTask}
-									onCleanup={openCleanup}
-								/>
+								<TaskMotion statuses={taskStatuses}>
+									<TaskList
+										tasks={visibleTasks}
+										recordState={recordState}
+										nesting={nesting}
+										statuses={statuses}
+										priorities={availablePriorities}
+										finalGroupOpenByDefault={
+											recordState !== "active" || filters.statuses.some((status) => isTerminalStatus(status, statuses))
+										}
+										isLoading={effectiveLoading}
+										dateFormat={dateFormat}
+										showNewestOpenQuestion={filters.needsFeedback}
+										onOpenTask={onOpenTask}
+										onCleanup={openCleanup}
+									/>
+								</TaskMotion>
 							) : renderBoard()}
 						</div>
 					</>
