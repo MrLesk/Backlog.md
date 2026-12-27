@@ -76,10 +76,12 @@ import {
 	extractDraftIdFromFilename,
 	extractTaskIdFromFilename,
 	findDuplicateDraftFilenameGroups,
-	getTaskPath,
+	findTaskFile,
 	isAmbiguousTaskIdError,
 	normalizeTaskIdentity,
 	taskIdsEqual,
+	type UnreadableTaskFile,
+	UnreadableTaskFileError,
 } from "../utils/task-path.ts";
 import { assertTaskRevision, getTaskRevision, TaskChangedError } from "../utils/task-revision.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
@@ -391,6 +393,12 @@ export class DraftIdentityError extends Error {
 		);
 		this.name = "DraftIdentityError";
 	}
+}
+
+/** The YAML parser describes a fault in its first line, which ends with the line and column in the file, as "(3:14)". */
+function readFaultReason(error: unknown): string {
+	const [firstLine = ""] = (error instanceof Error ? error.message : String(error)).split("\n");
+	return firstLine.replace(/ \((\d+):\d+\)$/, " (line $1)").replace(/\.$/, "");
 }
 
 const PROJECT_FILE_TEXT_LIMIT = 1024 * 1024;
@@ -1307,20 +1315,52 @@ export class FileSystem {
 			const match = await this.readNamedTask(taskId);
 			return match && taskWithDetails(match);
 		} catch (error) {
-			if (isAmbiguousTaskIdError(error) || error instanceof TaskDependenciesParseError) throw error;
+			if (isAmbiguousTaskIdError(error) || error instanceof UnreadableTaskFileError) throw error;
 			return null;
 		}
 	}
 
-	/** Lists skip damaged files. An explicit lookup can still explain why a named file was skipped. */
+	/**
+	 * Lists skip unreadable files. An explicit lookup explains why the file with this ID in its name was skipped, also
+	 * for a completed or archived task. It returns active tasks only.
+	 */
 	async readNamedTask(taskId: string): Promise<Task | null> {
+		const file = await findTaskFile(taskId, this);
+		if (!file) return null;
+		const task = await this.readSkippedTaskFile(file.path);
+		return file.isActive ? task : null;
+	}
+
+	/** The files that `listTasks` and `listArchivedTasks` left out of the given lists. Reads no other task file. */
+	async findUnreadableTaskFiles({ activeTasks, archivedTasks }: WorkingCopyTaskLists): Promise<UnreadableTaskFile[]> {
+		const listedPaths = new Set([...activeTasks, ...archivedTasks].map((task) => task.filePath));
+		const skippedPaths: string[] = [];
+		for (const directory of [await this.getTasksDir(), ...(await this.getArchivedTaskDirs())]) {
+			const paths = (await this.listTaskFileNames(directory)).map((name) => join(directory, name));
+			skippedPaths.push(...paths.filter((path) => !listedPaths.has(path)));
+		}
+		const unreadable: UnreadableTaskFile[] = [];
+		for (const path of skippedPaths.sort((left, right) => left.localeCompare(right))) {
+			try {
+				await this.readSkippedTaskFile(path);
+			} catch (error) {
+				if (!(error instanceof UnreadableTaskFileError)) throw error;
+				unreadable.push(error.file);
+			}
+		}
+		return unreadable;
+	}
+
+	/** Null when another program has removed the file since it was listed. */
+	private async readSkippedTaskFile(filePath: string): Promise<Task | null> {
 		try {
-			const filepath = await getTaskPath(taskId, this);
-			if (!filepath) return null;
-			return await this.readActiveTaskFile(filepath);
+			return await this.readActiveTaskFile(filePath);
 		} catch (error) {
-			if (isAmbiguousTaskIdError(error) || error instanceof TaskDependenciesParseError) throw error;
-			return null;
+			if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+			throw new UnreadableTaskFileError({
+				path: relative(this.projectRoot, filePath).split(sep).join("/"),
+				reason: readFaultReason(error),
+			});
 		}
 	}
 
@@ -1445,6 +1485,13 @@ export class FileSystem {
 		return tasks.filter((task): task is Task => task !== undefined);
 	}
 
+	/** The files in a folder whose name starts with the configured task prefix. A folder that cannot be read has none. */
+	private async listTaskFileNames(directory: string): Promise<string[]> {
+		const config = await this.loadConfig();
+		const taskPrefix = (config?.prefixes?.task ?? "task").toLowerCase();
+		return listMatchingFiles(directory, buildGlobPattern(taskPrefix)).catch(() => []);
+	}
+
 	async listTasks(changeTimes?: TaskChangeTimes): Promise<Task[]> {
 		const cacheEpoch = this.taskParseCacheEpoch;
 		let tasksDir: string;
@@ -1454,21 +1501,9 @@ export class FileSystem {
 			return [];
 		}
 
-		// Get configured task prefix
-		const config = await this.loadConfig();
-		const taskPrefix = (config?.prefixes?.task ?? "task").toLowerCase();
-		const globPattern = buildGlobPattern(taskPrefix);
-
-		let taskFiles: string[];
-		try {
-			taskFiles = await listMatchingFiles(tasksDir, globPattern);
-		} catch (_error) {
-			return [];
-		}
-
 		const tasks = await this.readTaskFiles(
 			tasksDir,
-			taskFiles,
+			await this.listTaskFileNames(tasksDir),
 			{
 				normalizeIdentity: true,
 				debugLabel: "task file",
@@ -1497,23 +1532,12 @@ export class FileSystem {
 			return [];
 		}
 
-		// Get configured task prefix
-		const config = await this.loadConfig();
-		const taskPrefix = (config?.prefixes?.task ?? "task").toLowerCase();
-		const globPattern = buildGlobPattern(taskPrefix);
-
 		const tasks: Task[] = [];
 		for (const directory of archivedTaskDirs) {
-			let taskFiles: string[];
-			try {
-				taskFiles = await listMatchingFiles(directory, globPattern);
-			} catch (_error) {
-				continue;
-			}
 			tasks.push(
 				...(await this.readTaskFiles(
 					directory,
-					taskFiles,
+					await this.listTaskFileNames(directory),
 					{ normalizeIdentity: false, debugLabel: "archived task file", changeTimes },
 					cacheEpoch,
 				)),

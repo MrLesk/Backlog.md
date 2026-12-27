@@ -16,6 +16,7 @@ import {
 import type { PortfolioSortKey } from "../core/statistics-portfolio.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import { formatUnblockerState } from "../formatters/statistics-plain-text.ts";
+import { UnreadableTaskFileError } from "../utils/task-path.ts";
 
 export type StatisticsSubTabId = "portfolio" | "pulse" | "bottlenecks" | "delivery" | "workload";
 export type BottleneckSliceKey = "all" | "questions" | "decisions" | "blocked" | "stale" | "overdue";
@@ -722,6 +723,7 @@ export function createInMemoryTuiWindowLoader(options: {
 	}, options.initialInput);
 }
 
+/** Null when the task was removed, or its file became unreadable, after the statistics were loaded. */
 export async function resolveTaskForStatisticsInspection(
 	root: string,
 	taskId: string,
@@ -734,9 +736,11 @@ export async function resolveTaskForStatisticsInspection(
 		if (matched) targetRoot = matched.path;
 	}
 	const core = new Core(targetRoot);
-	const task = await core.getTask(taskId);
-	if (!task) return null;
-	return { core, task };
+	const task = await core.getTask(taskId).catch((error) => {
+		if (error instanceof UnreadableTaskFileError) return null;
+		throw error;
+	});
+	return task && { core, task };
 }
 
 export async function inspectStatisticsTaskInTui(root: string, taskId: string, projectId?: string): Promise<boolean> {

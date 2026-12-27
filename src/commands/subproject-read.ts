@@ -12,6 +12,7 @@ import {
 	collectSuperprojectTasks,
 	formatScopeTag,
 	loadReadableScopes,
+	projectDoctorCommand,
 	resolveSuperprojectDecisionForView,
 	resolveSuperprojectDocumentForView,
 	resolveSuperprojectTaskForView,
@@ -46,7 +47,7 @@ import {
 	formatSearchResultRow,
 	formatTaskListRow,
 } from "../formatters/list-row-plain-text.ts";
-import { formatDuplicateTaskIdWarning } from "../utils/duplicate-detection.ts";
+import { formatDuplicateTaskIdWarning, formatUnreadableTaskFilesWarning } from "../utils/duplicate-detection.ts";
 import { formatListWindowFooter, type ListWindow, printListWindow, selectListWindow } from "../utils/list-window.ts";
 import type { ReadOutputMode } from "../utils/read-output-mode.ts";
 import { reportRefusal } from "./report-refusal.ts";
@@ -115,20 +116,30 @@ async function watchWorkspaceTasks(
 }
 
 /**
- * Prints the duplicate task ID warning that `task list` and `search` print inside a project, once for each workspace
- * project with duplicate task IDs, after the tag that project's rows carry and with a `doctor` command that works
- * from the root. Sets exit code 1 as the project does and returns whether any project has duplicates. The root
- * counts as a project. Projects the workspace cannot read are skipped without a message, because the list or search
- * that follows already reports them.
+ * Prints the warnings about duplicate task IDs and unreadable task files that `task list` and `search` print inside a
+ * project, once for each workspace project they concern, after the tag that project's rows carry and with a `doctor`
+ * command that works from the root. As in a project, only duplicates set exit code 1. Returns whether any project has
+ * duplicates. The root counts as a project. Projects the workspace cannot read are skipped without a message, because
+ * the list or search that follows already reports them.
  */
-async function printDuplicateTaskIdWarnings(workspace: WorkspaceRead): Promise<boolean> {
+async function printTaskIntegrityWarnings(workspace: WorkspaceRead): Promise<boolean> {
 	const projects = await loadReadableScopes(workspace, { unreadable: "skip" });
 	let hasDuplicateIds = false;
 	for (const project of projects) {
-		const groups = await findLocalDuplicateTaskIds(new Core(project.root, { workspaceRoot: workspace.root }));
+		const core = new Core(project.root, { workspaceRoot: workspace.root });
+		const [activeTasks, archivedTasks] = await Promise.all([
+			core.filesystem.listTasks(),
+			core.filesystem.listArchivedTasks(),
+		]);
+		const projectTag = formatScopeTag(project);
+		const doctorCommand = projectDoctorCommand(project);
+		const unreadable = await core.filesystem.findUnreadableTaskFiles({ activeTasks, archivedTasks });
+		if (unreadable.length > 0) {
+			console.error(`${projectTag} ${formatUnreadableTaskFilesWarning(unreadable, doctorCommand)}`);
+		}
+		const groups = await findLocalDuplicateTaskIds(core, { activeTasks, archivedTasks });
 		if (groups.length === 0) continue;
-		const doctorCommand = `backlog --project ${project.treePath} doctor`;
-		console.error(`${formatScopeTag(project)} ${formatDuplicateTaskIdWarning(groups, doctorCommand)}`);
+		console.error(`${projectTag} ${formatDuplicateTaskIdWarning(groups, doctorCommand)}`);
 		process.exitCode = 1;
 		hasDuplicateIds = true;
 	}
@@ -141,9 +152,9 @@ export async function runSuperprojectTaskList(
 	listOutput: ListExecutionMode,
 ): Promise<void> {
 	const workspace = commandWorkspaceRead(workspaceRoot);
-	// The duplicate warning comes first, as in a project. The options are checked by every project's
+	// The warnings come first, as in a project. The options are checked by every project's
 	// own query when the tasks are collected below.
-	const hasDuplicateIds = await printDuplicateTaskIdWarnings(workspace);
+	const hasDuplicateIds = await printTaskIntegrityWarnings(workspace);
 	if (hasDuplicateIds && listOutput.outputMode === "json") return;
 	if (options.watch) {
 		if (!options.json && !options.plain) {
@@ -184,7 +195,7 @@ export async function runSuperprojectSearch(
 	const types = await reportRefusal(async () => parseSearchTypes(options));
 	if (!types) return;
 	const workspace = commandWorkspaceRead(workspaceRoot);
-	const hasDuplicateIds = types.includes("task") && (await printDuplicateTaskIdWarnings(workspace));
+	const hasDuplicateIds = types.includes("task") && (await printTaskIntegrityWarnings(workspace));
 	if (hasDuplicateIds && listOutput.outputMode === "json") return;
 	if (listOutput.outputMode === "interactive") {
 		const { runSuperprojectSearchTui } = await import("../ui/superproject-tui.ts");

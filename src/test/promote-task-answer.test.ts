@@ -113,6 +113,18 @@ describe("promoting an answered question", () => {
 		expect(view.decision.sourceQuestion).toBeUndefined();
 	});
 
+	it("shows a decision without its source when the source task file cannot be read", async () => {
+		await answer();
+		const decision = await core.promoteTaskAnswer(id, 1);
+		const path = (await core.fs.loadTask(id))?.filePath;
+		if (!path) throw new Error("Missing test task");
+		await Bun.write(path, (await Bun.file(path).text()).replace("title: Export dates", "title: Export: dates"));
+
+		const view = await $`bun ${getTestCliPath()} decision view ${decision.id} --json`.cwd(directory).json();
+		expect(view.decision.id).toBe(decision.id);
+		expect(view.decision.sourceQuestion).toBeUndefined();
+	});
+
 	it("refuses unanswered questions and empty decision text before changing either record", async () => {
 		await expect(core.promoteTaskAnswer(id, 1)).rejects.toThrow("no answered question");
 		await answer();

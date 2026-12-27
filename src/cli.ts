@@ -170,6 +170,7 @@ import {
 	type DraftIdentityFindings,
 	formatBranchTaskIdWarning,
 	formatDuplicateTaskIdWarning,
+	formatUnreadableTaskFilesWarning,
 	hasContentIdentityIssues,
 	hasDraftIdentityFindings,
 } from "./utils/duplicate-detection.ts";
@@ -209,7 +210,13 @@ import {
 } from "./utils/task-builders.ts";
 import { buildTaskUpdateInput } from "./utils/task-edit-builder.ts";
 import { formatVacatedIdCleanupMessage } from "./utils/task-links.ts";
-import { canonicalTaskId, LOCAL_TASK_LOOKUP_HINT, taskIdsEqual, taskNotFoundMessage } from "./utils/task-path.ts";
+import {
+	canonicalTaskId,
+	LOCAL_TASK_LOOKUP_HINT,
+	taskIdsEqual,
+	taskNotFoundMessage,
+	type UnreadableTaskFile,
+} from "./utils/task-path.ts";
 import { sectionTasks, sortTasks, TASK_SORT_FIELDS } from "./utils/task-sorting.ts";
 import { getTerminalStatus } from "./utils/terminal-status.ts";
 import { formatUtcDateForDisplay } from "./utils/utc-date-display.ts";
@@ -281,8 +288,11 @@ function formatTaskEditError(error: unknown, taskId: string, commandKind = "task
 	return message;
 }
 
-async function printDuplicateIntegrityWarning(core: Core): Promise<boolean> {
+/** Warns about task files that make the output incomplete or ambiguous. True and exit code 1 only for duplicate IDs. */
+async function printTaskIntegrityWarnings(core: Core): Promise<boolean> {
 	const snapshot = await core.readTaskSnapshot({ refreshCrossBranch: false });
+	const unreadableTaskFiles = await core.filesystem.findUnreadableTaskFiles(snapshot);
+	if (unreadableTaskFiles.length > 0) console.error(formatUnreadableTaskFilesWarning(unreadableTaskFiles));
 	const groups = await findLocalDuplicateTaskIds(core, snapshot);
 	if (groups.length === 0) {
 		const warning = formatBranchTaskIdWarning(snapshot.identityIndex?.getContestedIds());
@@ -333,6 +343,15 @@ function printDuplicateRepairPlan(plan: DuplicateRepairPlan): void {
 		console.log("\nRepair is blocked:");
 		for (const reason of plan.blockedReasons) console.log(`  - ${reason}`);
 	}
+}
+
+function printUnreadableTaskFiles(files: UnreadableTaskFile[]): void {
+	if (files.length === 0) return;
+	console.log("\nUnreadable task files:");
+	for (const file of files) console.log(`  - ${file.path}: ${file.reason}`);
+	console.log(
+		"Repair the header between the --- lines (for example, remove leftover Git conflict markers) or the file permissions. Until then, lists and searches leave these tasks out.",
+	);
 }
 
 function pluralizeFiles(count: number, noun: string): string {
@@ -1994,7 +2013,7 @@ addListWindowOptions(searchCommand)
 		if (!searchQuery) return;
 		const { types, filters } = searchQuery;
 
-		if (types.includes("task") && (await printDuplicateIntegrityWarning(core)) && outputMode === "json") return;
+		if (types.includes("task") && (await printTaskIntegrityWarnings(core)) && outputMode === "json") return;
 		const searchResults = await runSearchQuery(core, query, searchQuery);
 		if (outputMode !== "interactive" || !types.includes("task")) {
 			const printed = searchResultsInPrintedOrder(searchResults, outputMode === "json" ? "json" : "plain");
@@ -2236,7 +2255,7 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 	const { outputMode, listWindow } = listOutput;
 	const cwd = await requireProjectRoot();
 	const core = new Core(cwd);
-	const hasDuplicateIds = await printDuplicateIntegrityWarning(core);
+	const hasDuplicateIds = await printTaskIntegrityWarnings(core);
 	const cleanup = () => {
 		core.disposeSearchService();
 		core.disposeContentStore();
@@ -4269,7 +4288,7 @@ boardCmd
 		const core = new Core(cwd);
 		const config = await core.filesystem.loadConfig();
 		const statuses = config?.statuses || [];
-		if (await printDuplicateIntegrityWarning(core)) return;
+		if (await printTaskIntegrityWarnings(core)) return;
 
 		// Load tasks with progress tracking
 		const loadingScreen = await createLoadingScreen("Loading tasks for export");
@@ -5474,7 +5493,9 @@ addHelpSchema(program.command("doctor"), {
 	],
 	examples: ["backlog doctor", "backlog doctor --fix", "backlog doctor --fix --yes"],
 })
-	.description("diagnose and safely repair duplicate task, document, and decision IDs and report dependency defects")
+	.description(
+		"diagnose and safely repair duplicate task, document, and decision IDs and report unreadable files and dependency defects",
+	)
 	.option("--fix", "apply the displayed duplicate task, document, and decision ID repairs")
 	.option("--yes", "confirm --fix without prompting")
 	.action(async (options: { fix?: boolean; yes?: boolean }) => {
@@ -5505,6 +5526,9 @@ addHelpSchema(program.command("doctor"), {
 			}
 
 			const plan = await core.previewDuplicateTaskIdRepair({ includeBranches: true });
+			const unreadableTaskFiles = await core.filesystem.findUnreadableTaskFiles(
+				await core.readTaskSnapshot({ refreshCrossBranch: false }),
+			);
 			const contentIdentity = await core.diagnoseContentIdentity();
 			const contentPlan = await core.previewDuplicateContentIdRepair();
 			const contentIdentityBroken = hasContentIdentityIssues(contentIdentity);
@@ -5520,6 +5544,7 @@ addHelpSchema(program.command("doctor"), {
 			const hasFindings =
 				plan.groups.length > 0 ||
 				plan.crossBranchFindings.length > 0 ||
+				unreadableTaskFiles.length > 0 ||
 				contentIdentityBroken ||
 				draftIdentityBroken ||
 				dependenciesBroken;
@@ -5534,6 +5559,7 @@ addHelpSchema(program.command("doctor"), {
 			const allDuplicatesRepairable =
 				(!repairsTaskDuplicates || plan.repairable) && (!repairsContentDuplicates || contentPlan.repairable);
 			printDuplicateRepairPlan(plan);
+			printUnreadableTaskFiles(unreadableTaskFiles);
 			printContentIdentityReport(contentIdentity, contentPlan);
 			printDraftIdentityReport(draftIdentity);
 			printDependencyDefectsReport(dependencyDefects);
@@ -5616,6 +5642,10 @@ addHelpSchema(program.command("doctor"), {
 			}
 			if (plan.crossBranchFindings.length > 0) {
 				console.log("Cross-branch findings remain diagnostic-only and still require branch-by-branch review.");
+				process.exitCode = 1;
+			}
+			if (unreadableTaskFiles.length > 0) {
+				console.log("Unreadable task files still require manual repair.");
 				process.exitCode = 1;
 			}
 			if (nonRepairableContentIssues) {
@@ -5868,7 +5898,7 @@ addHelpSchema(browserCmd.command("export <directory>"), {
 					: { tasks: true, docs: true, decisions: true, milestones: true };
 			const cwd = await requireProjectRoot();
 			const core = new Core(cwd);
-			if (sections.tasks && (await printDuplicateIntegrityWarning(core))) return;
+			if (sections.tasks && (await printTaskIntegrityWarnings(core))) return;
 			const { exportBrowserSite } = await import("./server/browser-export.ts");
 			const output = resolve(cwd, directory);
 			await exportBrowserSite(core, output, version, sections);

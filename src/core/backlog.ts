@@ -143,6 +143,7 @@ import {
 	normalizeTaskId,
 	normalizeTaskIdentity,
 	taskIdsEqual,
+	UnreadableTaskFileError,
 } from "../utils/task-path.ts";
 import { assertTaskRevision, TaskChangedError } from "../utils/task-revision.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
@@ -2392,7 +2393,7 @@ export class Core {
 			)
 				return decision;
 		} catch (error) {
-			if (!isAmbiguousIdError(error)) throw error;
+			if (!isAmbiguousIdError(error) && !(error instanceof UnreadableTaskFileError)) throw error;
 		}
 		return { ...decision, sourceQuestion: undefined };
 	}
@@ -6274,8 +6275,12 @@ export class Core {
 			editableTask = validated.task;
 			draftFilePath = validated.filePath;
 		} else {
-			const localTask = await this.fs.loadTask(resolvedTask.id);
-			editableTask = localTask ?? resolvedTask;
+			try {
+				editableTask = (await this.fs.loadTask(resolvedTask.id)) ?? resolvedTask;
+			} catch (error) {
+				if (!(error instanceof UnreadableTaskFileError)) throw error;
+				return { changed: false, task: resolvedTask, reason: "unreadable" };
+			}
 
 			taskFilePath = await getTaskPath(editableTask.id, this.fs);
 			if (!taskFilePath) {

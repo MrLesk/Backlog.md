@@ -178,6 +178,32 @@ describe("CLI Integration", () => {
 		});
 	});
 
+	describe("a task file that cannot be read", () => {
+		it.each(["tasks", "completed", "archive/tasks"])(
+			"is named with the fault by task view and task edit in backlog/%s, and stays unchanged",
+			async (folder) => {
+				await initializeTestProject(new Core(TEST_DIR), "Unreadable Task Project");
+				const path = `backlog/${folder}/task-2 - Second.md`;
+				const damaged = "---\nid: TASK-2\ntitle: Second: with a colon\nstatus: To Do\n---\n";
+				await mkdir(join(TEST_DIR, "backlog", folder), { recursive: true });
+				await writeFile(join(TEST_DIR, path), damaged);
+
+				const view = await $`bun ${CLI_PATH} task view 2 --plain`.cwd(TEST_DIR).quiet().nothrow();
+				const edit = await $`bun ${CLI_PATH} task edit 2 -s Done`.cwd(TEST_DIR).quiet().nothrow();
+				for (const result of [view, edit]) {
+					const stderr = result.stderr.toString();
+					expect(result.exitCode).toBe(1);
+					expect(stderr).toContain(`${path} cannot be read`);
+					expect(stderr).toContain("(line 3)");
+					expect(stderr).toContain("Run 'backlog doctor'");
+					expect(stderr).not.toContain("not found");
+				}
+				expect(edit.stderr.toString()).toContain("No changes were applied.");
+				expect(await Bun.file(join(TEST_DIR, path)).text()).toBe(damaged);
+			},
+		);
+	});
+
 	describe("task shortcut command", () => {
 		beforeEach(async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
