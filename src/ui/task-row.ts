@@ -1,5 +1,6 @@
 import blessed, { visibleWidth } from "neo-neo-bblessed";
 import type { Task } from "../types/index.ts";
+import { openQuestionCount } from "../utils/task-questions.ts";
 import { summarizeSubtaskProgress, type TaskHierarchy } from "../utils/task-subtasks.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatUtcDateForDisplay } from "../utils/utc-date-display.ts";
@@ -27,6 +28,12 @@ function taskContext(task: Task): string {
 	const labels = task.labels?.length ? ` {yellow-fg}[${escapeTags(task.labels.join(", "))}]{/}` : "";
 	const branch = task.branch ? ` {green-fg}(${escapeTags(task.branch)}){/}` : "";
 	return assignee + labels + branch;
+}
+
+/** `?2 ` before the title of a task with two open questions, which waits for a person. Nothing without open questions. */
+export function openQuestionsMark(task: Task): string {
+	const count = openQuestionCount(task);
+	return count === 0 ? "" : `${tuiFg(`?${count}`, getTuiTheme().waiting, { bold: true })} `;
 }
 
 type TaskRowOptions = {
@@ -68,9 +75,10 @@ function twoLineCard(
 	const marker = moving ? "► " : "";
 	const left = Math.max(idWidth, visibleWidth(counts), marker.length + task.id.length);
 	const room = width - left - 1;
-	const arrow = task.parentTaskId ? "↳ " : "";
+	const beforeTitle = (task.parentTaskId ? "↳ " : "") + openQuestionsMark(task);
 
-	const first = blessed.unicode.sliceByDisplayWidth(task.title, Math.max(0, room - arrow.length)).text;
+	const firstLineRoom = Math.max(0, room - visibleWidth(beforeTitle));
+	const first = blessed.unicode.sliceByDisplayWidth(task.title, firstLineRoom).text;
 	const split = first.length < task.title.length && task.title[first.length] !== " " ? first.lastIndexOf(" ") : -1;
 	const head = split > 0 ? first.slice(0, split) : first;
 	const tail = task.title.slice(head.length).trimStart();
@@ -78,7 +86,7 @@ function twoLineCard(
 	const id = `${marker}{bold}${task.id}{/bold}`;
 	const extra = visibleWidth(metadata) + blessed.unicode.stringDisplayWidth(tail) <= room ? metadata : "";
 	const second = titleWithContext(task, tail, room - visibleWidth(extra)) + extra;
-	return `${pad(id, left)}${arrow}${escapeTags(head.trimEnd())}\n${pad(counts, left)}${second}`;
+	return `${pad(id, left)}${beforeTitle}${escapeTags(head.trimEnd())}\n${pad(counts, left)}${second}`;
 }
 
 /** Keep IDs aligned and leave room for the start of the title before spending cells on metadata. */
@@ -128,9 +136,10 @@ export function createTaskRowFormatter(tasks: Task[], options: TaskRowOptions) {
 		const marker =
 			options.view === "list" ? formatPriorityMarker(task.priority, options.priorities) || "-" : boardMarker;
 		const id = `{bold}${task.id}{/bold}`;
+		const mark = openQuestionsMark(task);
 		const available =
 			options.width -
-			visibleWidth(prefix + id) -
+			visibleWidth(prefix + id + mark) -
 			separatorWidth -
 			(moving ? 2 : 0) -
 			(suffix ? visibleWidth(suffix) + 1 : 0);
@@ -140,7 +149,7 @@ export function createTaskRowFormatter(tasks: Task[], options: TaskRowOptions) {
 		const room = available - (showMetadata ? metadataWidth : 0);
 		// Avoid word wrapping, which can hide the entire last word of a one-line row.
 		const title = titleWithContext(task, task.title, room);
-		const label = `${id}${showMetadata ? metadata : ""} ${marker} ${title}`;
+		const label = `${id}${showMetadata ? metadata : ""} ${marker} ${mark}${title}`;
 		const content = suffix ? label + " ".repeat(Math.max(1, room - visibleWidth(title) + 1)) + suffix : label;
 
 		// The prefix's color reset must stay outside the move and cross-branch styles.

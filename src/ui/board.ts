@@ -14,6 +14,7 @@ import { copyToClipboard } from "../utils/clipboard.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { getPriorityOptions } from "../utils/priority-config.ts";
+import { needsFeedback } from "../utils/task-questions.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
 import { sortTasks } from "../utils/task-sorting.ts";
 import { createTaskHierarchy } from "../utils/task-subtasks.ts";
@@ -1029,9 +1030,10 @@ export async function renderBoardTui(
 					hasOutline: selected && hasRelations(selected, outline),
 					hasRepoSwitcher: Boolean(options?.superprojectSwitcher),
 					hasStats: Boolean(options?.onStatisticsPress),
+					waitingCount: currentTasks.filter(needsFeedback).length,
+					isWaitingFilterOn: sharedFilters.needsFeedback,
 				});
-				const label = sharedFilters.needsFeedback ? "Needs feedback" : "Filtered";
-				setFooterContent(hasActiveSharedFilters() ? ` {yellow-fg}${label}{/} |${base}` : base);
+				setFooterContent(hasActiveSharedFilters() ? ` {yellow-fg}Filtered{/} |${base}` : base);
 			}
 			syncBoardAreaLayout();
 		};

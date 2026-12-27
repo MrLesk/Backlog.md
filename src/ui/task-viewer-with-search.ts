@@ -37,6 +37,7 @@ import { formatPriorityLabel, getPriorityOptions, normalizePriorityValue } from 
 import { formatReadinessBlockers } from "../utils/readiness.ts";
 import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
 import { formatVacatedIdCleanupMessage } from "../utils/task-links.ts";
+import { needsFeedback } from "../utils/task-questions.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
 import { sectionTasks, sortTasks } from "../utils/task-sorting.ts";
 import { createTaskHierarchy } from "../utils/task-subtasks.ts";
@@ -828,19 +829,20 @@ export async function viewTaskEnhanced(
 		filteredTasks = listRows();
 		formatRow = taskRowFormatter();
 		renderFilteredRows();
+		updateHelpBar();
 	}
 
 	function renderFilteredRows() {
 		// Update the task list label
 		if (taskListPane.setLabel) {
 			taskListPane.setLabel(
-				`\u00A0${needsFeedbackFilter ? "Needs feedback" : "Tasks"} (${filteredTasks.length})\u00A0`,
+				`\u00A0${needsFeedbackFilter ? "Waiting for you" : "Tasks"} (${filteredTasks.length})\u00A0`,
 			);
 		}
 
 		if (filteredTasks.length === 0) {
 			replaceTaskList();
-			const activeFilters: string[] = needsFeedbackFilter ? ["Needs feedback"] : [];
+			const activeFilters: string[] = needsFeedbackFilter ? ["Waiting for you"] : [];
 			const trimmedQuery = searchQuery.trim();
 			if (trimmedQuery) {
 				activeFilters.push(`Search: {cyan-fg}${trimmedQuery}{/}`);
@@ -1289,6 +1291,8 @@ export async function viewTaskEnhanced(
 			content = getTaskListFooterContent({
 				hasSelection,
 				hasRepoSwitcher: Boolean(options.superprojectSwitcher),
+				waitingCount: allTasks.filter(needsFeedback).length,
+				isWaitingFilterOn: needsFeedbackFilter,
 			});
 		}
 

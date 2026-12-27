@@ -1,5 +1,5 @@
 import { stripBlessedTags, visibleWidth } from "neo-neo-bblessed";
-import { type BacklogTuiTheme, tuiFg } from "./theme.ts";
+import { type BacklogTuiTheme, getTuiTheme, tuiFg, tuiPill } from "./theme.ts";
 
 /**
  * Footer shortcut hints for the terminal tabs.
@@ -11,6 +11,21 @@ import { type BacklogTuiTheme, tuiFg } from "./theme.ts";
 interface TaskFooterOptions {
 	hasRepoSwitcher: boolean;
 	hasSelection: boolean;
+	/** The number of tasks with open questions, whatever the filters show. */
+	waitingCount: number;
+	isWaitingFilterOn: boolean;
+}
+
+/**
+ * The hint of the U key, which shows only the tasks with open questions. It is a pill while this filter is on. When no
+ * task waits and the filter is off, the key has nothing to show and the hint is empty.
+ */
+export function formatWaitingHint(waitingCount: number, isWaitingFilterOn: boolean): string {
+	if (waitingCount === 0 && !isWaitingFilterOn) return "";
+	const theme = getTuiTheme();
+	const label = `${waitingCount} waiting for you`;
+	if (isWaitingFilterOn) return tuiPill(`[U]${label}`, true, theme);
+	return tuiFg("[U]", theme.accentText) + tuiFg(label, theme.waiting, { bold: true });
 }
 
 export function getBoardFooterContent(
@@ -22,8 +37,10 @@ export function getBoardFooterContent(
 	const taskActions = options.hasSelection
 		? " | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit | {cyan-fg}[M]{/}Move | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank"
 		: "";
+	const waitingHint = formatWaitingHint(options.waitingCount, options.isWaitingFilterOn);
+	const waiting = waitingHint ? ` | ${waitingHint}` : "";
 	const laneActions = options.hasLaneLine ? " | {cyan-fg}[Enter]{/}Open/Fold" : "";
-	return ` {cyan-fg}[Tab]{/}View${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[G]{/}Lanes | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav${taskActions}${laneActions}${outline} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+	return ` {cyan-fg}[Tab]{/}View${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[G]{/}Lanes | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F]{/}Filter${waiting} | {cyan-fg}[←→/↑↓]{/}Nav${taskActions}${laneActions}${outline} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 export function getTaskListFooterContent(options: TaskFooterOptions): string {
@@ -31,7 +48,9 @@ export function getTaskListFooterContent(options: TaskFooterOptions): string {
 	const taskActions = options.hasSelection
 		? " | {cyan-fg}[W]{/}Questions | {cyan-fg}[↑↓]{/}Nav | {cyan-fg}[E]{/}Edit | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank"
 		: " | {cyan-fg}[N]{/}New";
-	return ` {cyan-fg}[Tab]{/}View${repoPart} | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter | {cyan-fg}[U]{/}Needs feedback${taskActions} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+	const waitingHint = formatWaitingHint(options.waitingCount, options.isWaitingFilterOn);
+	const waiting = waitingHint ? ` | ${waitingHint}` : "";
+	return ` {cyan-fg}[Tab]{/}View${repoPart} | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter${waiting}${taskActions} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 /**
