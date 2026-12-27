@@ -14,7 +14,7 @@ import { type TaskDetail, taskDependencyGraph } from "../../core/task-detail";
 import { getTaskCapabilities, isDraftTaskRecord } from "../../core/task-lifecycle";
 import { commentInputError } from "../../utils/task-comment";
 import { isExpandedCombobox } from "./Modal";
-import { ApiError, type BrowserTaskDetail, isCompletionConflict, isTaskChangedError, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { ApiError, type BrowserTaskDetail, isCompletionConflict, isRecordChangedError, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
 import { useTheme } from "../contexts/ThemeContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -51,10 +51,10 @@ interface Props extends TaskPropertyOptions {
   onTogglePresentation?: () => void;
   sourceTaskId?: string;
   active?: boolean;
-  task?: Task | BrowserTaskDetail; // Absent while creating a task or a draft
+  task?: BrowserTaskDetail; // Absent while creating a task or a draft
   onClose: () => void;
   onSaved?: () => Promise<void> | void; // refresh callback
-  onTaskUpdated?: (task: Task) => void; // Acknowledges a write before older parent reads can arrive
+  onTaskUpdated?: (task: BrowserTaskDetail) => void; // Acknowledges a write before older parent reads can arrive
   onSubmit?: (taskData: Partial<Task>) => Promise<void>; // For creating new tasks
   onArchive?: () => Promise<void> | void; // For archiving tasks
   onDependencyCleanup?: ReportDependencyCleanup; // Reports changed and skipped links
@@ -306,7 +306,7 @@ export default function TaskDetails({
     setError(null);
   }, []);
 
-  const persistTaskUpdates = async (updates: TaskUpdatePayload): Promise<Task> => {
+  const persistTaskUpdates = async (updates: TaskUpdatePayload): Promise<BrowserTaskDetail> => {
     if (!task) throw new Error("No task is open for editing.");
     const identity = recordIdentityRef.current;
     const session = editSessionRef.current;
@@ -350,7 +350,7 @@ export default function TaskDetails({
     try {
       return await result;
     } catch (error) {
-      if (recordIdentityRef.current === identity && editSessionRef.current === session && isTaskChangedError(error)) setNewVersionAvailable(true);
+      if (recordIdentityRef.current === identity && editSessionRef.current === session && isRecordChangedError(error)) setNewVersionAvailable(true);
       throw error;
     } finally {
       setPendingUpdates(current => current.identity === owner ? { identity: owner, count: current.count - 1 } : current);
@@ -425,19 +425,11 @@ export default function TaskDetails({
 
   useEffect(() => {
     if (isCreateMode || mode !== "edit" || saving || hasPendingUpdates) return;
-    const previous = formBaselineRef.current;
-    if (!previous) return;
-    const next = buildTaskDetailsFormState({ task, isCreateMode, isDraftMode, availableStatuses,
-      defaultDefinitionOfDone, createModeAssignee });
-    const incoming = task?.revision ?? JSON.stringify(next);
+    const incoming = task?.revision;
     if (lastIncomingVersionRef.current === incoming) return;
     lastIncomingVersionRef.current = incoming;
-    const changed = task?.revision !== undefined && formRevisionRef.current !== undefined
-      ? task.revision !== formRevisionRef.current
-      : !areJsonEqual(previous, next);
-    if (changed) setNewVersionAvailable(true);
-  }, [task, mode, isCreateMode, saving, hasPendingUpdates, isDraftMode, availableStatuses,
-    defaultDefinitionOfDone, createModeAssignee]);
+    if (incoming !== formRevisionRef.current) setNewVersionAvailable(true);
+  }, [task, mode, isCreateMode, saving, hasPendingUpdates]);
 
   // The first record sets the form up. Every later one is the same task read again, by a live update or after a write
   // of this view, which the form follows; while creating, it is the empty form with refreshed defaults. App gives every
@@ -515,7 +507,7 @@ export default function TaskDetails({
     }
 
     resetForm(nextFormState, task?.revision);
-    lastIncomingVersionRef.current = task?.revision ?? JSON.stringify(nextFormState);
+    lastIncomingVersionRef.current = task?.revision;
     setCommentBody("");
     setCommentAuthor("");
     setMode(isCreateMode ? "edit" : "preview");
@@ -733,8 +725,7 @@ export default function TaskDetails({
         task: latest, isCreateMode: false, isDraftMode, availableStatuses,
         defaultDefinitionOfDone, createModeAssignee,
       });
-      const fetchedVersion = latest.revision ?? JSON.stringify(next);
-      if (lastIncomingVersionRef.current !== incomingAtStart && lastIncomingVersionRef.current !== fetchedVersion) {
+      if (lastIncomingVersionRef.current !== incomingAtStart && lastIncomingVersionRef.current !== latest.revision) {
         setNewVersionAvailable(true);
         return;
       }
@@ -846,7 +837,7 @@ export default function TaskDetails({
       }
     } catch (err) {
       if (!isCurrent()) return;
-      if (isTaskChangedError(err)) {
+      if (isRecordChangedError(err)) {
         setNewVersionAvailable(true);
         return;
       }

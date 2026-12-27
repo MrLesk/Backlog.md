@@ -98,7 +98,8 @@ export interface WorkflowHistoryEntry {
 }
 
 export interface RecordSource {
-	revision?: string;
+	/** The hash of the file at `path`, as {@link Task.fileRevision}. */
+	fileRevision?: string;
 	branch: string;
 	commit?: string;
 	worktree?: string;
@@ -167,8 +168,12 @@ export interface Task {
 	branch?: string;
 	ordinal?: number;
 	filePath?: string;
-	/** Revision of the file read or written; conditional edits use it, and Markdown never stores it. */
-	revision?: string;
+	/**
+	 * The hash of the one file that this task was read from or saved to. It protects that file between a read and a write.
+	 * It says nothing about a task that is shown with values of several branches. The revision that people and agents pass
+	 * to an edit is `TaskDetail.revision`.
+	 */
+	fileRevision?: string;
 	// Metadata fields
 	lastModified?: Date;
 	source?: "local" | "remote" | "archived" | "local-branch";
@@ -250,6 +255,7 @@ export interface TaskUpdateInput {
 	author?: string;
 	force?: boolean;
 	takeOver?: string;
+	/** `TaskDetail.revision` as the caller read it. The edit is refused when the shown task has another one by now. */
 	expectedRevision?: string;
 	title?: string;
 	dueDate?: string | null;
@@ -354,7 +360,10 @@ export interface PendingPromotion {
 }
 
 export interface Decision {
-	/** Revision of the file read or written; conditional edits use it, and Markdown never stores it. */
+	/**
+	 * The hash of the file that this decision was read from or saved to. A decision is always shown from one file, so
+	 * this is also the revision that people and agents pass to an edit. A task needs two values, see `Task.fileRevision`.
+	 */
 	revision?: string;
 	recordSource?: RecordSource;
 	/** Shared with the answered question when its project decision is published. */
@@ -432,7 +441,10 @@ export type MarkdownDocumentFile = DocumentFields & { kind: "file"; id: ""; path
 export type Document = ManagedDocument | MarkdownDocumentFile;
 
 interface DocumentFields {
-	/** Revision of the file read or written; conditional edits use it, and Markdown never stores it. */
+	/**
+	 * The hash of the file that this document was read from or saved to. A document is always shown from one file, so
+	 * this is also the revision that people and agents pass to an edit. A task needs two values, see `Task.fileRevision`.
+	 */
 	revision?: string;
 	recordSource?: RecordSource;
 	/** Excluded files still own their IDs on disk. */

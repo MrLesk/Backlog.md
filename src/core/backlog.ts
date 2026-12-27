@@ -110,6 +110,7 @@ import {
 	projectReference,
 	splitProjectReference,
 } from "../utils/record-reference.ts";
+import { assertRevision, RecordChangedError } from "../utils/revision.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
 import {
 	getCanonicalStatus as resolveCanonicalStatus,
@@ -144,7 +145,6 @@ import {
 	normalizeTaskIdentity,
 	taskIdsEqual,
 } from "../utils/task-path.ts";
-import { assertTaskRevision, TaskChangedError } from "../utils/task-revision.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
 import { sortByOrdinal } from "../utils/task-sorting.ts";
 import { attachSubtaskSummaries, findDirectSubtasks } from "../utils/task-subtasks.ts";
@@ -206,6 +206,7 @@ import {
 	recordFieldChanges,
 	sameField,
 	TaskAssignmentConflict,
+	taskRevision,
 } from "./task-fields.ts";
 import { TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
 import {
@@ -254,10 +255,10 @@ interface TaskCorpusLoadOptions {
 interface TaskForEdit {
 	/** The version in this checkout, which the edit changes. */
 	original: Task;
-	/** The version that the edit is checked against. It is the one the user sees, with one exception: for an assignment
-	 * with branch checks off, it also has the holder from another branch. */
+	/** The version that the edit is checked against. It is the one the user sees, with one exception: for an assignment,
+	 * it also has the holder from a branch that the project settings hide. */
 	visible: Task;
-	/** Returns the saved task as the user sees it. With branch checks off, it knows only this checkout. */
+	/** Returns the saved task as the user sees it. It knows only the branches that the project settings show. */
 	visibleIndex?: TaskIdentityIndex;
 	/** Enough to validate the dependencies that the edit names, but it can miss tasks of other branches. */
 	snapshot: TaskCorpusSnapshot;
@@ -765,14 +766,6 @@ export class ContentRecordArchivedError extends RecordRefusedError {
 			`${words.sentenceStart} ${id} is archived. Archived ${words.plural} are read-only. Restore it first: ${words.cliCommand} restore ${id}`,
 		);
 		this.name = "ContentRecordArchivedError";
-	}
-}
-
-/** The file changed after the caller read it. Saving the caller's edits could remove the newer text. */
-export class ContentRecordChangedError extends RecordRefusedError {
-	constructor(kind: ContentRecordKind, id: string) {
-		super(`${CONTENT_RECORD_WORDS[kind].sentenceStart} ${id} has changed since it was read. Nothing was saved.`);
-		this.name = "ContentRecordChangedError";
 	}
 }
 
@@ -1914,7 +1907,7 @@ export class Core {
 			const path = this.fs.contentRecordFilePath("decision", decision);
 			const original = await readFile(path, "utf8");
 			const updated = serializeDecision({ ...decision, updatedDate }, original);
-			await this.fs.writeRecordIfUnchanged(path, original, updated, decision.id);
+			await this.fs.writeRecordIfUnchanged(path, original, updated, `Decision ${decision.id}`);
 			saved(decision.id, path);
 		}
 		return filePaths;
@@ -2173,7 +2166,7 @@ export class Core {
 		if (target.status === "archived") {
 			if (operation === "active") throw new TaskArchivedError(target.taskId);
 			const task = snapshot.archivedTasks.find((row) => taskIdsEqual(row.id, target.taskId));
-			if (!task) throw new TaskChangedError(taskId);
+			if (!task) throw new RecordChangedError(`Task ${taskId}`);
 			return { ...task, source: "archived" };
 		}
 		if (target.status === "found") {
@@ -2854,11 +2847,11 @@ export class Core {
 	async updateTask(task: Task, autoCommit?: boolean): Promise<string> {
 		return this.fs.withTaskLock(task, async () => {
 			const original = await this.loadWorkingCopyTask(task.id, true);
-			if (!original || original.filePath !== task.filePath) throw new TaskChangedError(task.id);
-			assertTaskRevision(original, task.revision);
+			if (!original || original.filePath !== task.filePath) throw new RecordChangedError(`Task ${task.id}`);
+			assertRevision(`Task ${task.id}`, original.fileRevision, task.fileRevision);
 			if (!sameField(task, original, "assignee"))
 				throw new RecordRefusedError("Use task edit to change an assignment.");
-			return this.saveLockedTask(task, autoCommit, { original });
+			return (await this.saveLockedTask(task, autoCommit, { original })).filePath;
 		});
 	}
 
@@ -2908,12 +2901,13 @@ export class Core {
 		return bases;
 	}
 
+	/** `saved` is the task as a read of its new file gives it. After the save, use it in place of `task`. */
 	private async saveLockedTask(
 		task: Task,
 		autoCommit: boolean | undefined,
 		edit: { original: Task; visible?: Task; input?: TaskUpdateInput },
 		bases?: Map<Task, Task>,
-	): Promise<string> {
+	): Promise<{ filePath: string; saved: Task }> {
 		normalizeAssignee(task);
 		const originals = bases ?? (await this.taskWriteBases([edit.original]));
 		const originalTask = originals.get(edit.original) ?? edit.original;
@@ -2940,6 +2934,8 @@ export class Core {
 
 		const previousPath = task.filePath;
 		const filePath = await this.fs.saveTask(task);
+		// `task` still has the old `rawContent`, and the file can store a value in another form, such as trimmed text.
+		const saved = taskWithDetails(await this.fs.readActiveTaskFile(filePath));
 		if (await this.shouldAutoCommit(autoCommit)) {
 			if (previousPath && previousPath !== filePath) {
 				try {
@@ -2959,7 +2955,7 @@ export class Core {
 
 		if (callback) await this.executeStatusChangeCallback(callback);
 
-		return filePath;
+		return { filePath, saved };
 	}
 
 	/** Called inside the graph lock after the caller has refreshed remote refs. */
@@ -2967,6 +2963,10 @@ export class Core {
 		return this.loadTasksWithStableBranchSnapshot({ forMutation: true, verifyDependencies: true, scan });
 	}
 
+	/**
+	 * Applies the fields of an edit to `task`. It does not check `expectedRevision`: the caller must do that first, under
+	 * the lock, with `loadTaskForEdit` for a task or `assertRevision` for a draft.
+	 */
 	private async applyTaskUpdateInput(
 		task: Task,
 		requested: TaskUpdateInput,
@@ -2974,7 +2974,6 @@ export class Core {
 		{ snapshot, visible = task }: { snapshot?: TaskCorpusSnapshot; visible?: Task } = {},
 	): Promise<{ input: TaskUpdateInput; mutated: boolean }> {
 		const input = withLabelEdits(requested, visible);
-		assertTaskRevision(task, input.expectedRevision);
 		assertSectionInputsSafe(input);
 		if (
 			input.acceptanceCriteria !== undefined ||
@@ -3498,7 +3497,7 @@ export class Core {
 			resolution.task.filePath !== task.filePath ||
 			!taskIdsEqual(task.id, resolution.task.id)
 		)
-			throw new TaskChangedError(task.id);
+			throw new RecordChangedError(`Task ${task.id}`);
 		const read = index.resolveSummary(task.id);
 		// With no competing fields the local task already has exactly these details.
 		const visible = read.status === "found" && read.task.fieldSources ? taskWithDetails(read.task) : resolution.task;
@@ -3507,9 +3506,10 @@ export class Core {
 
 	/**
 	 * Read the task of an edit again, under its lock. `scan` holds the files of this checkout, read under the same lock.
+	 * Refuses the edit when the caller's `expectedRevision` is not the one of the task that the user sees now.
 	 *
-	 * With branch checks off, the user sees only this checkout. Other local branches then answer just two
-	 * questions: who holds a task that the edit assigns, and does a new dependency close a cycle.
+	 * The project settings can hide branches: branch checks can be off, or have an age limit. Hidden branches then answer
+	 * just two questions: who holds a task that the edit assigns, and does a new dependency close a cycle.
 	 */
 	private async loadTaskForEdit(
 		task: Task,
@@ -3517,8 +3517,10 @@ export class Core {
 		scan: TaskScan,
 		requestedId?: string,
 	): Promise<TaskForEdit> {
-		// `snapshot.config` has branch checks switched on when it verifies something. Read the project's own setting.
-		const branchChecksOff = (await this.fs.loadConfig())?.checkActiveBranches === false;
+		// `snapshot.config` has other branch settings when it verifies something. Read the project's own settings.
+		const { checkActiveBranches, activeBranchDays } = this.getActiveBranchSettings(await this.fs.loadConfig());
+		const branchChecksOff = !checkActiveBranches;
+		const hidesBranches = branchChecksOff || activeBranchDays > 0;
 		const assigns = input.assignee !== undefined;
 		// `task` was selected before the lock, so its dependencies can be older than the ones in the locked file.
 		const locked = scan.workingCopy.activeTasks.find((row) => row.filePath === task.filePath);
@@ -3531,20 +3533,18 @@ export class Core {
 			verifyDependencies,
 			limitBranchesToTask: branchChecksOff && needsOnlyCopies ? task.id : undefined,
 		});
-		const visibleIndex = branchChecksOff
-			? await this.buildTaskIdentityIndex(snapshot.activeTasks, snapshot.archivedTasks, [], null)
-			: snapshot.identityIndex;
-		const target = {
-			...this.editTarget(visibleIndex, task, requestedId),
-			visibleIndex,
-			snapshot,
-		};
-		// With branch checks on, `visible` already has the holder on any branch.
-		if (!branchChecksOff || !assigns) return target;
-		const resolution = snapshot.identityIndex?.resolveHolder(target.visible);
+		const { identityIndex: visibleIndex } =
+			hidesBranches && (assigns || verifyDependencies)
+				? await this.loadTasksWithStableBranchSnapshot({ scan, forMutation: true })
+				: snapshot;
+		const shown = this.editTarget(visibleIndex, task, requestedId);
+		assertRevision(`Task ${task.id}`, taskRevision(shown.visible), input.expectedRevision);
+		// When no branch is hidden, the shown task already has the holder.
+		if (!assigns || !hidesBranches) return { ...shown, visibleIndex, snapshot };
+		const resolution = snapshot.identityIndex?.resolveHolder(shown.visible);
 		if (resolution?.status === "ambiguous") throw new AmbiguousTaskIdError(task.id, resolution.candidates);
-		if (resolution?.status !== "found") throw new TaskChangedError(task.id);
-		return { ...target, visible: resolution.task };
+		if (resolution?.status !== "found") throw new RecordChangedError(`Task ${task.id}`);
+		return { original: shown.original, visible: resolution.task, visibleIndex, snapshot };
 	}
 
 	async updateTaskFromInput(
@@ -3597,8 +3597,8 @@ export class Core {
 				}
 				if (!mutated && !input.takeOver && !changesVisibleField(current, visible, effective)) return visible;
 				await verifyCheckout();
-				await this.saveLockedTask(current, autoCommit, { original, visible, input: effective });
-				return this.publishSavedTask(current, visibleIndex);
+				const { saved } = await this.saveLockedTask(current, autoCommit, { original, visible, input: effective });
+				return this.publishSavedTask(saved, visibleIndex);
 			});
 		const run = () => (shared ? this.fs.withSharedTaskLocks([task.id], edit) : edit(this.fs.backlogDir));
 		return {
@@ -3644,6 +3644,7 @@ export class Core {
 		const edit = () =>
 			this.fs.withDraftLock(reference, async () => {
 				const current = await this.fs.draftReferenceFromPath(reference.filePath);
+				assertRevision(`Draft ${reference.canonicalId}`, taskRevision(current.task), input.expectedRevision);
 				// Bind the mutated record to the selected file's own identity: a padded filename whose
 				// frontmatter carries an unpadded id must keep converging onto that one file instead of
 				// minting a second spelling of the same numeric id.
@@ -3706,7 +3707,7 @@ export class Core {
 			const wantsDraft = requestedStatus?.toLowerCase() === "draft";
 			if (requestedStatus && !wantsDraft) {
 				const promoted = await this.promoteDraftFile(resolvedDraft, autoCommit, { edits: input, force: input.force });
-				if (!promoted) throw new TaskChangedError(resolvedDraft.canonicalId);
+				if (!promoted) throw new RecordChangedError(`Draft ${resolvedDraft.canonicalId}`);
 				return promoted;
 			}
 			return {
@@ -3734,6 +3735,7 @@ export class Core {
 			if (!draft) return null;
 			draft.id = reference.canonicalId;
 			if (edits) {
+				assertRevision(`Draft ${draft.id}`, taskRevision(draft), edits.expectedRevision);
 				await this.applyTaskUpdateInput(draft, { ...edits, status: undefined }, async () => "Draft");
 			}
 			const config = await this.fs.loadConfig();
@@ -3926,8 +3928,8 @@ export class Core {
 				const paths: string[] = [];
 				const write = async () => {
 					for (const edit of edits) {
-						const filePath = await this.saveLockedTask(edit.fresh, false, edit, bases);
-						Object.assign(edit.row, this.publishSavedTask(edit.fresh, identityIndex));
+						const { filePath, saved } = await this.saveLockedTask(edit.fresh, false, edit, bases);
+						Object.assign(edit.row, this.publishSavedTask(saved, identityIndex));
 						if (commit) paths.push(...(await this.stageTaskEdit(filePath, edit.original.filePath)));
 					}
 				};
@@ -4430,7 +4432,7 @@ export class Core {
 				const current = await this.lifecycleTarget(taskId, "active", options, "locked", scan);
 				if (!current?.filePath) return null;
 				if (!taskIdsEqual(task.id, current.id) || current.filePath !== task.filePath)
-					throw new TaskChangedError(task.id);
+					throw new RecordChangedError(`Task ${task.id}`);
 				const destination = await this.archiveTaskFile(current, current.filePath, statuses, autoCommit);
 				return { id: current.id, destination };
 			}),
@@ -5238,9 +5240,7 @@ export class Core {
 			const existing = this.selectDecision(library, decisionId, "edit");
 			if (!existing) throw new DecisionNotFoundError(decisionNotFoundMessage(decisionId));
 			if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
-			if (expectedRevision !== undefined && expectedRevision !== existing.revision) {
-				throw new ContentRecordChangedError("decision", existing.id);
-			}
+			assertRevision(`Decision ${existing.id}`, existing.revision, expectedRevision);
 			const fields = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined));
 			const updated: Decision = {
 				...existing,
@@ -5493,9 +5493,9 @@ export class Core {
 				}
 				const saveQuestion = async (updated: TaskQuestion) => {
 					const next = { ...task, questions: task.questions?.map((q) => (q.index === index ? updated : q)) };
-					const path = await this.saveLockedTask(next, false, { original: task });
-					Object.assign(task, next);
-					return path;
+					const { filePath, saved } = await this.saveLockedTask(next, false, { original: task });
+					Object.assign(task, saved);
+					return filePath;
 				};
 				const pending = question.pendingDecisionId ? await this.getStoredDecision(question.pendingDecisionId) : null;
 				const commit = await this.shouldAutoCommit(autoCommit);
@@ -5886,9 +5886,7 @@ export class Core {
 		rawInput: Omit<DocumentUpdateInput, "id" | "selectorKind">,
 		autoCommit?: boolean,
 	): Promise<Document> {
-		if (rawInput.expectedRevision !== undefined && rawInput.expectedRevision !== existingDoc.revision) {
-			throw new ContentRecordChangedError("document", documentKey(existingDoc));
-		}
+		assertRevision(`Document ${documentKey(existingDoc)}`, existingDoc.revision, rawInput.expectedRevision);
 		const input = normalizeValidatedDocumentUpdateChanges(rawInput);
 
 		if (existingDoc.kind === "file") {
@@ -6339,7 +6337,7 @@ export class Core {
 				const stamped = upsertTaskUpdatedDate(after, formatUtcTimestamp());
 				saved = await this.fs.withDraftLock({ filePath, canonicalId: draft.canonicalId }, async () => {
 					await verifyCheckout();
-					await this.fs.writeRecordIfUnchanged(filePath, before, stamped, draft.canonicalId);
+					await this.fs.writeRecordIfUnchanged(filePath, before, stamped, `Draft ${draft.canonicalId}`);
 					return { ...draft.task, ...parseTask(stamped), filePath };
 				});
 			} else {
@@ -6368,7 +6366,7 @@ export class Core {
 									input,
 									scan,
 								);
-								assertTaskRevision(original, previous.revision);
+								assertRevision(`Task ${next.id}`, original.fileRevision, previous.fileRevision);
 								checkAssignment(project, visible, input);
 								if (input.status !== undefined) {
 									this.checkTaskCompletion(
@@ -6389,7 +6387,7 @@ export class Core {
 								);
 								const updated = { ...normalizeTaskIdentity(parseTask(stamped)), filePath };
 								await verifyCheckout();
-								await this.fs.writeRecordIfUnchanged(filePath, before, stamped, next.id);
+								await this.fs.writeRecordIfUnchanged(filePath, before, stamped, `Task ${next.id}`);
 								return this.publishSavedTask(updated, visibleIndex);
 							}),
 						);

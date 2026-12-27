@@ -12,8 +12,14 @@ function formatReferencedByLine(referencedBy: RecordBacklinks): string | null {
 	return items.length > 0 ? `Referenced by: ${items.join(", ")}` : null;
 }
 
-/** Human-readable decision metadata followed by its full Markdown body. */
-export function formatDecisionPlainText(input: Decision | DecisionDetail): string {
+/**
+ * Human-readable decision metadata followed by its full Markdown body. `showRevision` is for the view command: its
+ * reader can pass the revision to an edit. The terminal UI does not need it.
+ */
+export function formatDecisionPlainText(
+	input: Decision | DecisionDetail,
+	options: { showRevision?: boolean } = {},
+): string {
 	const isDetail = "capabilities" in input && "decision" in input;
 	const decision = isDetail ? input.decision : input;
 	const lines = [
@@ -21,6 +27,7 @@ export function formatDecisionPlainText(input: Decision | DecisionDetail): strin
 		...(decision.archived ? ["Archived — read-only. Restore before editing."] : []),
 		`Date: ${formatUtcDateForPlainText(decision.date)}`,
 		`Status: ${decision.status}`,
+		...(options.showRevision ? [`Revision: ${decision.revision}`] : []),
 	];
 	if (decision.sourceQuestion) {
 		const { taskId, index } = decision.sourceQuestion;

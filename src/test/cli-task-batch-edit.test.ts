@@ -100,7 +100,7 @@ describe("task edit with several task IDs", () => {
 		}
 	});
 
-	it("prints one outcome line per task with --plain", async () => {
+	it("prints the outcome and the new revision of each task with --plain", async () => {
 		const result = await $`bun ${CLI_PATH} task edit task-1 task-2 -s Done --plain`.cwd(TEST_DIR).nothrow().quiet();
 
 		expect(result.exitCode).toBe(0);
@@ -109,9 +109,12 @@ describe("task edit with several task IDs", () => {
 			.split("\n")
 			.map((line) => line.trim())
 			.filter((line) => line.length > 0);
-		expect(lines).toHaveLength(2);
-		expect(lines[0]).toContain("TASK-1");
-		expect(lines[1]).toContain("TASK-2");
+		expect(lines).toEqual([
+			"Updated task TASK-1",
+			expect.stringContaining("Revision: "),
+			"Updated task TASK-2",
+			expect.stringContaining("Revision: "),
+		]);
 	});
 
 	it("keeps the single-ID output unchanged", async () => {
@@ -134,6 +137,18 @@ describe("task edit with several task IDs", () => {
 		for (const id of ["task-1", "task-2", "task-3"]) {
 			expect((await core.filesystem.loadTask(id))?.status).toBe("To Do");
 		}
+	});
+
+	it("refuses one --revision for several tasks", async () => {
+		const result = await $`bun ${CLI_PATH} task edit task-1 task-2 -s Done --revision 3f9a1c4b2d5e`
+			.cwd(TEST_DIR)
+			.nothrow()
+			.quiet();
+
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr.toString()).toContain("--revision requires one task");
+		const core = new Core(TEST_DIR);
+		for (const id of ["task-1", "task-2"]) expect((await core.filesystem.loadTask(id))?.status).toBe("To Do");
 	});
 
 	it("treats --plain alone as an output choice, not a change to apply to the batch", async () => {

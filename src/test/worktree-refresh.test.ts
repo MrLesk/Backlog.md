@@ -4,9 +4,10 @@ import { dirname, join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { loadTaskDetail, loadTaskListItems } from "../core/task-detail.ts";
-import { TaskAssignmentConflict } from "../core/task-fields.ts";
+import { TaskAssignmentConflict, taskRevision } from "../core/task-fields.ts";
 import { readProjectTaskList } from "../core/workspace.ts";
 import type { Task } from "../types/index.ts";
+import { RecordChangedError } from "../utils/revision.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup, waitUntil } from "./test-utils.ts";
 
 let TEST_DIR: string;
@@ -624,7 +625,12 @@ describe("worktree task refresh", () => {
 		const saves = duringSiblingScans(main, async (scan) => {
 			lastSaved = `Save ${scan}`;
 			const text = await readFile(file, "utf8");
-			await sibling.fs.writeRecordIfUnchanged(file, text, text.replace(/^title: .*$/m, `title: ${lastSaved}`), "1");
+			await sibling.fs.writeRecordIfUnchanged(
+				file,
+				text,
+				text.replace(/^title: .*$/m, `title: ${lastSaved}`),
+				"Task TASK-1",
+			);
 		});
 		expect(await list()).toContainEqual(expect.stringMatching(/^Save \d+$/));
 		saves.mockRestore();
@@ -749,6 +755,79 @@ describe("worktree task refresh", () => {
 		await expect(take(mainCore, "@third", revision)).rejects.toThrow("@second");
 		expect((await featureCore.getTask("1"))?.assignee).toEqual(["@second"]);
 		await expect(loser.updateTaskFromInput("1", { assignee: [] }, false)).rejects.toThrow("--take-over");
+	});
+
+	/** The revision of the task as a view in this checkout prints it. */
+	async function shownRevision(core: Core, id = "1") {
+		const task = await core.getTask(id);
+		if (!task) throw new Error("Missing task");
+		return (await loadTaskDetail(core, task)).revision;
+	}
+
+	it("refuses an edit when another checkout changed the status after the read, but not when a card moved", async () => {
+		const { main, sibling } = await setupPair();
+		const read = await shownRevision(main);
+		await sibling.updateTaskFromInput("1", { ordinal: 5000 }, false);
+		expect(await shownRevision(main)).toBe(read);
+		await main.updateTaskFromInput("1", { implementationPlan: "First plan", expectedRevision: read }, false);
+
+		const outdated = await shownRevision(main);
+		await sibling.updateTaskFromInput("1", { status: "In Progress" }, false);
+		const lateEdit = { implementationPlan: "Late plan", expectedRevision: outdated };
+		await expect(main.updateTaskFromInput("1", lateEdit, false)).rejects.toThrow(RecordChangedError);
+		const lateDemotion = { ...lateEdit, status: "Draft" };
+		await expect(main.editTaskOrDraft("TASK-1", lateDemotion, false)).rejects.toThrow(RecordChangedError);
+		expect(await main.fs.loadTask("1")).toMatchObject({ implementationPlan: "First plan", status: "To Do" });
+	});
+
+	it("accepts the shown revision for a status while another checkout has the newest text", async () => {
+		const { main, sibling } = await setupPair();
+		await sibling.updateTaskFromInput("1", { description: "Newest text" }, false);
+		const saved = await main.updateTaskFromInput(
+			"1",
+			{ status: "Done", expectedRevision: await shownRevision(main) },
+			false,
+		);
+		expect(saved).toMatchObject({ status: "Done", description: "Newest text" });
+		expect(taskRevision(saved)).toBe(await shownRevision(main));
+		// The revision is right, but this checkout has older text. The refusal says where to edit it.
+		const textEdit = { description: "Other text", expectedRevision: await shownRevision(main) };
+		await expect(main.updateTaskFromInput("1", textEdit, false)).rejects.toThrow('branch "secondary"');
+	});
+
+	it.each([
+		["branch checks are off", { checkActiveBranches: false }],
+		["the branch is older than the age limit", { checkActiveBranches: true, activeBranchDays: 1 }],
+	])("uses the revision of the shown task when an edit also reads hidden branches because %s", async (_, settings) => {
+		const { main, sibling } = await setupPair();
+		const config = await main.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await main.fs.saveConfig({ ...config, ...settings });
+		await $`git switch -c claims`.cwd(WORKTREE_DIR).quiet();
+		await sibling.updateTaskFromInput("1", { assignee: ["@owner"] }, false);
+		await sibling.updateTaskFromInput("2", { status: "In Progress", description: "Hidden text" }, false);
+		await $`git add backlog`.cwd(WORKTREE_DIR).quiet();
+		const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString();
+		await $`git commit -m claim`
+			.cwd(WORKTREE_DIR)
+			.env({ ...process.env, GIT_AUTHOR_DATE: lastWeek, GIT_COMMITTER_DATE: lastWeek })
+			.quiet();
+		await $`git switch secondary`.cwd(WORKTREE_DIR).quiet();
+
+		expect((await main.getTask("1"))?.assignee).toEqual([]);
+		const claim = (expectedRevision: string) =>
+			main.updateTaskFromInput("1", { assignee: ["@me"], expectedRevision }, false);
+		const read = await shownRevision(main);
+		await expect(claim(read)).rejects.toThrow(TaskAssignmentConflict);
+		await main.updateTaskFromInput("1", { labels: ["urgent"] }, false);
+		await expect(claim(read)).rejects.toThrow(RecordChangedError);
+
+		// Nobody holds task 2, so this edit changes nothing. It answers with the shown task, without the hidden text.
+		const unchanged = await main.updateTaskFromInput("2", { assignee: [] }, false);
+		expect(taskRevision(unchanged)).toBe(await shownRevision(main, "2"));
+		const dependent = { dependencies: ["TASK-1"], expectedRevision: taskRevision(unchanged) };
+		const saved = await main.updateTaskFromInput("2", dependent, false);
+		expect(taskRevision(saved)).toBe(await shownRevision(main, "2"));
 	});
 
 	it("protects claims on other branches and takes them over in this checkout's text when branch checks are off", async () => {

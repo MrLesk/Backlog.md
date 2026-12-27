@@ -25,7 +25,7 @@ import {
 import { decisionIdKey } from "../utils/decision-id.ts";
 import { documentIdKey, isDocumentFileSelector } from "../utils/document-id.ts";
 import { RecordRefusedError } from "../utils/entity-id.ts";
-import { getTaskRevision } from "../utils/task-revision.ts";
+import { getRevision } from "../utils/revision.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 import { creationSecond, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { normalizeLineEndings, recordHistory } from "./record-history.ts";
@@ -98,7 +98,7 @@ async function localLibrary(fs: FileSystem): Promise<LibraryRead> {
 }
 
 function libraryHistory(steps: RecordCommit[], paths: string[], locations: RecordLocations) {
-	const parsed = new Map<string, Pick<Version, "record" | "revision"> | undefined>();
+	const parsed = new Map<string, Pick<Version, "record" | "fileRevision"> | undefined>();
 	return recordHistory(
 		steps,
 		(file) => {
@@ -107,17 +107,17 @@ function libraryHistory(steps: RecordCommit[], paths: string[], locations: Recor
 			if (!parsed.has(key)) {
 				const record = parseFile(file, paths);
 				if (record) locations.add(keyOf(record), file.path);
-				parsed.set(key, record ? { record, revision: getTaskRevision(file.content) } : undefined);
+				parsed.set(key, record ? { record, fileRevision: getRevision(file.content) } : undefined);
 			}
 			return parsed.get(key);
 		},
 		(item) => keyOf(item.record),
 		(item, parents: Version[], time, origin): Version => {
 			const previous = parents[0];
-			const inherited = parents.find((parent) => parent.revision === item.revision);
+			const inherited = parents.find((parent) => parent.fileRevision === item.fileRevision);
 			return {
 				...item,
-				origin: origin ?? item.revision,
+				origin: origin ?? item.fileRevision,
 				edited: inherited?.edited ?? editTime(item.record, time, previous),
 			};
 		},
@@ -135,7 +135,7 @@ interface EditTime {
 interface Version {
 	record: RecordItem;
 	edited: EditTime;
-	revision: string;
+	fileRevision: string;
 	origin: string;
 }
 
@@ -153,12 +153,16 @@ function linkCreatedInSameSecond(candidates: Version[]): Version[] {
 // Even then the history of the edit tells us which text it replaced.
 function wasReplaced(item: Version, versions: Version[]): boolean {
 	return versions.some((other) => {
-		if (other.origin !== item.origin || other.revision === item.revision || other.edited.time !== item.edited.time)
+		if (
+			other.origin !== item.origin ||
+			other.fileRevision === item.fileRevision ||
+			other.edited.time !== item.edited.time
+		)
 			return false;
 		let current = other;
 		while (current.edited.recorded === item.edited.recorded && current.edited.previous) {
 			current = current.edited.previous;
-			if (current.revision === item.revision) return true;
+			if (current.fileRevision === item.fileRevision) return true;
 		}
 		return false;
 	});
@@ -167,11 +171,11 @@ function wasReplaced(item: Version, versions: Version[]): boolean {
 function compareVersions(a: Version, b: Version, versions: Version[]): number {
 	if (a.edited.time !== b.edited.time) return a.edited.time - b.edited.time;
 	if (a.edited.recorded !== b.edited.recorded) return a.edited.recorded - b.edited.recorded;
-	if (a.revision === b.revision) return 0;
+	if (a.fileRevision === b.fileRevision) return 0;
 	const aReplaced = wasReplaced(a, versions);
 	const bReplaced = wasReplaced(b, versions);
 	if (aReplaced !== bReplaced) return aReplaced ? -1 : 1;
-	return a.revision < b.revision ? 1 : -1;
+	return a.fileRevision < b.fileRevision ? 1 : -1;
 }
 
 function selectVersions(candidates: Version[]): RecordItem[] {
@@ -191,7 +195,7 @@ function selectVersions(candidates: Version[]): RecordItem[] {
 	// is then refused with the name of that branch. It would get this computer's time, lose against the newest copy and
 	// stay hidden. Tasks do not need this, because advanceFieldTime() dates their edits after the newest copy.
 	const winner = here && byOrigin.get(here.origin);
-	if (winner && winner.revision === here.revision && winner.edited.time <= Date.now()) {
+	if (winner && winner.fileRevision === here.fileRevision && winner.edited.time <= Date.now()) {
 		byOrigin.set(here.origin, here);
 	}
 	return [...byOrigin.values()].map((item) => item.record);
@@ -284,24 +288,31 @@ export class ContentReader {
 					if (wasPending) adopted.add(pending);
 					// A changed copy cannot reinstate a deleted file here.
 					if (base && !disk.has(id)) continue;
-					const revision = getTaskRevision(file.content);
+					const fileRevision = getRevision(file.content);
 					const record = {
 						...item,
-						recordSource: { branch: tip.name, path: file.path, commit: tip.commit, worktree: tip.worktree, revision },
+						recordSource: {
+							branch: tip.name,
+							path: file.path,
+							commit: tip.commit,
+							worktree: tip.worktree,
+							fileRevision,
+						},
 					};
 					this.sources.set(record, file.content);
 					const versions = groups.get(id) ?? [];
 					const initial = history(tip.commit, id);
 					const modified = file.mtime ?? tip.timestamp ?? 0;
-					const edited = initial?.revision === revision ? initial.edited : editTime(item, modified, initial, base);
+					const edited =
+						initial?.fileRevision === fileRevision ? initial.edited : editTime(item, modified, initial, base);
 
 					// Copies of one record have a shared origin. A second claim in
 					// the same checkout stays separate so lookup reports ambiguity.
-					let origin = initial?.origin ?? revision;
+					let origin = initial?.origin ?? fileRevision;
 					if (base) origin = "shared";
 					else if (wasPending) origin = pending;
 					if (claimed.has(id)) origin = `${tip.name}:${file.path}`;
-					versions.push({ record, edited, origin, revision });
+					versions.push({ record, edited, origin, fileRevision });
 					groups.set(id, versions);
 					claimed.add(id);
 				}
@@ -328,7 +339,7 @@ export class ContentReader {
 					const fallback = !initial && stored ? parseFile({ path, key: "", content: stored }, paths) : undefined;
 					const unchanged = stored !== undefined && normalizeLineEndings(stored) === normalizeLineEndings(raw);
 					// Git can write other line endings to disk than it stores. Compare an unchanged file by its stored text.
-					const revision = getTaskRevision(unchanged ? stored : raw);
+					const fileRevision = getRevision(unchanged ? stored : raw);
 					const edited = unchanged
 						? (initial?.edited ?? { time: 0, recorded: 0 })
 						: editTime(record, (await stat(file)).mtimeMs, initial, fallback);
@@ -337,12 +348,12 @@ export class ContentReader {
 					const matching = versions.find(
 						(version) =>
 							version.record.path === record.path &&
-							(version.revision === revision || version.origin === `document-path:${record.path}`),
+							(version.fileRevision === fileRevision || version.origin === `document-path:${record.path}`),
 					);
-					let origin = initial?.origin ?? revision;
+					let origin = initial?.origin ?? fileRevision;
 					if (versions.some((version) => version.origin === "shared")) origin = "shared";
 					if (matching) origin = matching.origin;
-					versions.unshift({ record, revision, edited, origin });
+					versions.unshift({ record, fileRevision, edited, origin });
 				}
 			}
 			for (const group of groups.values()) for (const item of selectVersions(group)) add(item);
@@ -373,8 +384,8 @@ export class ContentReader {
 				fs.readWorkingCopyTaskLists(),
 			]);
 			if (
-				source?.revision &&
-				source.revision !== getTaskRevision(await readFile(join(fs.rootDir, source.path), "utf8"))
+				source?.fileRevision &&
+				source.fileRevision !== getRevision(await readFile(join(fs.rootDir, source.path), "utf8"))
 			) {
 				throw new RecordRefusedError("The linked checkout changed. Reload this record to see its current links.");
 			}

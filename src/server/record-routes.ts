@@ -2,7 +2,6 @@ import { dirname, resolve } from "node:path";
 import { ASSET_MIME_TYPES } from "../core/assets.ts";
 import {
 	CONTENT_RECORD_WORDS,
-	ContentRecordChangedError,
 	type Core,
 	DecisionNotFoundError,
 	DocumentNotFoundError,
@@ -21,7 +20,8 @@ import type {
 import { isDocumentFileSelector } from "../utils/document-id.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { isWithin } from "../utils/path-within.ts";
-import { openInEditor, readMovedState } from "./record-responses.ts";
+import { RecordChangedError } from "../utils/revision.ts";
+import { openInEditor, readMovedState, recordChangedResponse } from "./record-responses.ts";
 
 const SERVED_ASSET_MIMES: Record<string, string> = {
 	...ASSET_MIME_TYPES,
@@ -322,9 +322,7 @@ export class BrowserRecords {
 			if (error instanceof SyntaxError) {
 				return Response.json({ error: "Invalid request payload" }, { status: 400 });
 			}
-			if (error instanceof ContentRecordChangedError) {
-				return Response.json({ error: error.message, code: "RECORD_CHANGED" }, { status: 409 });
-			}
+			if (error instanceof RecordChangedError) return recordChangedResponse(error);
 			if (isAmbiguousIdError(error) || isTaskLockError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
 			}
@@ -446,9 +444,7 @@ export class BrowserRecords {
 		if (error instanceof SyntaxError) {
 			return Response.json({ error: "Invalid JSON decision update" }, { status: 400 });
 		}
-		if (error instanceof ContentRecordChangedError) {
-			return Response.json({ error: error.message, code: "RECORD_CHANGED" }, { status: 409 });
-		}
+		if (error instanceof RecordChangedError) return recordChangedResponse(error);
 		if (isAmbiguousIdError(error) || isTaskLockError(error) || error instanceof AmbiguousDecisionSectionError) {
 			return Response.json({ error: error.message }, { status: 409 });
 		}

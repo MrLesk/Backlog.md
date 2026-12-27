@@ -10,8 +10,8 @@ import { watchConfigFile } from "../utils/config-watcher.ts";
 import { decisionIdKey } from "../utils/decision-id.ts";
 import { documentIdsEqual, documentStoreKey, isDocumentFileSelector } from "../utils/document-id.ts";
 import { isWithin } from "../utils/path-within.ts";
+import { getRevision } from "../utils/revision.ts";
 import { normalizeTaskId, taskIdsEqual } from "../utils/task-path.ts";
-import { getTaskRevision } from "../utils/task-revision.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 import { hasTaskChanged } from "../utils/task-watcher.ts";
@@ -1260,11 +1260,11 @@ export class ContentStore {
 					if (file) {
 						const path = join(directory, file);
 						const previous = this.archivedTasks.find((row) => row.filePath === path);
-						if (previous?.revision) {
-							const revision = await Bun.file(path)
+						if (previous?.fileRevision) {
+							const fileRevision = await Bun.file(path)
 								.text()
-								.then(getTaskRevision, () => null);
-							if (previous.revision === revision) return;
+								.then(getRevision, () => null);
+							if (previous.fileRevision === fileRevision) return;
 						}
 					}
 					await this.refreshTasksFromDisk(undefined, epoch);

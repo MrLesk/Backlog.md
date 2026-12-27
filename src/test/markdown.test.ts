@@ -149,7 +149,7 @@ Just a basic task.`;
 			expect(task.subtasks).toBeUndefined();
 		});
 
-		it("keeps empty body fields independent and includes trailing whitespace in the revision", () => {
+		it("keeps empty body fields independent and includes trailing whitespace in the file revision", () => {
 			const header = "---\nid: task-2\ntitle: Simple task\n---";
 			const task = parseTask(header);
 			const padded = parseTask(`${header}\r\n \t\r\n`);
@@ -162,8 +162,8 @@ Just a basic task.`;
 				comments: [],
 			});
 			expect(task).not.toHaveProperty("questions");
-			expect(padded.revision).not.toBe(task.revision);
-			expect(padded).toStrictEqual({ ...task, revision: padded.revision });
+			expect(padded.fileRevision).not.toBe(task.fileRevision);
+			expect(padded).toStrictEqual({ ...task, fileRevision: padded.fileRevision });
 			expect(padded.acceptanceCriteriaItems).not.toBe(task.acceptanceCriteriaItems);
 			expect(padded.definitionOfDoneItems).not.toBe(task.definitionOfDoneItems);
 			expect(padded.comments).not.toBe(task.comments);

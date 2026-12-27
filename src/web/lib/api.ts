@@ -68,7 +68,9 @@ import { projectPageBase } from "./workspace.ts";
 
 const API_BASE = "/api";
 
-export type BrowserTaskDetail = TaskDetail & {
+export type BrowserTaskDetail = Omit<TaskDetail, "revision"> & {
+	/** Absent on a published site, where nobody can edit. */
+	revision?: string;
 	recordState?: TaskRecordState;
 	resolvedReferences?: TaskReference[];
 	linkChanges?: VacatedIdCleanupReport;
@@ -191,12 +193,7 @@ export function isCompletionConflict(error: unknown): boolean {
 	return hasConflictCode(error, "UNCHECKED_CRITERIA");
 }
 
-/** The server refused to save a task or draft because its file has changed since the page read it. */
-export function isTaskChangedError(error: unknown): boolean {
-	return hasConflictCode(error, "TASK_CHANGED");
-}
-
-/** The server refused to save a document or decision because its file has changed since the page read it. */
+/** The server refused to save a record because it has changed since the page read it. */
 export function isRecordChangedError(error: unknown): boolean {
 	return hasConflictCode(error, "RECORD_CHANGED");
 }
@@ -326,7 +323,7 @@ function publishedTaskCorpus(snapshot: BrowserSnapshot): TaskCorpus {
 	};
 }
 
-function toPublishedTaskDetail(task: Task, corpus: TaskCorpus, snapshot: BrowserSnapshot): TaskDetail {
+function toPublishedTaskDetail(task: Task, corpus: TaskCorpus, snapshot: BrowserSnapshot): BrowserTaskDetail {
 	const detail = toTaskDetail(task, corpus, { readOnly: true, milestones: snapshot.milestones });
 	const links =
 		snapshot.taskLinks?.[task.id] ?? resolveTaskDecisionLinks(task, detail.capabilities, snapshot.decisions ?? [], []);

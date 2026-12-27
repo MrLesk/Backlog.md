@@ -7,7 +7,7 @@ export function normalizeLineEndings(text: string): string {
 }
 
 /** Walk only versions of the requested identity. The graph and blob reads are shared across all tips. */
-export function recordHistory<T extends { revision?: string }, V extends object>(
+export function recordHistory<T extends { fileRevision?: string }, V extends object>(
 	steps: RecordCommit[],
 	parse: (file: RecordFile) => T | undefined,
 	key: (item: T) => string,
@@ -26,14 +26,14 @@ export function recordHistory<T extends { revision?: string }, V extends object>
 	// An independent creation of that number has no such link.
 	const links = new Map<string, string>();
 	function origin(item: T): string | undefined {
-		if (!item.revision) return;
-		let root = item.revision;
+		if (!item.fileRevision) return;
+		let root = item.fileRevision;
 		let next = links.get(root);
 		while (next) {
 			root = next;
 			next = links.get(root);
 		}
-		if (root !== item.revision) links.set(item.revision, root);
+		if (root !== item.fileRevision) links.set(item.fileRevision, root);
 		return root;
 	}
 	function edge(parent: RecordCommit["parents"][number]) {

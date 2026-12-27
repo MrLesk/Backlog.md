@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
+import { toTaskDetail } from "../core/task-detail.ts";
 import type { Task } from "../types/index.ts";
 import TaskDetails from "../web/components/TaskDetails.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
@@ -70,7 +71,7 @@ async function renderPage(
 				<ThemeProvider>
 					{task && (
 						<TaskDetails
-							task={task}
+							task={toTaskDetail(task, { tasks: [task], archivedTasks: [], statuses: undefined })}
 							isDraftMode={props.isDraftMode}
 							onClose={props.onClose ?? (() => {})}
 							onSaved={props.onSaved}
