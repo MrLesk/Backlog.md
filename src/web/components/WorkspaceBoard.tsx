@@ -187,7 +187,7 @@ export default function WorkspaceBoard({
 						isDropTarget={dragged?.lane === laneKey && dragOverColumn === column}
 						isDimmed={dragged !== null && (dragged.lane !== laneKey || columns.statusIn(column, dragged.project.statuses) === null)}
 					>
-						<div className={`space-y-2 ${headerOnlyOnMobile ? "max-sm:hidden" : ""}`}>
+						<div data-motion-list={laneMode === "none" || undefined} className={`space-y-2 ${headerOnlyOnMobile ? "max-sm:hidden" : ""}`}>
 							{cardGroups.map(({ project, tasks }) => (
 								// Two projects can use the same task ID. The links of the cards take their project from this provider.
 								<BrowserAccessProvider key={project.id} projectId={project.id}>

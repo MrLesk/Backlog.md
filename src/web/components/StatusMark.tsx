@@ -19,7 +19,7 @@ export default function StatusMark({ status, statuses, decorative = false }: Sta
 	const accessibilityProps = decorative ? { "aria-hidden": true } : { role: "img", "aria-label": status, title: status };
 
 	return (
-		<span className="inline-flex size-3.5 shrink-0" {...accessibilityProps}>
+		<span data-status-mark className="inline-flex size-3.5 shrink-0" {...accessibilityProps}>
 			<svg viewBox="0 0 14 14" className="size-3.5" aria-hidden="true">
 				{position === -1 ? (
 					<circle cx="7" cy="7" r="6" fill="none" strokeWidth="1.5" strokeDasharray="2.4 1.8" className="stroke-ink-3" />

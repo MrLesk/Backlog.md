@@ -7,6 +7,7 @@ import { needsFeedback } from "../../utils/task-questions";
 import { isTerminalStatus } from "../../utils/terminal-status";
 import { useI18n } from "../contexts/I18nContext";
 import { NO_MILESTONE, writeTaskFilters } from "../lib/task-filters";
+import { taskMotionKey } from "../lib/task-motion";
 import type { TaskLayout } from "../lib/task-view";
 import { useLaneMode } from "../lib/use-lane-mode";
 import { useWorkspaceMilestones } from "../lib/use-workspace-milestones";
@@ -19,6 +20,7 @@ import { ProjectMark, ProjectName, TaskPrefix } from "./ProjectMark";
 import StatusMark from "./StatusMark";
 import TaskFlowView from "./TaskFlowView";
 import TaskLink from "./TaskLink";
+import TaskMotion from "./TaskMotion";
 import { FilterButton, MilestoneLanesToggle, TaskLayoutIcon } from "./TaskToolbar";
 import { Button, buttonClass, SegmentedControl, SelectPopover } from "./ui";
 import WorkspaceBoard from "./WorkspaceBoard";
@@ -176,6 +178,7 @@ function AggregatedTaskItem({
 		<TaskLink
 			task={task}
 			overviewProject={project.id}
+			data-motion-task={taskMotionKey(task.id, project.id)}
 			className="flex min-h-9 flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5 py-2.5 text-[13px] hover:bg-hover focus-ring @2xl:flex-nowrap @2xl:py-1.5"
 		>
 			<StatusMark status={task.status} statuses={project.overview?.workflow ?? []} />
@@ -312,6 +315,11 @@ export default function SuperprojectTasksView({
 		selectedMilestone,
 	]);
 
+	const taskStatuses = useMemo(
+		() => new Map(allRows.map(({ project, task }) => [taskMotionKey(task.id, project.id), task.status])),
+		[allRows],
+	);
+
 	const completedTotal = allRows.filter((row) => row.stage === "completed").length;
 	const rawGroups: Array<{ key: WorkspaceTaskRow["stage"]; label: string; rows: WorkspaceTaskRow[] }> = [
 		{ key: "in_progress", label: t("superproject.stageInProgress"), rows: filtered.filter((r) => r.stage === "in_progress") },
@@ -397,41 +405,47 @@ export default function SuperprojectTasksView({
 				{layout === "board" && (
 					// Hidden rather than removed while nothing matches, so the opened subtasks stay open.
 					<div hidden={hasNoMatches}>
-						<WorkspaceBoard
-							projects={activeProjects.filter((project) => !allowedFilterIds || allowedFilterIds.has(project.id))}
-							rows={allRows}
-							visibleRows={filtered}
-							isFiltered={isFiltered}
-							projectName={(project) => relativeLineageLabel(project, scopeId, byId)}
-							laneMode={laneMode}
-							milestones={milestones.listed}
-							filterKey={
-								isFiltered || projectFilter
-									? JSON.stringify([search, onlyReady, onlyWaiting, projectFilter, milestoneFilter])
-									: ""
-							}
-							focusMilestone={milestoneFilter !== ""}
-						/>
+						<TaskMotion statuses={taskStatuses}>
+							<WorkspaceBoard
+								projects={activeProjects.filter((project) => !allowedFilterIds || allowedFilterIds.has(project.id))}
+								rows={allRows}
+								visibleRows={filtered}
+								isFiltered={isFiltered}
+								projectName={(project) => relativeLineageLabel(project, scopeId, byId)}
+								laneMode={laneMode}
+								milestones={milestones.listed}
+								filterKey={
+									isFiltered || projectFilter
+										? JSON.stringify([search, onlyReady, onlyWaiting, projectFilter, milestoneFilter])
+										: ""
+								}
+								focusMilestone={milestoneFilter !== ""}
+							/>
+						</TaskMotion>
 					</div>
 				)}
-				{layout === "list" && groups.map((group) => (
-					<section key={group.key} className="flex flex-col gap-2">
-						<h2 className="section-caption flex items-center gap-2">
-							<span>{group.label}</span>
-							<span className="font-mono text-ink-3">{group.rows.length}</span>
-						</h2>
-						<div className="overview-card @container divide-y divide-line-soft">
-							{group.rows.map(({ project, task }) => (
-								<AggregatedTaskItem
-									key={`${project.id}:${task.id}`}
-									project={project}
-									attribution={relativeLineageLabel(project, scopeId, byId)}
-									task={task}
-								/>
-							))}
-						</div>
-					</section>
-				))}
+				{layout === "list" && (
+					<TaskMotion statuses={taskStatuses}>
+						{groups.map((group) => (
+							<section key={group.key} data-motion-slide className="flex flex-col gap-2">
+								<h2 className="section-caption flex items-center gap-2">
+									<span>{group.label}</span>
+									<span className="font-mono text-ink-3">{group.rows.length}</span>
+								</h2>
+								<div className="overview-card @container divide-y divide-line-soft">
+									{group.rows.map(({ project, task }) => (
+										<AggregatedTaskItem
+											key={`${project.id}:${task.id}`}
+											project={project}
+											attribution={relativeLineageLabel(project, scopeId, byId)}
+											task={task}
+										/>
+									))}
+								</div>
+							</section>
+						))}
+					</TaskMotion>
+				)}
 				{hasNoMatches && !isWaitingForMilestones && <p className="text-sm text-ink-3">{t("superproject.noMatchingTasks")}</p>}
 			</div>
 		</div>

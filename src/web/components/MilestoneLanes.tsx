@@ -100,7 +100,7 @@ function LaneSection({
 	const sectionStyle = nested ? "border-b border-line last:border-b-0" : "overflow-hidden rounded-panel border border-line";
 	const headerStyle = nested ? "pl-7 font-medium" : "bg-surface-2 pl-3 font-semibold";
 	return (
-		<div role="group" aria-label={project ? `${label}, ${project.name}` : label} className={sectionStyle}>
+		<div data-motion-slide role="group" aria-label={project ? `${label}, ${project.name}` : label} className={sectionStyle}>
 			<Heading>
 				<button
 					ref={headerRef}

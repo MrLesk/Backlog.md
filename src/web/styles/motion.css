@@ -279,3 +279,54 @@
 		transition: none !important;
 	}
 }
+
+/* The copy of a card that travels to its new column or group. lib/task-motion.ts creates and moves it. It is a query
+   container, because the rows of the list lay themselves out by the width of theirs. */
+.task-copy {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: 10;
+	pointer-events: none;
+	container-type: inline-size;
+	list-style: none;
+	transform-origin: left center;
+}
+
+.task-copy-face {
+	height: 100%;
+	border-radius: 10px;
+	background: var(--color-surface);
+	box-shadow:
+		0 0 0 1.5px var(--color-accent-strong),
+		0 14px 34px rgb(0 0 0 / 0.22);
+}
+
+.task-copy-badge {
+	position: absolute;
+	top: -13px;
+	left: -11px;
+	width: 28px;
+	height: 28px;
+	perspective: 200px;
+}
+
+.task-copy-coin {
+	height: 100%;
+	transform-style: preserve-3d;
+}
+
+.task-copy-coin-side {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	border: 1.5px solid var(--color-accent-strong);
+	border-radius: var(--radius-circle);
+	background: var(--color-surface);
+	backface-visibility: hidden;
+}
+
+.task-copy-coin-side:last-child {
+	transform: rotateY(180deg);
+}

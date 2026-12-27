@@ -13,6 +13,7 @@ import {
 	type TaskNesting,
 	useSubtaskLevels,
 } from "../lib/task-nesting.ts";
+import { taskMotionKey } from "../lib/task-motion";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
 import CleanupButton from "./CleanupButton";
 import OpenQuestionsMark from "./OpenQuestionsMark";
@@ -125,7 +126,7 @@ export default function TaskList({
 				const isOpen = openByStatus[name] ?? (!isFinal || finalGroupOpenByDefault);
 				const listId = `task-group-${index}`;
 				return (
-					<div key={name} className="border-t border-line-soft first:border-t-0">
+					<div key={name} data-motion-group={name} className="border-t border-line-soft first:border-t-0">
 						<div className="flex h-[34px] items-center gap-2 bg-surface-2 panel-gutter">
 							<h3 className="flex min-w-0 flex-1 self-stretch">
 								<button
@@ -277,7 +278,8 @@ function TaskRow(props: TaskRowProps) {
 	);
 
 	return (
-		<li>
+		// A subtask below its parent does not move when its status changes, so only the top level can travel.
+		<li data-motion-task={isTopLevel ? taskMotionKey(task.id) : undefined}>
 			{/* The title link is the keyboard and screen reader path to the task, and the way to open it in a new tab; a
 			    plain click anywhere else on the row is a shortcut for the mouse. The click is on the row, not the li, so a
 			    click on a subtask row below cannot reach it. */}
