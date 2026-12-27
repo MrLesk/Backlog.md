@@ -142,6 +142,8 @@ export function createBoardColumn(options: {
 		mouse: true,
 		scrollable: true,
 		tags: true,
+		// Blessed would strip the colors of the selected row in every column. markRow does it only in the active one.
+		invertSelected: false,
 		style: { bg: "default", selected: {}, item: { height: rowHeight } },
 	}) as ListInterface;
 

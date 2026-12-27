@@ -31,6 +31,7 @@ import { parseFooterHitZones } from "./footer-content.ts";
 import { getStatusIcon } from "./status-icon.ts";
 import { runSuperprojectOverviewTui } from "./superproject-overview-tui.ts";
 import { openSubprojectUnifiedSession } from "./superproject-session.ts";
+import { openQuestionsMark } from "./task-row.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "./theme.ts";
 import {
 	type BoxInterface,
@@ -182,7 +183,7 @@ export async function runSuperprojectTasksTui(
 			` ${rootTitle} · All Tasks `,
 			` Tasks (${rows.length}) `,
 			" Details ",
-			" {cyan-fg}[↑↓/jk]{/}Nav | {cyan-fg}[Enter]{/}Open in Project | {cyan-fg}[/]{/}Search | {cyan-fg}[R]{/}Project | {cyan-fg}[Y]{/}Ready | {cyan-fg}[U]{/}Needs feedback | {cyan-fg}[O]{/}Projects Home | {cyan-fg}[q]{/}Quit",
+			" {cyan-fg}[↑↓/jk]{/}Nav | {cyan-fg}[Enter]{/}Open in Project | {cyan-fg}[/]{/}Search | {cyan-fg}[R]{/}Project | {cyan-fg}[Y]{/}Ready | {cyan-fg}[U]{/}Waiting for you | {cyan-fg}[O]{/}Projects Home | {cyan-fg}[q]{/}Quit",
 		);
 
 		const renderHeader = () => {
@@ -199,7 +200,7 @@ export async function runSuperprojectTasksTui(
 			const formatted = rows.map((entry) => {
 				const icon = getStatusIcon(entry.task.status, isTerminalStatus(entry.task.status, entry.statuses));
 				const tag = formatScopeTag({ id: entry.subproject, treePath: entry.treePath });
-				return ` ${icon} {bold}${entry.task.id}{/bold} ${entry.task.title} {gray-fg}${tag}{/gray-fg}`;
+				return ` ${icon} {bold}${entry.task.id}{/bold} ${openQuestionsMark(entry.task)}${entry.task.title} {gray-fg}${tag}{/gray-fg}`;
 			});
 			taskList.setItems(
 				formatted.length > 0 ? formatted : [" {gray-fg}No matching tasks across workspace projects{/gray-fg}"],

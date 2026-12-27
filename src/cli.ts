@@ -2354,7 +2354,7 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 	if (options.assignee) activeFilters.push(`Assignee: ${options.assignee}`);
 	if (options.unassigned) activeFilters.push("Unassigned");
 	if (options.ready) activeFilters.push("Ready");
-	if (options.needsFeedback) activeFilters.push("Needs feedback");
+	if (options.needsFeedback) activeFilters.push("Waiting for you");
 	if (parent) {
 		activeFilters.push(`Parent: ${parent.displayId}`);
 	}

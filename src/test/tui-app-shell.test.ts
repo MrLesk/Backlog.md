@@ -25,6 +25,7 @@ interface HeadlessHarness {
 	getRawOutput(): string;
 	hasCellUnderline(col: number, row: number): boolean;
 	hasCellPillBg(col: number, row: number): boolean;
+	hasCellTextColor(col: number, row: number): boolean;
 	isTopTabActive(tabLabel: string): boolean;
 	getLine(row: number): string;
 	getLines(): string[];
@@ -86,6 +87,9 @@ function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
 			const n = Number(code);
 			return n === 7 || n === 48 || (n >= 40 && n <= 47) || (n >= 100 && n <= 107);
 		});
+
+	const hasCellTextColor = (col: number, row: number): boolean =>
+		getCellSgrCodes(col, row).some((code) => /^(3[0-7]|9[0-7])$/.test(code));
 
 	const getLine = (row: number): string => {
 		const cells = rawScreen.lines?.[row];
@@ -167,6 +171,7 @@ function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
 		getRawOutput: () => rawOutput,
 		hasCellUnderline,
 		hasCellPillBg,
+		hasCellTextColor,
 		isTopTabActive,
 		getLine,
 		getLines,
@@ -1320,15 +1325,14 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 				const taskActions = /\[(?:E|W|C|A|Y|M|Enter)\]/;
 				expect(harness.getText()).not.toMatch(taskActions);
 
-				const switchingToTasks = initialTab === "kanban";
-				harness.typeText(switchingToTasks ? "3" : "2");
-				const feedbackKey = switchingToTasks ? "[U]" : "/U]";
-				await harness.waitFor(() => harness.getText().includes(feedbackKey));
+				const otherTab = initialTab === "kanban" ? "[3]Tasks" : "[2]Kanban";
+				harness.typeText(otherTab.charAt(1));
+				await harness.waitFor(() => harness.isTopTabActive(otherTab) && harness.getText().includes("[U]"));
 				expect(harness.getText()).not.toMatch(taskActions);
 				harness.resizeWidth(64);
-				const row = harness.getLines().findIndex((line) => line.includes(feedbackKey));
+				const row = harness.getLines().findIndex((line) => line.includes("[U]"));
 				expect(row).toBeGreaterThan(0);
-				harness.click(harness.getLine(row).indexOf(feedbackKey) + 1, row);
+				harness.click(harness.getLine(row).indexOf("[U]") + 1, row);
 				await harness.waitFor(() => harness.getText().includes(task.id));
 				expect(harness.getText()).toContain("[E]Edit");
 				harness.typeText("q");
@@ -1339,15 +1343,65 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		},
 	);
 
+	it("marks tasks with open questions on the Kanban and in Tasks and shows only them with U", async () => {
+		// Named colors, because hasCellPillBg can take a number of an RGB color for a background.
+		setTuiColorMode("ansi");
+		const { task: refund } = await core.createTaskFromInput({ title: "Refund order", status: "To Do" });
+		const { task: receipt } = await core.createTaskFromInput({ title: "Send receipt", status: "In Progress" });
+		await core.createTaskFromInput({ title: "Print label", status: "To Do" });
+		const ask = (taskId: string, body: string) =>
+			core.updateTaskFromInput(taskId, { askQuestion: { body, author: "@agent" } }, false);
+		await ask(refund.id, "Seven or fourteen days?");
+		await ask(refund.id, "Who approves it?");
+		await ask(receipt.id, "Email or paper?");
+		const harness = createHeadlessHarness();
+		const shell = runBacklogTuiShell({ core, initialTab: "kanban", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("Print label"));
+			expect(harness.getText()).toContain(`${refund.id} - ?2 Refund order`);
+			expect(harness.getText()).toContain(`${receipt.id} - ?1 Send receipt`);
+			expect(harness.getText()).toContain("TASK-3 - Print label");
+			// The receipt is the first row of a column without the focus.
+			const mark = findText(harness, "?1 Send receipt");
+			expect(harness.hasCellTextColor(mark.x, mark.y)).toBe(true);
+
+			const hint = findText(harness, "[U]2 waiting for you");
+			expect(harness.hasCellPillBg(hint.x, hint.y)).toBe(false);
+			harness.click(hint.x + 1, hint.y);
+			await harness.waitFor(() => !harness.getText().includes("Print label"));
+			const activeHint = findText(harness, "[U]2 waiting for you");
+			expect(harness.hasCellPillBg(activeHint.x, activeHint.y)).toBe(true);
+			harness.typeText("u");
+			await harness.waitFor(() => harness.getText().includes("Print label"));
+
+			harness.resizeWidth(80);
+			await harness.waitFor(() => harness.getText().includes("?2 Refund"));
+			expect(harness.getText()).toContain("?1 Send");
+			harness.resizeWidth(148);
+
+			harness.typeText("3");
+			await harness.waitFor(() => harness.isTopTabActive("[3]Tasks") && harness.getText().includes("Print label"));
+			expect(harness.getText()).toContain(`${refund.id} - ?2 Refund order`);
+			harness.typeText("u");
+			await harness.waitFor(() => harness.getText().includes("Waiting for you (2)"));
+			const listHint = findText(harness, "[U]2 waiting for you");
+			expect(harness.hasCellPillBg(listHint.x, listHint.y)).toBe(true);
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
 	it("opens the filter named by the clicked key and keeps the last shortcuts visible after resize", async () => {
 		await core.createTaskFromInput({ title: "Check footer", status: "To Do", labels: ["design"] });
 		const harness = createHeadlessHarness(110, 30);
 		const shell = runBacklogTuiShell({ core, initialTab: "kanban", screen: harness.screen, exitOnQuit: false });
 		try {
 			await harness.waitFor(() => harness.getText().includes("Check footer"));
-			const row = harness.getLines().findIndex((line) => line.includes("/F/"));
+			const row = harness.getLines().findIndex((line) => line.includes("/F]"));
 			expect(row).toBeGreaterThan(0);
-			harness.click(harness.getLine(row).indexOf("/F/") + 1, row);
+			harness.click(harness.getLine(row).indexOf("/F]") + 1, row);
 			await harness.waitFor(() => harness.getText().includes("Filter ") && harness.getText().includes("[Esc]Close"));
 			expect(harness.getText()).toContain("Label Filter");
 			harness.press("escape");
@@ -2487,7 +2541,8 @@ describe("The Kanban of a workspace shows the tasks of all projects on one board
 			harness.typeText("u");
 			await harness.waitFor(() => !harness.getText().includes("Refund order"));
 			expect(readTitles(harness)).toEqual(onlyInProgress);
-			expect(harness.getText()).toContain("Show discount");
+			expect(harness.getText()).toContain("?1 Show discount");
+			expect(harness.getText()).toContain("[U]1 waiting for you");
 		} finally {
 			harness.press("escape");
 			harness.typeText("q");

@@ -21,6 +21,7 @@ import { watchTerminalWorkspace } from "../../core/workspace-watch.ts";
 import { readWorkspaceProjects } from "../../file-system/workspace.ts";
 import { NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
 import { projectReference } from "../../utils/record-reference.ts";
+import { needsFeedback } from "../../utils/task-questions.ts";
 import { applyTaskFilters } from "../../utils/task-search.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { ActionBar } from "../components/action-bar.ts";
@@ -29,7 +30,7 @@ import { type BoardView, createLaneBoard, type LaneBoardContent } from "../compo
 import { createFilterHeader } from "../components/filter-header.ts";
 import { openMilestoneFilterPopup } from "../components/filter-popup.ts";
 import type { BoundaryNavigationKey } from "../components/generic-list.ts";
-import { formatShellKeyHints } from "../footer-content.ts";
+import { formatShellKeyHints, formatWaitingHint } from "../footer-content.ts";
 import { nameMilestoneProject, type ProjectNames } from "../milestone-title.ts";
 import {
 	type PendingSearchWrap,
@@ -224,14 +225,17 @@ export function mountWorkspaceBoardTab(
 		if (count < columns.length) {
 			parts.push(tuiFg(`Columns ${first + 1}-${first + count} of ${columns.length}`, theme.waiting));
 		}
-		if (filters.needsFeedback) parts.push(tuiFg("Needs feedback", theme.waiting));
 		if (filterHeader.isSearching()) {
 			parts.push(key("↑/↓/Esc", "Back to Board"), tuiFg("(Live search)", theme.muted));
 		} else if (filterHeader.hasFocus()) {
 			parts.push(key("Enter/Space", "Open Picker"), key("←/→", "Prev/Next"), key("Esc", "Back"));
 		} else {
 			parts.push(key("Tab", "Next Tab"), key("R", "Project"), key("G", "Lanes"));
-			parts.push(key("/", "Search"), key("I/U", "Filter"), key("←→/↑↓", "Nav"));
+			parts.push(key("/", "Search"), key("I", "Filter"));
+			const waitingCount = projects.flatMap((project) => project.tasks).filter(needsFeedback).length;
+			const waitingHint = formatWaitingHint(waitingCount, filters.needsFeedback);
+			if (waitingHint) parts.push(waitingHint);
+			parts.push(key("←→/↑↓", "Nav"));
 			if (currentView().getSelectedCard()) parts.push(key("Enter/Click", "Open"));
 			if (areLanesOn && laneBoard.getSelectedLine()) parts.push(key("Enter", "Open/Fold"));
 			parts.push(formatShellKeyHints(theme));
