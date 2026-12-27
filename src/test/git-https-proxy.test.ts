@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:tls";
 
-const fixtures = join(import.meta.dir, "fixtures/certificate-trust");
+const fixtures = join(import.meta.dir, "fixtures/git-https-proxy");
 
 test.concurrent("native fetch preserves a configured private HTTPS proxy", async () => {
 	const root = await mkdtemp(join(tmpdir(), "backlog-git-user-trust-"));
@@ -17,7 +17,7 @@ test.concurrent("native fetch preserves a configured private HTTPS proxy", async
 	Object.assign(env, {
 		GIT_CONFIG_NOSYSTEM: "1",
 		GIT_CONFIG_GLOBAL: join(root, "global-gitconfig"),
-		GIT_PROXY_SSL_CAINFO: join(fixtures, "registry-ca.pem"),
+		GIT_PROXY_SSL_CAINFO: join(fixtures, "ca.pem"),
 	});
 	const git = async (...args: string[]) => {
 		const child = Bun.spawn(["git", ...args], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
@@ -28,8 +28,8 @@ test.concurrent("native fetch preserves a configured private HTTPS proxy", async
 	const sockets = new Set<Socket>();
 	const server = createServer(
 		{
-			key: await readFile(join(fixtures, "registry-server-key.pem")),
-			cert: await readFile(join(fixtures, "registry-server.pem")),
+			key: await readFile(join(fixtures, "server-key.pem")),
+			cert: await readFile(join(fixtures, "server.pem")),
 		},
 		(socket) =>
 			socket.once("data", () => {
