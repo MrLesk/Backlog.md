@@ -68,7 +68,7 @@
     "prepare": "husky",
     "build": "bun scripts/build.ts",
     "cli": "bun src/cli.ts",
-    "update-nix": "node scripts/update-nix.cjs"
+    "update-nix": "bun x bun2nix@2.1.2 -o bun.nix"
   },
   "lint-staged": {
     "package.json": [

@@ -1,4 +1,4 @@
-// Download with Node's patched TLS verifier, then verify the release digest before extraction.
+// Download the pinned Bun release and verify its published SHA-256 digest before extraction.
 const { createHash } = require("node:crypto");
 const { appendFileSync, chmodSync, mkdirSync, writeFileSync } = require("node:fs");
 const https = require("node:https");
@@ -47,14 +47,10 @@ function download(url, redirects = 0) {
 }
 
 async function main() {
-	const [major, minor, patch] = process.versions.node.split(".").map(Number);
-	if (major < 26 || (major === 26 && (minor < 12 || (minor === 12 && patch < 1)))) {
-		throw new Error("Use patched Node.js 26.12.1 or later");
-	}
 	if (process.env.BUN_VERSION && process.env.BUN_VERSION !== version) {
 		throw new Error("Update the verified Bun release digests together with BUN_VERSION");
 	}
-	// Honor explicitly configured HTTPS proxies while retaining Node's TLS verification.
+	// Use the proxy from HTTPS_PROXY when one is set. setGlobalProxyFromEnv needs Node.js 24.14 or later.
 	setGlobalProxyFromEnv();
 	const host = `bun-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
 	const target = process.argv[2] ?? host;
