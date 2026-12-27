@@ -160,6 +160,21 @@ describe("atomic task creation", () => {
 		expect((await core.fs.loadDraft("DRAFT-1"))?.milestone).toBeUndefined();
 	});
 
+	it("does not open the editor for a task whose file became unreadable after it was shown", async () => {
+		const core = new Core(testDir);
+		const { task, filePath } = await core.createTaskFromInput({ title: "Shown" }, false);
+		if (!filePath) throw new Error("Missing task file");
+		await Bun.write(filePath, "---\nid: TASK-1\ntitle: Shown: with a colon\n---\n");
+		let opened = false;
+		core.openEditor = async () => {
+			opened = true;
+			return true;
+		};
+
+		expect(await core.editTaskInTui(task.id, undefined, task)).toMatchObject({ changed: false, reason: "unreadable" });
+		expect(opened).toBe(false);
+	});
+
 	it("checks the assignment outside the editor, stamps a confirmed save and preserves raw YAML", async () => {
 		const core = new Core(testDir);
 		await core.createTaskFromInput({ title: "Editor", assignee: ["@original"] }, false);

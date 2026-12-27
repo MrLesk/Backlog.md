@@ -199,6 +199,8 @@ Deleting a task takes two steps: move it off the board with `backlog task archiv
 
 If two records claim one task ID, `backlog doctor` reports the pair and `--fix` gives one of them a new ID; a task on the board keeps its ID over a completed or archived one.
 
+A task file can become unreadable, for example when a Git merge leaves conflict markers in its header. `task list` and `search` still show the other tasks and name the file in a warning on stderr. `task view` and `task edit` with its ID say why the file cannot be read. `backlog doctor` lists every unreadable task file with the reason. Repair these files by hand. Until then, `backlog doctor --fix` does not rename duplicate tasks, because an unreadable file may already use the new ID.
+
 ### Workflow history
 
 Each task file records how its status and checkboxes changed in the `workflow_history` frontmatter list, oldest first. Every Backlog command that creates the task, promotes a draft, changes the status, checks or unchecks items, or demotes the task to a draft adds one entry, whether it runs from the CLI, the terminal UI and its editor, or the browser. An entry has the time `at` (UTC, to the second), `from` and `status` for a status change, and `checked` and `unchecked` with the numbers of acceptance criteria (`ac`) and Definition of Done items (`dod`). A created task or a promoted draft starts with an entry that has a `status` and no `from`. Changes made to a draft are not recorded, including boxes checked by the command that promotes it; they are part of the starting state. A demotion records `status: Draft`.

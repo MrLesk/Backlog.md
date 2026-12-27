@@ -41,7 +41,12 @@ import { RecordChangedError } from "../utils/revision.ts";
 import { getValidStatuses } from "../utils/status.ts";
 import { StatusCommandConflict } from "../utils/status-callback.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
-import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
+import {
+	isAmbiguousTaskIdError,
+	LOCAL_TASK_LOOKUP_HINT,
+	taskNotFoundMessage,
+	UnreadableTaskFileError,
+} from "../utils/task-path.ts";
 import { projectPageBase } from "../web/lib/workspace.ts";
 import { openInEditor, projectFileErrorResponse, readMovedState, recordChangedResponse } from "./record-responses.ts";
 import { BrowserRecords } from "./record-routes.ts";
@@ -598,6 +603,9 @@ export class BrowserProject {
 		try {
 			resolvedTask = await this.core.getTask(taskId);
 		} catch (error) {
+			if (error instanceof UnreadableTaskFileError) {
+				return Response.json({ error: error.message }, { status: 500 });
+			}
 			if (!isAmbiguousTaskIdError(error)) throw error;
 			const message = error.candidates.some((candidate) => !isAbsolute(candidate))
 				? `Task ID ${taskId} is ambiguous. Repair duplicate task IDs before opening it.`

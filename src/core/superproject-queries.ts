@@ -13,6 +13,7 @@ import { documentSelector } from "../utils/document-id.ts";
 import { matchesLabelFilter } from "../utils/label-filter.ts";
 import { getValidStatuses } from "../utils/status.ts";
 import { collectDescendantIds } from "../utils/subproject-tree.ts";
+import { UnreadableTaskFileError, unreadableTaskFileMessage } from "../utils/task-path.ts";
 import { sortTasks } from "../utils/task-sorting.ts";
 import { Core, RecordRefusedError } from "./backlog.ts";
 import {
@@ -131,6 +132,18 @@ function parseListOption(raw: unknown): string[] {
  */
 export function formatScopeTag(scope: { id: string; treePath?: string }): string {
 	return `[${scope.treePath || scope.id}]`;
+}
+
+/** The `doctor` command for one project that works where a workspace command prints it. */
+export function projectDoctorCommand(project: { treePath: string }): string {
+	return `backlog --project ${project.treePath} doctor`;
+}
+
+/** A project's refusal as its workspace prints it: a suggested `doctor` command must run from the workspace. */
+function refusalMessageInWorkspace(project: ReadableSubprojectScope, error: RecordRefusedError): string {
+	return error instanceof UnreadableTaskFileError
+		? unreadableTaskFileMessage(error.file, projectDoctorCommand(project))
+		: error.message;
 }
 
 /**
@@ -311,7 +324,7 @@ async function prepareEachProject<P>(
 			try {
 				return { ...scope, core, prepared: await prepare(core) };
 			} catch (error) {
-				if (error instanceof RecordRefusedError) return { scope, message: error.message };
+				if (error instanceof RecordRefusedError) return { scope, message: refusalMessageInWorkspace(scope, error) };
 				if (unreadable === "warn") warnUnreadable(scope, error);
 				return null;
 			}
@@ -549,8 +562,13 @@ export async function resolveSuperprojectTaskForView(
 ): Promise<ResolvedSuperprojectTask> {
 	return resolveWorkspaceRecord(workspace, async (scope, core) => {
 		const localTasks = await core.queryTasks();
-		const task = await core.getTaskWithSubtasks(taskId, localTasks, { refreshCrossBranch: false });
-		return task ? { scope, core, task, localTasks } : null;
+		try {
+			const task = await core.getTaskWithSubtasks(taskId, localTasks, { refreshCrossBranch: false });
+			return task ? { scope, core, task, localTasks } : null;
+		} catch (error) {
+			if (!(error instanceof UnreadableTaskFileError)) throw error;
+			throw new RecordRefusedError(`${formatScopeTag(scope)} ${refusalMessageInWorkspace(scope, error)}`);
+		}
 	});
 }
 

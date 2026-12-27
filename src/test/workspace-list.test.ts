@@ -242,6 +242,45 @@ describe("workspace list and recursive discovery", () => {
 		expect(documentsOnly.stderr.toString()).toBe("");
 	});
 
+	it("names the project of a task file that cannot be read, with a doctor command that works at the root", async () => {
+		const web = await createProject("shop/web", ["To Do", "Done"]);
+		const api = await createProject("api", ["To Do", "Done"]);
+		await mkdir(join(root, "shop", "backlog"), { recursive: true });
+		await writeFile(join(root, "shop", "backlog", "config.yml"), "project_name: Shop\nprojects:\n  - ./web\n");
+		await mkdir(join(root, "backlog"), { recursive: true });
+		await writeFile(join(root, "backlog", "config.yml"), "project_name: Platform\nprojects:\n  - ./api\n  - ./shop\n");
+		await api.createTaskFromInput({ title: "Cart" });
+		await web.createTaskFromInput({ title: "Cart" });
+		await writeFile(
+			join(web.fs.tasksDir, "wk-2 - Colon.md"),
+			"---\nid: WK-2\ntitle: Colon: in the title\nstatus: To Do\n---\n",
+		);
+
+		const reads = [
+			["task", "list", "--json"],
+			["search", "cart", "--json"],
+			["task", "view", "2", "--json"],
+			["task", "list", "--parent", "2", "--json"],
+		];
+		const [list, search, view, children] = await Promise.all(reads.map((args) => cli(root, ...args)));
+		for (const result of [list, search, view, children]) {
+			const stderr = result?.stderr.toString() ?? "";
+			expect(stderr).toContain("[shop/web] ");
+			expect(stderr).toContain("backlog/tasks/wk-2 - Colon.md");
+			expect(stderr).toContain("Run 'backlog --project shop/web doctor'");
+			expect(stderr).not.toContain("Run 'backlog doctor'");
+			expect(stderr).not.toContain("[api]");
+		}
+		expect(list?.exitCode).toBe(0);
+		expect(list?.json().tasks).toHaveLength(2);
+		expect(search?.exitCode).toBe(0);
+		expect(search?.json().results).toHaveLength(2);
+		expect(view?.exitCode).toBe(1);
+		expect(children?.exitCode).toBe(1);
+		const doctor = await cli(root, "--project", "shop/web", "doctor");
+		expect(doctor.stdout.toString()).toContain("backlog/tasks/wk-2 - Colon.md");
+	});
+
 	it("counts active tasks separately across nested workspaces while leaving checkouts untouched", async () => {
 		const web = await createProject("commerce/shop-fe", ["Queued", "Review", "Shipped"], "tracker");
 		const api = await createProject("commerce/shop-be", ["2", "1"]);

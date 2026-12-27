@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { stat, unlink, utimes } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { Core } from "../core/backlog.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import * as markdownParser from "../markdown/parser.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import type { Task } from "../types/index.ts";
-import { createUniqueTestDir, safeCleanup } from "./test-utils.ts";
+import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
 function task(id: string, title: string): Task {
 	return {
@@ -134,6 +135,28 @@ describe("FileSystem task parse cache", () => {
 			expect(parseSpy).toHaveBeenCalledTimes(3);
 		} finally {
 			parseSpy.mockRestore();
+		}
+	});
+
+	it("finds unreadable task files without reading the listed ones a second time", async () => {
+		await initializeFilesystemTestProject(new Core(testDir), "Reads");
+		await Bun.write(join(filesystem.tasksDir, "task-1 - Active.md"), serializeTask(task("TASK-1", "Active")));
+		await Bun.write(join(filesystem.completedTasksDir, "task-2 - Old.md"), serializeTask(task("TASK-2", "Old")));
+		const damaged = join(filesystem.tasksDir, "task-3 - Damaged.md");
+		await Bun.write(damaged, "---\nid: TASK-3\nlabels: [broken\n---\n");
+		const core = new Core(testDir);
+		const snapshot = await core.readTaskSnapshot();
+		// Another program can create a task after the snapshot was read. It is not damaged.
+		const created = join(filesystem.tasksDir, "task-4 - Created.md");
+		await Bun.write(created, serializeTask(task("TASK-4", "Created")));
+		const read = spyOn(core.filesystem, "readActiveTaskFile");
+
+		try {
+			const unreadable = await core.filesystem.findUnreadableTaskFiles(snapshot);
+			expect(unreadable.map((file) => file.path)).toEqual(["backlog/tasks/task-3 - Damaged.md"]);
+			expect(read.mock.calls.flat()).toEqual([damaged, created]);
+		} finally {
+			core.disposeContentStore();
 		}
 	});
 

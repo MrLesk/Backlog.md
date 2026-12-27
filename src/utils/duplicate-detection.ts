@@ -1,5 +1,6 @@
 import type { Task } from "../types/index.ts";
 import { canonicalTaskId } from "./task-id.ts";
+import type { UnreadableTaskFile } from "./task-path.ts";
 
 export type DuplicateGroup = {
 	id: string;
@@ -102,6 +103,22 @@ export function formatDuplicateTaskIdWarning(groups: DuplicateGroup[], doctorCom
 	}
 	lines.push(`Run '${doctorCommand}' to preview a safe, human-readable repair.`);
 	return lines.join("\n");
+}
+
+/**
+ * The warning that `task list` and `search` print. It also names completed and archived files, so it speaks about lists
+ * in general and not about the printed one. `doctorCommand` works as in the duplicate-ID warning.
+ */
+export function formatUnreadableTaskFilesWarning(
+	files: UnreadableTaskFile[],
+	doctorCommand = "backlog doctor",
+): string {
+	const count = `${files.length} task ${files.length === 1 ? "file" : "files"}`;
+	return [
+		`WARNING: Lists and searches leave out ${count} that cannot be read:`,
+		...files.map((file) => `  - ${file.path}`),
+		`Run '${doctorCommand}' to see what to repair.`,
+	].join("\n");
 }
 
 export function formatDuplicateTaskIdSummary(groups: DuplicateGroup[]): string {

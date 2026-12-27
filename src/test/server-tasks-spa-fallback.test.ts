@@ -529,6 +529,27 @@ describe("BacklogServer task SPA fallback", () => {
 		});
 	});
 
+	it('says that a task file cannot be read instead of "not found"', async () => {
+		await Bun.write(
+			join(filesystem.tasksDir, "back-50 - Colon.md"),
+			"---\nid: BACK-50\ntitle: Colon: in the title\nstatus: To Do\n---\n",
+		);
+
+		const read = await request("/api/task/BACK-50");
+		const edit = await request("/api/tasks/BACK-50", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "Changed" }),
+		});
+		for (const response of [read, edit]) {
+			expect(((await response.json()) as { error: string }).error).toContain(
+				"backlog/tasks/back-50 - Colon.md cannot be read",
+			);
+		}
+		// The browser has its own text for 400, 404 and 409, for example "not found".
+		expect(read.status).toBe(500);
+	});
+
 	it("fails closed on duplicate exact legacy task IDs", async () => {
 		for (const title of ["Legacy one", "Legacy two"]) {
 			await Bun.write(

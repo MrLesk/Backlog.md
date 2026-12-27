@@ -1,6 +1,7 @@
 import { link, lstat, mkdtemp, rename, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
+import type { WorkingCopyTaskLists } from "../file-system/operations.ts";
 import { type ContentRecordKind, EntityType, type Task } from "../types/index.ts";
 import { decisionIdKey } from "../utils/decision-id.ts";
 import { documentIdKey } from "../utils/document-id.ts";
@@ -131,9 +132,9 @@ function withLocation(task: Task, location: DuplicateTaskLocation, rootDir: stri
 	};
 }
 
-export async function findLocalDuplicateTaskIds(core: Core, snapshot?: TaskCorpusSnapshot): Promise<DuplicateGroup[]> {
-	const [activeTasks, archivedTasks] = snapshot
-		? [snapshot.activeTasks, snapshot.archivedTasks]
+export async function findLocalDuplicateTaskIds(core: Core, lists?: WorkingCopyTaskLists): Promise<DuplicateGroup[]> {
+	const [activeTasks, archivedTasks] = lists
+		? [lists.activeTasks, lists.archivedTasks]
 		: await Promise.all([core.filesystem.listTasks(), core.filesystem.listArchivedTasks()]);
 	return detectDuplicateTaskIds([
 		...activeTasks.map((task) => withLocation(task, "active", core.filesystem.rootDir)),
@@ -410,6 +411,11 @@ export async function previewDuplicateTaskIdRepair(
 		snapshot ? Promise.resolve(snapshot.archivedTasks) : core.filesystem.listArchivedTasks(),
 		core.filesystem.loadConfig(),
 	]);
+	if (groups.length > 0) {
+		// A duplicate gets the next free ID, but the ID of an unreadable file is unknown and could be that one.
+		const unreadable = await core.filesystem.findUnreadableTaskFiles({ activeTasks, archivedTasks });
+		blockedReasons.push(...unreadable.map(({ path }) => `Unreadable task file ${path} blocks safe repair.`));
+	}
 	const existingIds = [...activeTasks, ...archivedTasks].map((task) => task.id);
 	const plannedIds: string[] = [];
 	const archiveDirectory = normalizeRelativePath(core.filesystem.rootDir, core.filesystem.archiveTasksDir);

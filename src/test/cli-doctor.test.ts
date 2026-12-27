@@ -53,6 +53,22 @@ async function writeDecision(filename: string, id: string, title: string): Promi
 	);
 }
 
+/** The header that Git leaves after two branches changed the status of one task. */
+function conflictedTask(id: string, title: string): string {
+	return serializeTask(makeTask(id, title)).replace(
+		"status: To Do\n",
+		"<<<<<<< HEAD\nstatus: Done\n=======\nstatus: In Progress\n>>>>>>> feature\n",
+	);
+}
+
+async function readTaskFolders(): Promise<Map<string, string>> {
+	const files = new Map<string, string>();
+	for (const folder of [core.filesystem.tasksDir, core.filesystem.archiveTasksDir]) {
+		for (const name of await readdir(folder)) files.set(name, await Bun.file(join(folder, name)).text());
+	}
+	return files;
+}
+
 async function writeDuplicateTasks(): Promise<void> {
 	await Bun.write(join(core.filesystem.tasksDir, "task-1 - Alpha.md"), serializeTask(makeTask("TASK-1", "Alpha")));
 	await Bun.write(join(core.filesystem.tasksDir, "task-01 - Beta.md"), serializeTask(makeTask("TASK-01", "Beta")));
@@ -299,6 +315,76 @@ describe("backlog doctor", () => {
 		const output = `${result.stdout}${result.stderr}`;
 		expect(result.exitCode).toBe(0);
 		expect(output).toContain("Hello");
+	});
+});
+
+describe("unreadable task files", () => {
+	it("lists each file on the board, completed or archived with the reason", async () => {
+		await removeDuplicateTasks();
+		await mkdir(core.filesystem.completedTasksDir, { recursive: true });
+		await Bun.write(join(core.filesystem.tasksDir, "task-2 - Conflict.md"), conflictedTask("TASK-2", "Conflict"));
+		await Bun.write(
+			join(core.filesystem.completedTasksDir, "task-3 - Colon.md"),
+			"---\nid: TASK-3\ntitle: Colon: in the title\nstatus: Done\n---\n",
+		);
+		await Bun.write(
+			join(core.filesystem.archiveTasksDir, "task-4 - Mapping.md"),
+			"---\nid: TASK-4\ntitle: Mapping\nstatus: To Do\ndependencies:\n  - task: TASK-1\n---\n",
+		);
+
+		const result = await $`bun ${cliPath} doctor`.cwd(testDir).quiet().nothrow();
+		const output = `${result.stdout}${result.stderr}`;
+		expect(result.exitCode).toBe(1);
+		expect(output).not.toContain("No duplicate IDs");
+		expect(output).toMatch(/backlog\/tasks\/task-2 - Conflict\.md: .+\(line 5\)/);
+		expect(output).toMatch(/backlog\/completed\/task-3 - Colon\.md: .+\(line 3\)/);
+		expect(output).toMatch(/backlog\/archive\/tasks\/task-4 - Mapping\.md: .+dependencies/);
+	});
+
+	it("does not repair duplicate task IDs while the ID in an unreadable task file is unknown", async () => {
+		// Without the check, the repair gives the free-looking TASK-2 to one of the duplicates.
+		await Bun.write(join(core.filesystem.tasksDir, "task-2 - Conflict.md"), conflictedTask("TASK-2", "Conflict"));
+		const before = await readTaskFolders();
+
+		const result = await $`bun ${cliPath} doctor --fix --yes`.cwd(testDir).quiet().nothrow();
+		const output = `${result.stdout}${result.stderr}`;
+		expect(await readTaskFolders()).toEqual(before);
+		expect(result.exitCode).toBe(1);
+		expect(output.slice(output.indexOf("Repair is blocked"))).toContain("backlog/tasks/task-2 - Conflict.md");
+	});
+
+	it("repairs duplicate documents but keeps a non-zero exit for an unreadable task file", async () => {
+		await removeDuplicateTasks();
+		await writeDocument("doc-1 - Alpha.md", "doc-1", "Alpha");
+		await writeDocument("doc-01 - Beta.md", "doc-01", "Beta");
+		await Bun.write(join(core.filesystem.tasksDir, "task-2 - Conflict.md"), conflictedTask("TASK-2", "Conflict"));
+
+		const result = await $`bun ${cliPath} doctor --fix --yes`.cwd(testDir).quiet().nothrow();
+		expect(result.stdout.toString()).toContain("Repaired 1 duplicate document file");
+		expect(result.exitCode).toBe(1);
+	});
+
+	it("names the files on stderr of task list and search and keeps the output of the readable tasks", async () => {
+		await removeDuplicateTasks();
+		const reads = [
+			["task", "list", "--plain"],
+			["task", "list", "--json"],
+			["search", "Alpha", "--plain"],
+			["search", "Alpha", "--json"],
+		];
+		const read = (args: string[]) => $`bun ${cliPath} ${args}`.cwd(testDir).quiet().nothrow();
+		const healthy = await Promise.all(reads.map(read));
+		await Bun.write(join(core.filesystem.tasksDir, "task-2 - Conflict.md"), conflictedTask("TASK-2", "Conflict"));
+		const damaged = await Promise.all(reads.map(read));
+
+		for (const [index, args] of reads.entries()) {
+			const [before, after] = [healthy[index], damaged[index]];
+			expect(before?.stderr.toString(), args.join(" ")).toBe("");
+			expect(after?.exitCode, args.join(" ")).toBe(0);
+			expect(after?.stdout.toString(), args.join(" ")).toBe(before?.stdout.toString() ?? "");
+			expect(after?.stderr.toString(), args.join(" ")).toContain("backlog/tasks/task-2 - Conflict.md");
+			expect(after?.stderr.toString(), args.join(" ")).toContain("Run 'backlog doctor'");
+		}
 	});
 });
 

@@ -295,6 +295,10 @@ describe("Statistics TUI 2.0 responsive layout, analytical builders, and in-memo
 			const inspected = await resolveTaskForStatisticsInspection(dir, created.task.id);
 			expect(inspected?.task.id).toBe(created.task.id);
 			expect(inspected?.task.title).toBe("Inspectable blocker");
+
+			if (!created.filePath) throw new Error("Missing task file");
+			await Bun.write(created.filePath, "---\nid: TASK-1\ntitle: Damaged: later\n---\n");
+			expect(await resolveTaskForStatisticsInspection(dir, created.task.id)).toBeNull();
 		} finally {
 			readSpy.mockRestore();
 		}

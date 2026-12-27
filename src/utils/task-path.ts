@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { FileSystem } from "../file-system/operations.ts";
 import type { Task } from "../types/index.ts";
-import { AmbiguousIdError } from "./entity-id.ts";
+import { AmbiguousIdError, RecordRefusedError } from "./entity-id.ts";
 import { buildGlobPattern, escapeRegex, extractAnyPrefix, extractIdFromFilename } from "./prefix-config.ts";
 import { canonicalTaskId, normalizeTaskId, taskIdsEqual } from "./task-id.ts";
 
@@ -45,6 +45,30 @@ export function isAmbiguousTaskIdError(error: unknown): error is AmbiguousTaskId
 	return error instanceof AmbiguousTaskIdError;
 }
 
+/** A task file that the task lists leave out, because it cannot be opened or its header cannot be parsed. */
+export interface UnreadableTaskFile {
+	/** Relative to the project, with `/` on every system. */
+	path: string;
+	/** One line without a full stop, such as "bad indentation of a mapping entry (line 3)". */
+	reason: string;
+}
+
+/** `doctorCommand` must run where the message is printed: a workspace root passes `backlog --project <project> doctor`. */
+export function unreadableTaskFileMessage(
+	{ path, reason }: UnreadableTaskFile,
+	doctorCommand = "backlog doctor",
+): string {
+	return `Task file ${path} cannot be read: ${reason}. Run '${doctorCommand}' to see what to repair.`;
+}
+
+/** The answer to a command that names the ID of an unreadable task file. */
+export class UnreadableTaskFileError extends RecordRefusedError {
+	constructor(readonly file: UnreadableTaskFile) {
+		super(unreadableTaskFileMessage(file));
+		this.name = "UnreadableTaskFileError";
+	}
+}
+
 /**
  * Extracts the task ID from a filename.
  *
@@ -63,8 +87,11 @@ export function extractTaskIdFromFilename(filename: string): string | null {
 	return normalizeTaskId(`${prefix}-${body}`, prefix);
 }
 
-/** Resolve an active task only. Archived matches count toward ambiguity, never toward the result. */
-export async function getTaskPath(taskId: string, filesystem: FileSystem): Promise<string | null> {
+/** The one file whose name has this task ID. The board, completed and archived tasks are searched together. */
+export async function findTaskFile(
+	taskId: string,
+	filesystem: FileSystem,
+): Promise<{ path: string; isActive: boolean } | null> {
 	const archivedTaskDirs = await filesystem.getArchivedTaskDirs();
 	const activeMatches = await findMatchingTaskPaths(filesystem.tasksDir, taskId);
 	const archivedMatches = (
@@ -74,7 +101,14 @@ export async function getTaskPath(taskId: string, filesystem: FileSystem): Promi
 	if (allMatches.length > 1) {
 		throw new AmbiguousTaskIdError(taskId, allMatches);
 	}
-	return activeMatches[0] ?? null;
+	const [path] = allMatches;
+	return path ? { path, isActive: activeMatches.length === 1 } : null;
+}
+
+/** Resolve an active task only. Archived matches count toward ambiguity, never toward the result. */
+export async function getTaskPath(taskId: string, filesystem: FileSystem): Promise<string | null> {
+	const file = await findTaskFile(taskId, filesystem);
+	return file?.isActive ? file.path : null;
 }
 
 async function findMatchingTaskPaths(directory: string, taskId: string): Promise<string[]> {
