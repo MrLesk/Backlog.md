@@ -665,7 +665,7 @@ export class BacklogServer {
 				console.warn(
 					pc.bold(
 						pc.red(
-							`\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\nListening address: ${address}, port ${finalPort}\n${"=".repeat(72)}\n`,
+							`\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\nListening address: ${address}, port ${finalPort || "chosen at startup"}\n${"=".repeat(72)}\n`,
 						),
 					),
 				);
@@ -728,7 +728,8 @@ export class BacklogServer {
 				throw error;
 			}
 			runUiStartup();
-			const url = browserUrl(address, finalPort);
+			// Port 0 asks for any free port, so the address uses the port the server got.
+			const url = browserUrl(address, this.getPort() ?? finalPort);
 			console.log(`🚀 Backlog.md browser interface running at ${url}`);
 			console.log(
 				this.workspace

@@ -542,7 +542,7 @@ Dependents (2 direct, 2 total):
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
 | Web interface | `backlog browser` (opens the web UI on `127.0.0.1:6420` by default) |
-| Web custom port | `backlog browser --port 8080 --no-open` |
+| Web custom port | `backlog browser --port 8080 --no-open` (`--port 0` uses any free port) |
 | Static site export | `backlog browser export public/backlog` (or filter sections with `--tasks`, `--docs`, `--decisions`, `--milestones`) |
 
 With default settings, the Web UI listens only on `127.0.0.1`; it is not reachable from other devices on the LAN or VPN.

@@ -51,8 +51,8 @@ async function waitForBrowser(child: BrowserProcess, requestedPort: number) {
 		child.once("exit", onExit);
 	});
 
-	// Another worker can claim the probe port before the CLI binds it.
-	if (port !== requestedPort) {
+	// Port 0 has no expected port. Another worker can claim a probe port before the CLI binds it.
+	if (requestedPort !== 0 && port !== requestedPort) {
 		expect(port).toBeGreaterThan(requestedPort);
 		expect(output).toContain(`Port ${requestedPort} is already in use. Using port ${port} instead.`);
 	}
@@ -108,6 +108,22 @@ describe("browser command port selection", () => {
 		} finally {
 			await stopChild(child);
 			await closeServer(server);
+		}
+	});
+
+	it("prints the free port the system picked for --port 0 and serves tasks on it", async () => {
+		const child = spawn("bun", [CLI_PATH, "browser", "--port", "0", "--no-open"], {
+			cwd: TEST_DIR,
+			env: { ...process.env, NO_COLOR: "1" },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		try {
+			const { output, port } = await waitForBrowser(child, 0);
+			expect(output).not.toContain("already in use");
+			expect((await fetch(`http://127.0.0.1:${port}/api/tasks`)).status).toBe(200);
+		} finally {
+			await stopChild(child);
 		}
 	});
 
@@ -168,7 +184,7 @@ describe("browser command port selection", () => {
 	it("leaves instructions alone when the browser cannot open", async () => {
 		const agents = join(TEST_DIR, "AGENTS.md");
 		await writeFile(agents, oldInstructions);
-		const result = await $`bun ${CLI_PATH} browser --port 0 --no-open`.cwd(TEST_DIR).quiet().nothrow();
+		const result = await $`bun ${CLI_PATH} browser --port 65536 --no-open`.cwd(TEST_DIR).quiet().nothrow();
 		expect(result.exitCode).toBe(1);
 		expect(result.stderr.toString()).toContain("Invalid port");
 		expect(await readFile(agents, "utf8")).toBe(oldInstructions);
