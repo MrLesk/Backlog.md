@@ -32,6 +32,14 @@ You can propose a project choice for review. Mark it accepted only when the user
 - **Workspace moves:** Move managed docs or decisions between a child project and workspace root with `backlog doc promote doc-1 --project <project>`, `backlog doc demote doc-1 [--project <project>]`, `backlog decision promote decision-1 --project <project>`, and `backlog decision demote decision-1 [--project <project>]`. Backlog updates links in the workspace checkouts. Review the changes in each affected project.
 - **Reading moved links:** IDs without a project belong to the current project. From the workspace root, open `.::doc-2` with `backlog --project . doc view doc-2` and `api::decision-3` with `backlog --project api decision view decision-3`.
 
+### Do not overwrite newer text
+
+Another person or agent can change a record after you read it. When you replace text that you read earlier (description, plan, notes, final summary, a document body or a decision section), pass `--revision` with the value of the `Revision:` line. `task edit`, `draft edit`, `doc edit` and `decision edit` accept it. For example, `backlog task view {{TASK_ID:123}} --plain` prints `Revision: 3f9a1c4b2d5e`. Then replace the plan with `backlog task edit {{TASK_ID:123}} --plan "New plan" --revision 3f9a1c4b2d5e`.
+
+`doc view --plain` prints the line to stderr, after the text of the document. It is not part of the document.
+
+If the record has changed, the edit is refused and nothing is saved. Read the record again and add your change to the new text. Do not repeat the old text with the new revision. A successful edit prints the new revision for your next edit. `--append-notes` and `--comment` do not need the flag.
+
 ### Archive, Restore, and Two-Step Delete
 
 Leave finished tasks on the board until periodic cleanup (`backlog cleanup`).

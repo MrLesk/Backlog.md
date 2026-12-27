@@ -5,7 +5,7 @@ import { parseTask } from "../markdown/parser.ts";
 import type { Task } from "../types/index.ts";
 import { formatFooterContent } from "../ui/footer-content.ts";
 import { formatEditTaskOutcomeNotice } from "../ui/task-lifecycle.ts";
-import { TaskChangedError } from "../utils/task-revision.ts";
+import { RecordChangedError } from "../utils/revision.ts";
 
 const TERMINAL_WIDTH = 80;
 const editedTask: Task = {
@@ -46,7 +46,7 @@ function withoutSpacing(text: string): string {
 describe("refused editor save notice", () => {
 	it.each([
 		["a blank title", blankTitleReason],
-		["a concurrent change", new TaskChangedError(editedTask.id).message],
+		["a concurrent change", new RecordChangedError(`Task ${editedTask.id}`).message],
 		[
 			"a draft that cannot be parsed",
 			new DraftParseError("draft-1 - Write-launch-notes-for-the-promo-release.md").message,

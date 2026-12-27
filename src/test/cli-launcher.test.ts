@@ -29,10 +29,10 @@ async function createLauncherDir(binaryContent?: string): Promise<string> {
 	return dir;
 }
 
-function runLauncher(dir: string, args: string[] = []) {
+function runLauncher(dir: string, args: string[] = [], nodeArgs: string[] = []) {
 	// The published launcher has a Node shebang. Running it through the Bun test
 	// process can deadlock when a fixture executable exits via a Unix signal.
-	return spawnSync("node", [join(dir, "cli.cjs"), ...args], { encoding: "utf8", timeout: 5000 });
+	return spawnSync("node", [...nodeArgs, join(dir, "cli.cjs"), ...args], { encoding: "utf8", timeout: 5000 });
 }
 
 afterAll(async () => {
@@ -196,6 +196,24 @@ describe.skipIf(isWindows)("launcher signal handling", () => {
 		fixture.launcher.kill("SIGTERM");
 		expect(await fixture.closed()).toEqual({ code: 128 + 15, signal: null });
 		expect(isRunning(fixture.binaryPid)).toBe(false);
+	});
+
+	it("forwards a signal that arrives at the moment the binary starts", async () => {
+		const dir = await createLauncherDir("#!/bin/sh\nexec sleep 2\n");
+		const preload = join(dir, "signal-at-start.cjs");
+		await writeFile(
+			preload,
+			`const childProcess = require("node:child_process");
+const { spawn } = childProcess;
+childProcess.spawn = (...args) => {
+	const child = spawn(...args);
+	process.kill(process.pid, "SIGTERM");
+	return child;
+};
+`,
+		);
+		const { status, signal } = runLauncher(dir, [], ["--require", preload]);
+		expect({ status, signal }).toEqual({ status: 128 + 15, signal: null });
 	});
 
 	it("waits for the binary on Ctrl+C without delivering SIGINT to it twice", async () => {

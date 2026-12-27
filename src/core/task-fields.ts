@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import type { RecordCommit, RecordFile } from "../git/record-reader.ts";
-import { comparableTasks } from "../markdown/task-body.ts";
+import { comparableTasks, taskWithDetails } from "../markdown/task-body.ts";
 import { TASK_FIELDS, type Task, type TaskField, type TaskFieldTimes, type TaskUpdateInput } from "../types/index.ts";
 import { RecordRefusedError } from "../utils/entity-id.ts";
+import { getRevision } from "../utils/revision.ts";
 import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { normalizeLineEndings, recordHistory } from "./record-history.ts";
@@ -32,18 +32,15 @@ export function checkAssignment(project: string, visible: Task, input: TaskUpdat
 			throw new RecordRefusedError(`${visible.id} is now unassigned. Review it and try again without --take-over.`);
 		return;
 	}
-	const revision = createHash("sha256")
-		.update(
-			JSON.stringify([
-				project,
-				canonicalTaskId(visible.id),
-				visible.createdDate,
-				visible.assignee,
-				visible.fieldUpdatedAt?.assignee,
-			]),
-		)
-		.digest("hex")
-		.slice(0, 24);
+	const revision = getRevision(
+		JSON.stringify([
+			project,
+			canonicalTaskId(visible.id),
+			visible.createdDate,
+			visible.assignee,
+			visible.fieldUpdatedAt?.assignee,
+		]),
+	);
 	if (input.takeOver === revision) return;
 	const action = input.assignee.length
 		? `Replace the assignment with ${input.assignee.join(", ")}?`
@@ -84,6 +81,20 @@ function comparableContent(task: Task): string {
 	);
 }
 
+/**
+ * The revision of a task or draft as a person sees it. The text, status, assignee and labels can come from different
+ * branches (see `resolveTaskFields`), so the hash of one file cannot say whether the shown task has changed.
+ * Its board position and its times are left out, because an edit of the text does not replace them.
+ *
+ * An edit compares this value with the one that a read printed, so both must get the same value for an unchanged task.
+ * That is why `id` and `subtasks` are left out too: an ID can be written in several ways (TASK-1 and task-01), and a
+ * read fills `subtasks` from the other tasks.
+ */
+export function taskRevision(shown: Task): string {
+	const text = comparableContent({ ...taskWithDetails(shown), id: "", subtasks: undefined });
+	return getRevision(JSON.stringify([text, shown.status, shown.assignee, shown.labels]));
+}
+
 export function sameField(a: Task, b: Task, field: TaskField): boolean {
 	if (field === "content") {
 		const [left, right] = comparableTasks(a, b);
@@ -120,7 +131,7 @@ export function advanceFieldTime(task: Task, field: TaskField, visible?: Task): 
 /** A hand edit may have changed a field without advancing its timestamp.
  * Keep its file time before a later save changes the file time again. */
 export function preserveManualChanges(local: Task, committed: Task): Task {
-	if (!local.lastModified || local.revision === committed.revision || !taskIdsEqual(local.id, committed.id))
+	if (!local.lastModified || local.fileRevision === committed.fileRevision || !taskIdsEqual(local.id, committed.id))
 		return local;
 	let times = local.fieldUpdatedAt;
 	for (const field of TASK_FIELDS) {
@@ -181,7 +192,7 @@ function version(
 	task: Task,
 	parents: TaskVersion[],
 	at: number,
-	revision = task.revision ?? "",
+	revision = task.fileRevision ?? "",
 	recorded = at,
 ): TaskVersion {
 	const fields = {} as TaskVersion["fields"];
@@ -225,12 +236,12 @@ export function taskHistory(steps: RecordCommit[], parse: (file: RecordFile) => 
 
 function evidence(record: Candidate, committed: TaskVersion | undefined, baseline: Task | undefined): TaskVersion {
 	const { task } = record;
-	if (committed && task.revision === committed.task.revision) return committed;
+	if (committed && task.fileRevision === committed.task.fileRevision) return committed;
 	const parent = committed ?? (baseline ? version(baseline, [], 0) : undefined);
 	const written = record.lastModified.getTime() || 0;
 	const fallback =
 		!parent && record.workingCopy && task.updatedDate ? parseStoredUtcDate(task.updatedDate)?.getTime() : undefined;
-	return version(task, parent ? [parent] : [], fallback ?? written, task.revision ?? record.branch, written);
+	return version(task, parent ? [parent] : [], fallback ?? written, task.fileRevision ?? record.branch, written);
 }
 
 /** Resolve independently edited fields without ever making the combined row a mutation target. */

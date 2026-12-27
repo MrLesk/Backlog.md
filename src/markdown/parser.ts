@@ -13,7 +13,7 @@ import {
 import { parseSourceQuestion } from "../utils/decision-source-question.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
-import { getTaskRevision } from "../utils/task-revision.ts";
+import { getRevision } from "../utils/revision.ts";
 import { formatUtcTimestamp, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { DOCUMENT_EXCLUSION_FIELD, markdownHeader, readMarkdownFile } from "./document-file.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
@@ -132,7 +132,7 @@ export function parseTaskSummary(content: string): Task {
 	const questions = rawContent ? readTaskQuestions(rawContent) : [];
 
 	return {
-		revision: getTaskRevision(content),
+		fileRevision: getRevision(content),
 		fieldUpdatedAt: readFieldTimes(frontmatter.field_updated_at),
 		id,
 		title: String(frontmatter.title || ""),
@@ -185,7 +185,7 @@ export function parseDecision(content: string): Decision {
 	const pendingPromotion = readPendingPromotion(frontmatter.promotion_pending);
 
 	return {
-		revision: getTaskRevision(content),
+		revision: getRevision(content),
 		id: String(frontmatter.id || ""),
 		title: String(frontmatter.title || ""),
 		date: normalizeDate(frontmatter.date),
@@ -206,7 +206,7 @@ export function parseDecision(content: string): Decision {
 }
 
 export function parseDocument(content: string, path?: string): Document {
-	const revision = getTaskRevision(content);
+	const revision = getRevision(content);
 	const header = path === undefined ? "" : markdownHeader(content);
 	if (path !== undefined && !header) {
 		return { revision, ...readMarkdownFile(content.replace(/^\uFEFF/, ""), path, "") };

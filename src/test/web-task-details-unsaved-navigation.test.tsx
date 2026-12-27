@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Link, MemoryRouter, useLocation } from "react-router-dom";
+import { toTaskDetail } from "../core/task-detail.ts";
 import type { Task } from "../types/index.ts";
 import TaskDetails from "../web/components/TaskDetails";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
@@ -96,12 +97,15 @@ const renderTask = async (
 		availableStatuses?: string[];
 		availableTasks?: Task[];
 		definitionOfDoneDefaults?: string[];
+		revision?: string;
 		onClose?: () => void;
 		onSubmit?: (created: Partial<Task>) => Promise<void>;
 	} = {},
 ): Promise<HTMLElement> => {
 	setupDom();
 	currentPath = "";
+	const corpus = { tasks: [task, dependency], archivedTasks: [], statuses: undefined };
+	const detail = shownTask && { ...toTaskDetail(shownTask, corpus), revision: options.revision };
 	const container = document.getElementById("root");
 	activeRoot = createRoot(container as HTMLElement);
 	await act(async () => {
@@ -112,7 +116,7 @@ const renderTask = async (
 						<LocationProbe />
 						<Link to="/milestones">Milestones</Link>
 						<TaskDetails
-							task={shownTask}
+							task={detail}
 							presentation={shownTask ? "page" : "panel"}
 							onTogglePresentation={() => {}}
 							onClose={options.onClose ?? (() => {})}
@@ -223,7 +227,7 @@ afterEach(() => {
 });
 
 it("restores the displayed status when completion is declined and forces only a confirmed change", async () => {
-	const container = await renderTask({ ...task, revision: "initial" });
+	const container = await renderTask(task, { revision: "initial" });
 	const status = findCombobox(container, "Task status");
 	const originalFetch = globalThis.fetch;
 	const requests: { status: string; expectedRevision: string; force?: boolean }[] = [];
@@ -275,7 +279,7 @@ it("asks before creating a finished task with unchecked Definition of Done defau
 });
 
 it("restores the current assignee when cancelled and confirms only the reviewed assignment", async () => {
-	const container = await renderTask({ ...task, assignee: ["@alex"], revision: "initial" });
+	const container = await renderTask({ ...task, assignee: ["@alex"] }, { revision: "initial" });
 	const remove = () => container.querySelector("button[aria-label='Remove @alex']");
 	const originalFetch = globalThis.fetch;
 	const requests: { assignee?: string[]; takeOver?: string; expectedRevision?: string }[] = [];

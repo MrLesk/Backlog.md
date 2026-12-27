@@ -1,12 +1,11 @@
 import { type ComponentProps, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { Task } from "../../types";
 import { isValidTaskId } from "../../utils/task-id";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
-import { ApiError, readMovedFailureState } from "../lib/api";
+import { ApiError, type BrowserTaskDetail, readMovedFailureState } from "../lib/api";
 import { buildCloseOverlayPanelNavigation } from "../lib/record-panel";
 import {
 	isQuestionFragment,
@@ -87,7 +86,7 @@ export default function TaskSession({ taskId, presentation, sourceTaskId, active
 	}, [apiClient, taskId, dataVersion]);
 
 	/** `updated` is the save response, the same task detail that `fetchTask` reads. */
-	function acknowledge(updated: Task) {
+	function acknowledge(updated: BrowserTaskDetail) {
 		// Invalidate outstanding reads before publishing the acknowledged revision.
 		read.current = null;
 		setTask(updated);

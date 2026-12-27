@@ -240,14 +240,14 @@ function separateIndependentAdditions(group: TaskIdentityGroup): void {
 			records.every((row) => taskCreationSecond(row) === taskCreationSecond(local))
 		)
 			continue;
-		const localOrigin = headOrigin ?? local?.task?.revision;
+		const localOrigin = headOrigin ?? local?.task?.fileRevision;
 		const origins = new Map<string, TaskIdentityRecord[]>();
 		for (const record of records) {
-			const sameAsLocal = local && record.task?.revision === local.task?.revision;
+			const sameAsLocal = local && record.task?.fileRevision === local.task?.fileRevision;
 			const origin =
 				record.workingCopy || record.baseline || sameAsLocal
 					? localOrigin
-					: (record.committed?.introduced ?? record.task?.revision);
+					: (record.committed?.introduced ?? record.task?.fileRevision);
 			const key = origin ?? "unresolved";
 			const copies = origins.get(key) ?? [];
 			copies.push(record);

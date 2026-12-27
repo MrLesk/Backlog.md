@@ -95,6 +95,43 @@ describe("embedded Groma requests", () => {
 		}
 	});
 
+	it.each([
+		{ options: "--no-scan --host", startedWith: ["web", "--port", "0", "--no-scan", "--host", "127.0.0.1"] },
+		{ options: "--no-scan", startedWith: ["web", "--port", "0", "--no-scan"] },
+	])("keeps the viewer on this computer when Groma can set its host: %j", async ({ options, startedWith }) => {
+		const root = await createTestDirOutsideRepository("groma-host");
+		const originalBin = process.env.GROMA_BIN;
+		const host = new GromaPluginHost(
+			root,
+			() => null,
+			() => [],
+		);
+		try {
+			const cli = join(root, "groma.js");
+			const started = join(root, "started");
+			await Bun.write(
+				cli,
+				`if (process.argv.includes("--help")) {
+	console.log("${options}");
+} else {
+	await Bun.write("started", JSON.stringify(process.argv.slice(2)));
+	process.stdin.resume();
+}`,
+			);
+			process.env.GROMA_BIN = `bun ${cli}`;
+			const request = host.proxyRequest(new Request(`${pluginUrl}/`));
+			await waitUntil(() => Bun.file(started).size > 0, "Groma to receive its options");
+			expect(await Bun.file(started).json()).toEqual(startedWith);
+			await host.stop();
+			await request;
+		} finally {
+			await host.stop();
+			if (originalBin === undefined) delete process.env.GROMA_BIN;
+			else process.env.GROMA_BIN = originalBin;
+			await safeCleanup(root);
+		}
+	});
+
 	it.each(["//other.invalid/", "/\\other.invalid/"])(
 		"rejects ambiguous paths before contacting the viewer (%s)",
 		async (path) => {

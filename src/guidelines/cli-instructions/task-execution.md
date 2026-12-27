@@ -17,6 +17,7 @@ Follow this order before writing code for non-trivial work:
 5. **Record the current plan in the task before coding:**
    - `backlog task edit {{TASK_ID:123}} --plan $'1. First step\n2. Second step'`
    - Extend an existing plan with repeatable `--append-plan`, or combine `--plan` and `--append-plan` to replace first and append in CLI order (`backlog task edit {{TASK_ID:123}} --plan "1. Revised approach" --append-plan "2. Verify it"`).
+   - When you replace text that you read earlier, add `--revision` so that you do not overwrite newer changes. See `backlog agent-instructions records`.
 6. **Review checkpoint:** If the plan contains a material product, architecture, or workflow decision, or the project or user requires plan review, present it and wait for explicit approval before implementation.
 
 ### Execution Workflow

@@ -115,6 +115,7 @@ async function inspectGromaCli(signal: AbortSignal) {
 			command,
 			needsUpgrade: !options.includes("--no-scan"),
 			supportsThemeFile: options.includes("--theme-file"),
+			supportsHost: options.includes("--host"),
 		};
 	} catch {
 		return null;
@@ -406,6 +407,8 @@ export class GromaPluginHost {
 			if (cli.needsUpgrade) {
 				throw new Error("Upgrade Groma to open the map. Backlog requires groma web --no-scan.");
 			}
+			// Only this server talks to the map, so it stays on this computer even when the project's Groma config sets webHost.
+			const hostArgs = cli.supportsHost ? ["--host", "127.0.0.1"] : [];
 			const themeArgs = cli.supportsThemeFile ? await this.ensureThemeArgs() : [];
 			const backlogPort = this.getBacklogPort();
 			const env: Record<string, string | undefined> = {
@@ -422,7 +425,7 @@ export class GromaPluginHost {
 			};
 			// A stop can race the CLI probe, theme writes or version lookup.
 			signal.throwIfAborted();
-			const proc = Bun.spawn([...cli.command, "web", "--port", "0", "--no-scan", ...themeArgs], {
+			const proc = Bun.spawn([...cli.command, "web", "--port", "0", "--no-scan", ...hostArgs, ...themeArgs], {
 				cwd: this.rootDir,
 				signal,
 				// Groma sees EOF even if Backlog is killed before it can shut down.

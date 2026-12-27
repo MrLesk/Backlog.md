@@ -1,6 +1,6 @@
 ## Local Development
 
-> **Runtime requirements:** CI, release builds and Nix use Bun 1.5.0 and Node.js 26.13.1.
+> **Runtime versions:** CI and release builds pin Bun 1.5.0 and Node.js 26.13.1. The Nix package uses the same Bun release.
 
 Run these commands to bootstrap the project:
 
@@ -8,19 +8,8 @@ Run these commands to bootstrap the project:
 bun install --linker=isolated
 ```
 
-Bun 1.5.0 keeps the upstream Brotli decoder and compromised eMudhra
-certificate fixes from Bun 1.4.4. Release executables embed that runtime;
-updating a separate Bun installation does not patch an existing executable. CI
-still constructs its own filtered certificate bundle for project-controlled
-downloads. The Nix lock updater uses the pinned Node/npm build tools to
-download its generator. Hosted runner trust during initial action preparation
-remains the runner vendor's responsibility.
-
-The shipped Backlog CLI delegates remote fetches to native Git. Git uses the
-user's certificate, proxy and verification configuration. Backlog does not
-replace the user's certificate store or impose its own HTTPS-proxy policy.
-These environment settings remain the responsibility of the installed tools;
-Backlog's build and release workflows manage their own download trust.
+The Backlog CLI uses the installed Git for remote fetches. Git reads the user's
+own certificate and proxy settings, and Backlog does not change them.
 
 Run tests:
 
@@ -51,13 +40,6 @@ defines its own `check` and `lint` scripts. The project's `bun run lint` writes 
 
 For contribution guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The external Groma map action installs its own Node.js 26.12.1 and npm 12.2.1.
-These versions are fixed in the [action](https://github.com/MrLesk/groma.md-action/blob/v1.2.4/action.yml)
-and its [installer](https://github.com/MrLesk/groma.md-action/blob/v1.2.4/prepare-trust.mjs).
-That npm copy still contains ip-address 10.7.2
-([advisory](https://github.com/advisories/GHSA-rxp7-6hxx-x8q5)) and Undici 6.29.0
-([upstream fix](https://github.com/nodejs/undici/releases/tag/v6.29.1)).
-
 ## Standalone Builds
 
 `bun run build` produces a standalone executable. CI and release workflows
@@ -79,11 +61,11 @@ to check the packaged CLI, static export and live browser.
 On macOS this also opens both task pages in WebKit and checks that the edited
 task appears after the JavaScript runs.
 
-For cross compilation, run `node scripts/prepare-bun-runtime.cjs <target>` with
-patched Node first, then set `BACKLOG_BUILD_EXECUTABLE_PATH` to its printed
-executable path. The helper verifies the official release SHA-256 before
-extracting the target runtime. CI exports this path automatically, keeping
-every target on the same verified Bun release.
+For cross compilation, first run `node scripts/prepare-bun-runtime.cjs <target>`
+with the Node.js version CI uses, then set `BACKLOG_BUILD_EXECUTABLE_PATH` to
+its printed executable path. The helper verifies the official release SHA-256
+before extracting the target runtime. CI exports this path automatically,
+keeping every target on the same verified Bun release.
 
 Set `BACKLOG_BUILD_OUTDIR` to emit JavaScript and browser assets instead. Nix
 and integration tests use this bundle path, which has no bytecode, AOT or
@@ -97,24 +79,19 @@ bun2nix's patch helper, using the same patch files as Bun installation.
 Regenerate `bun.nix` whenever `bun.lock` changes:
 
 ```bash
-SSL_CERT_FILE=/path/to/incident-filtered-ca-bundle.pem bun run update-nix
+bun run update-nix
 ```
 
-The command requires patched Node 26.12.1 or later and a readable, nonempty
-filtered CA bundle before resolving the generator. Inside `nix develop`, it uses
-the local bun2nix only after verifying version 2.1.2. Otherwise it requires npm
-12.2.0 or later (CI and Nix pin 12.2.3) and downloads the exact bun2nix 2.1.2
-package through native npm under that same Node, with explicit `--cafile` and `--strict-ssl=true`. npm retains
-its normal authentication, registry and proxy configuration. The generator then
-runs locally; it does not download packages through Bun. Commit the resulting
-`bun.nix` change together with the lockfile change. bun2nix 2.1.2 requires
-Bun lock format 1; update the existing lock instead of regenerating format 2.
+The command downloads and runs bun2nix 2.1.2. Commit the resulting `bun.nix`
+change together with the lockfile change. CI fails when `bun.nix` does not match
+`bun.lock`. bun2nix 2.1.2 requires Bun lock format 1; update the existing lock
+instead of regenerating format 2.
+
 Validate the package with:
 
 ```bash
 nix build .#backlog-md
 ./result/bin/backlog --version
-nix flake check
 ```
 
 The package build also checks task creation, reading, listing, editing and failed-write exit status.
@@ -129,15 +106,8 @@ unified x64 runtime. It requires SSE4.2 and selects CPU-specific paths at
 runtime. Dependency installation, the non-compile bundle build, the development
 shell, and the installed application all use that runtime. Project format and
 lint commands use the Biome version pinned in `bun.lock` rather than a second
-Nix-provided version. The development shell uses official Node.js 26.13.1
-archives with published SHA-256 digests and npm 12.2.3 from its integrity-pinned
-registry archive. On Linux, `patchelf --no-sort` preserves the Node binary's header
-order. The pinned Nixpkgs provides Brotli 1.2.1, which includes the decoder fix for
-CVE-2026-111497 used by curl and Git.
-The development shell pins tools without overriding the host's Git/npm
-certificate or proxy settings. Build checks use their own filtered certificate
-bundle. Commands that download dependencies use an explicit CA bundle as shown
-above; entering the shell does not select that bundle for unrelated commands.
+Nix-provided version. The development shell also provides bun2nix, Node.js 26
+and Git.
 
 The Nix install check executes the packaged CLI natively and under QEMU's Ivy
 Bridge CPU model. JSC's JIT is disabled only for the emulated check because it

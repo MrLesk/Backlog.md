@@ -61,9 +61,27 @@ Each task keeps one displayed version. Changes to status, assignees and labels h
 
 Edits always target a file in the selected checkout. Follow the branch named in a refusal to edit a task, document or decision that comes from elsewhere. Local task readiness checks the prerequisites available here. A dependency finished elsewhere can still block local work.
 
-To claim a task, use `backlog task edit 7 -a @sam`. If someone is assigned, even under the same name, the first attempt stops before applying the edit. Review the current holder. To confirm, repeat the same single-task command with `--take-over` and the revision printed by Backlog. If the assignment changes, review the new holder before trying again. Clearing an assignment with `--clear-assignees` also requires confirmation.
+To claim a task, use `backlog task edit 7 -a @sam`. If someone is assigned, even under the same name, the first attempt stops before applying the edit. Review the current holder. To confirm, repeat the same single-task command with the `--take-over` value printed in the refusal. If the assignment changes, review the new holder before trying again. Clearing an assignment with `--clear-assignees` also requires confirmation.
 
 Backlog processes coordinate saves and ID allocation through short local locks. A busy record can be retried after the other edit finishes. If an editor reports that the file changed, review the latest record before replacing text. External editors and other clones do not share these locks. A successful file save can outlive a failed Git commit. Check the saved file and `git status` before repeating the command.
+
+### Do not overwrite newer text
+
+By default, an edit replaces the stored text, even if someone changed it after you read it. To prevent this, pass `--revision` with the revision that you read:
+
+```bash
+backlog task view 7 --plain    # prints "Revision: 3f9a1c4b2d5e"
+backlog task edit 7 --plan "New plan" --revision 3f9a1c4b2d5e
+```
+
+If the task has changed in the meantime, Backlog refuses the edit, saves nothing and exits with code 1. Read the task again, add your change to the new text and repeat the edit with the new revision. `draft edit`, `doc edit` and `decision edit` have the same flag.
+
+Use the flag when an edit replaces text that you read earlier: a description, plan, notes, final summary, document body or decision section. `--append-notes` and `--comment` keep the other text and do not need it.
+
+- `task view`, `draft view` and `decision view` print the revision with the other metadata. `doc view --plain` prints it to stderr, because stdout is the exact file. In `--json` output, it is the `revision` field.
+- A successful edit prints the new revision, so the next edit needs no new read.
+- The revision of a task covers its text, status, assignees and labels as you see them, including changes from other branches. Its position on the board and the times of its changes do not count.
+- The edit forms in the browser use the same check. They show a notice when a newer version exists.
 
 ## Documentation
 
@@ -130,6 +148,7 @@ Use the document ID for a managed record or the exact path under the configured 
 | Add a modified file | `backlog task edit 7 --add-modified-file src/api.ts` |
 | Replace modified files | `backlog task edit 7 --modified-file src/api.ts --modified-file src/cli.ts` |
 | Replace plan | `backlog task edit 7 --plan "Implementation approach"`    |
+| Replace plan only if the task has not changed | `backlog task edit 7 --plan "Implementation approach" --revision 3f9a1c4b2d5e` |
 | Append plan | `backlog task edit 7 --append-plan "Verify on staging"` |
 | Add AC      | `backlog task edit 7 --ac "New criterion" --ac "Another one"` |
 | Add DoD     | `backlog task edit 7 --dod "Ship notes"` |
@@ -267,7 +286,7 @@ Task list, search and view compute two flags from all visible tasks, including d
 
 Task list, search and view include `openQuestionCount`, the number of unanswered questions on each task. The count is `0` when no questions are open. `needsFeedback` is `true` exactly when the count is greater than zero. Draft list entries omit both fields. Questions live in the task body and have no effect on status, assignee, or readiness.
 
-Task view includes the same progress counts and `archived` alongside the full checklist and adds `path`, `description`, `dependencyGraph`, `readiness`, `references`, `documentation`, `modifiedFiles`, `subtasks`, `acceptanceCriteria`, `definitionOfDone`, `implementationPlan`, `implementationNotes`, `questions`, `comments`, `finalSummary`, and `workflowHistory`. `path` is relative to the project root. Checklist entries contain `index`, `text`, and `checked`. Comment and question entries contain `index`, `body`, `createdAt`, and `author`. Each question has an `answers` array in reply order. Each answer has a one-based `index`, `body`, `createdAt`, and `author`. An empty array means the question is open. A linked decision includes `decisionId` and `decisionAnswer`, the answer number. Workflow history entries contain `at`, `author` (self-reported, or `null`), `from`, `status`, `checked`, and `unchecked`; `checked` and `unchecked` each contain the `ac` and `dod` item numbers. See "Workflow history" for what each entry records.
+Task view includes the same progress counts and `archived` alongside the full checklist and adds `revision`, `path`, `description`, `dependencyGraph`, `readiness`, `references`, `documentation`, `modifiedFiles`, `subtasks`, `acceptanceCriteria`, `definitionOfDone`, `implementationPlan`, `implementationNotes`, `questions`, `comments`, `finalSummary`, and `workflowHistory`. `revision` is the value for `--revision` (see "Do not overwrite newer text"). `doc view` and `decision view` have it too. `path` is relative to the project root. Checklist entries contain `index`, `text`, and `checked`. Comment and question entries contain `index`, `body`, `createdAt`, and `author`. Each question has an `answers` array in reply order. Each answer has a one-based `index`, `body`, `createdAt`, and `author`. An empty array means the question is open. A linked decision includes `decisionId` and `decisionAnswer`, the answer number. Workflow history entries contain `at`, `author` (self-reported, or `null`), `from`, `status`, `checked`, and `unchecked`; `checked` and `unchecked` each contain the `ac` and `dod` item numbers. See "Workflow history" for what each entry records.
 
 Task view also carries `dependencyGraph`, a property of the task detail that is derived from the whole visible corpus at read time and never stored in the Markdown file. `task.dependencies` stays the task's own list of direct dependency IDs, unchanged. `task.dependencyGraph` contains `root` (the selected task's ID), `nodes`, and `edges`. Each edge is `{ "from": ..., "to": ... }` and always points from the task that declares the dependency to the task it depends on, so `to` blocks `from`. Each node contains `id`, `title`, `status`, `state`, `completed`, `dependencyDepth`, and `dependentDepth`. The two depths are the shortest hop counts from the root: `0` is the root itself, `1` is a direct relationship, anything higher is transitive, and `null` means the node is not reachable in that direction. Nodes are listed root first and then by task ID, edges by `from` and then `to`. See "Dependency Management" for what the graph covers and how it reports identities it cannot resolve.
 
@@ -544,7 +563,7 @@ Dependents (2 direct, 2 total):
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
 | Web interface | `backlog browser` (opens the web UI on `127.0.0.1:6420` by default) |
-| Web custom port | `backlog browser --port 8080 --no-open` |
+| Web custom port | `backlog browser --port 8080 --no-open` (`--port 0` uses any free port) |
 | Static site export | `backlog browser export public/backlog` (or filter sections with `--tasks`, `--docs`, `--decisions`, `--milestones`) |
 
 With default settings, the Web UI listens only on `127.0.0.1`; it is not reachable from other devices on the LAN or VPN.

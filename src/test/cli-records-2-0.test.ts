@@ -37,6 +37,48 @@ afterEach(async () => {
 });
 
 describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobility", () => {
+	it.each([
+		{ record: "task", create: ["Export"], id: "TASK-1", edit: "--plan", file: "tasks/task-1 - Export.md" },
+		{ record: "draft", create: ["Export"], id: "DRAFT-1", edit: "--notes", file: "drafts/draft-1 - Export.md" },
+		{ record: "doc", create: ["Export", "-c", "Steps"], id: "doc-1", edit: "--content", file: "docs/Export.md" },
+		{ record: "decision", create: ["Export"], id: "decision-1", edit: "--context", file: "decisions/Export.md" },
+	])("refuses a $record edit with an outdated --revision", async ({ record, create, id, edit, file }) => {
+		await initializeFilesystemTestProject(new Core(root), "Revisions");
+		const run = (...args: string[]) => runCli(root, record, ...args);
+		const revisionIn = (output: Buffer) => output.toString().match(/^Revision: (\S+)$/m)?.[1] ?? "";
+		const stored = () => readFile(join(root, "backlog", file), "utf8");
+		expect((await run("create", ...create)).exitCode).toBe(0);
+		const view = async () => {
+			const { stdout, stderr } = await run("view", id, "--plain");
+			if (record !== "doc") return revisionIn(stdout);
+			// stdout of a document is its file. The console adds the last line ending.
+			expect(stdout.toString()).toBe(`${await stored()}\n`);
+			return revisionIn(stderr);
+		};
+		const read = await view();
+		expect(read).toBeTruthy();
+
+		const other = await run("edit", id, edit, "Text of another agent");
+		expect(other.exitCode).toBe(0);
+		expect(revisionIn(other.stdout)).toBe(await view());
+
+		if (record !== "draft") {
+			const json = await run("view", id, "--json");
+			expect(json.stdout.toString()).toContain(`"revision": "${revisionIn(other.stdout)}"`);
+		}
+
+		const before = await stored();
+		const refused = await run("edit", id, edit, "Text from an old read", "--revision", read);
+		expect(refused.exitCode).toBe(1);
+		// An empty shell variable must not turn the check off.
+		expect((await run("edit", id, edit, "Text from an old read", "--revision", "")).exitCode).toBe(1);
+		expect(await stored()).toBe(before);
+
+		const saved = await run("edit", id, edit, "Both texts", "--revision", revisionIn(other.stdout));
+		expect(saved.exitCode).toBe(0);
+		expect(await stored()).toContain("Both texts");
+	});
+
 	it("excludes a guide by frontmatter and brings it back without changing its Markdown", async () => {
 		const core = new Core(root);
 		await initializeFilesystemTestProject(core, "Docs");

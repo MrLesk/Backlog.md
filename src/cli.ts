@@ -5,7 +5,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { stdin as input } from "node:process";
 import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
-import { Command, Option, type OptionValues } from "commander";
+import { Command, InvalidArgumentError, Option, type OptionValues } from "commander";
 import blessed from "neo-neo-bblessed";
 import {
 	addAgentInstructions,
@@ -86,7 +86,7 @@ import {
 import { multipleProjectsMessage } from "./core/superproject-queries.ts";
 import { TaskCompletionConflict } from "./core/task-completion.ts";
 import { loadSearchListItems, loadTaskDetail } from "./core/task-detail.ts";
-import { TaskAssignmentConflict } from "./core/task-fields.ts";
+import { TaskAssignmentConflict, taskRevision } from "./core/task-fields.ts";
 import { upgradeV1Project } from "./core/upgrade-v1.ts";
 import { selectWorkspaceProject } from "./core/workspace.ts";
 import {
@@ -484,6 +484,19 @@ function parseMilestoneTaskHandling(value: string | undefined): MilestoneRemoveA
 
 function readAuthor(name: string): string {
 	return name.replace(/\s+/g, " ").trim();
+}
+
+const REVISION_FLAG = "--revision <revision>";
+const REVISION_HELP = "refuse the edit if the record has changed since this revision";
+/** One note for the help of every edit command that has the flag. */
+const REVISION_NOTE =
+	"If an edit replaces text that you read earlier, pass --revision with the value of its 'Revision:' line. The edit is then refused if someone changed the record in the meantime.";
+
+/** An empty shell variable must not turn the check off, so a blank value is an error. */
+function readRevision(value: string): string {
+	const revision = value.trim();
+	if (!revision) throw new InvalidArgumentError("A revision cannot be blank.");
+	return revision;
 }
 
 function hasCreateFieldFlags(options: Record<string, unknown>): boolean {
@@ -2566,6 +2579,7 @@ addListWindowOptions(taskListCommand)
 
 function printTaskUpdate(label: string, previousId: string, result: TaskEditResult) {
 	console.log(`Updated ${label.toLowerCase()} ${result.task.id}`);
+	console.log(`Revision: ${taskRevision(result.task)}`);
 	const message = formatVacatedIdCleanupMessage(previousId, result);
 	if (message) console.log(message);
 }
@@ -2699,6 +2713,13 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		process.exitCode = 1;
 		return;
 	}
+	if (options.revision !== undefined && taskIds.length !== 1) {
+		console.error(
+			`--revision requires one ${target.label.toLowerCase()}, because every ${target.label.toLowerCase()} has its own revision.`,
+		);
+		process.exitCode = 1;
+		return;
+	}
 	const shouldUseWizard = hasInteractiveTTY && !hasEditFieldFlags(options);
 	if (!shouldUseWizard && !taskId) {
 		printMissingRequiredArgument("taskId");
@@ -2769,7 +2790,8 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		}
 
 		try {
-			const save = (force: boolean) => target.update(core, existingTaskForWizard, { ...wizardInput, force });
+			const save = (force: boolean) =>
+				target.update(core, existingTaskForWizard, { ...wizardInput, force, expectedRevision: options.revision });
 			let updatedTask: TaskEditResult | undefined;
 			try {
 				updatedTask = await saveTaskWizard(save);
@@ -3101,7 +3123,12 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	}
 
 	const edit = (task: Task) => {
-		const input = { ...buildTaskUpdateInput(editArgs), force: options.force, takeOver: options.takeOver };
+		const input = {
+			...buildTaskUpdateInput(editArgs),
+			force: options.force,
+			takeOver: options.takeOver,
+			expectedRevision: options.revision,
+		};
 		return target.update(core, task, input, selection);
 	};
 	if (taskIds.length === 1) {
@@ -3119,7 +3146,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	}
 
 	// A batch writes the same change to independent files, so one failure must not stop the rest.
-	// The outcome of each task is the useful output here, so a batch reports one line per task
+	// The outcome of each task is the useful output here, so a batch reports it with the new revision
 	// rather than repeating a full task body for every ID.
 	for (const task of resolvedTasks) {
 		try {
@@ -3143,6 +3170,7 @@ function configureEditCommand(cmd: Command) {
 	// Parser errors happen before the action can write, so they always get the sentence.
 	cmd.configureOutput({ outputError: (text, write) => write(`${text}${NO_CHANGES_APPLIED}\n`) });
 	return cmd
+		.option(REVISION_FLAG, REVISION_HELP, readRevision)
 		.optionsGroup("Core fields:")
 		.option("-t, --title <title>", "set title (renames the Markdown file while keeping the ID)")
 		.option("-d, --description <text>", "replace description")
@@ -3264,6 +3292,8 @@ function configureEditCommand(cmd: Command) {
 		.option("--plain", "print plain text confirmation (default)");
 }
 
+const TASK_REVISION_NOTE = `${REVISION_NOTE} --append-notes and --comment do not need it.`;
+
 /** The list flag rule as task edit and draft edit help states it. */
 const EDIT_LIST_MUTATION_NOTE =
 	"Lists take comma-separated values or repeated flags. A plain flag (--label, --dep, --ref, --doc, --decision, --modified-file) replaces the whole list. Use --add-* or --remove-* for individual entries. Use --clear-* to empty a list. A blank list value rejects the entire edit. Do not mix replacement, clearing and incremental changes for the same list. Use -a to replace assignees or --clear-assignees to remove everyone. Checklists append with --ac and --dod and use 1-based indices. Use --acceptance-criteria to replace all criteria or --clear-ac to remove them. Comments are append-only with --comment.";
@@ -3282,6 +3312,7 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 	],
 	markdownFlag: "description",
 	notes: [
+		TASK_REVISION_NOTE,
 		EDIT_LIST_MUTATION_NOTE,
 		"Edits change files in this checkout. If the task is already assigned, review the holder and repeat the edit for that task with the printed --take-over revision to confirm.",
 	],
@@ -3373,7 +3404,7 @@ async function handleSuperprojectTaskView(
 		return;
 	}
 	if (outputMode === "plain") {
-		console.log(formatTaskPlainText(await loadTaskDetail(resolved.core, resolved.task)));
+		console.log(formatTaskPlainText(await loadTaskDetail(resolved.core, resolved.task), { showRevision: true }));
 		return;
 	}
 	const { openSubprojectUnifiedSession } = await import("./ui/superproject-session.ts");
@@ -3417,7 +3448,7 @@ addHelpSchema(taskCmd.command("view <taskId>"), {
 		}
 
 		if (outputMode === "plain") {
-			console.log(formatTaskPlainText(await loadTaskDetail(core, task)));
+			console.log(formatTaskPlainText(await loadTaskDetail(core, task), { showRevision: true }));
 			return;
 		}
 
@@ -3618,7 +3649,7 @@ taskCmd
 		}
 
 		if (outputMode === "plain") {
-			console.log(formatTaskPlainText(await loadTaskDetail(core, task)));
+			console.log(formatTaskPlainText(await loadTaskDetail(core, task), { showRevision: true }));
 			return;
 		}
 
@@ -3642,7 +3673,7 @@ async function viewDraftById(core: Core, taskId: string, options?: { plain?: boo
 		}
 		const usePlainOutput = isPlainRequested(options) || shouldAutoPlain;
 		if (usePlainOutput) {
-			console.log(formatTaskPlainText(await loadTaskDetail(core, draft)));
+			console.log(formatTaskPlainText(await loadTaskDetail(core, draft), { showRevision: true }));
 			return;
 		}
 		await viewTaskEnhanced(draft, { startWithDetailFocus: true, core });
@@ -3761,7 +3792,7 @@ const draftEditCommand = addHelpSchema(draftCmd.command("edit [taskId]"), {
 		{ flag: "--type", description: () => `set task type: ${taskType()} (pass "" to clear)` },
 	],
 	markdownFlag: "description",
-	notes: [EDIT_LIST_MUTATION_NOTE],
+	notes: [TASK_REVISION_NOTE, EDIT_LIST_MUTATION_NOTE],
 	examples: ['backlog draft edit DRAFT-1 -t "Renamed draft"', "backlog draft edit DRAFT-1 --check-ac 1"],
 }).description("edit an existing draft");
 configureEditCommand(draftEditCommand).action(async (taskId: string | undefined, options) => {
@@ -4480,6 +4511,7 @@ function registerRecordCommands(parent: Command) {
 		],
 		markdownFlag: "content",
 		notes: [
+			REVISION_NOTE,
 			"Managed documents also support --label, --add-label, --remove-label and moving with --path. Blank label values reject the edit. Use --clear-labels to remove all labels.",
 		],
 		examples: [
@@ -4489,6 +4521,7 @@ function registerRecordCommands(parent: Command) {
 		],
 	})
 		.description("edit a document")
+		.option(REVISION_FLAG, REVISION_HELP, readRevision)
 		.option("--title <title>", "update document title")
 		.option("--content <content>", "replace the body with nonblank Markdown")
 		.option("--clear-content", "erase the document body, cannot be combined with --content")
@@ -4512,9 +4545,11 @@ function registerRecordCommands(parent: Command) {
 				labels: options.clearLabels ? [] : parseDelimitedStringList(options.label),
 				addLabels: parseDelimitedStringList(options.addLabel),
 				removeLabels: parseDelimitedStringList(options.removeLabel),
+				expectedRevision: options.revision,
 			});
 
 			console.log(`Updated document ${documentSelector(document)}`);
+			console.log(`Revision: ${document.revision}`);
 			if (document.path) {
 				console.log(`Path: ${core.filesystem.backlogDirName}/docs/${document.path}`);
 			}
@@ -4658,8 +4693,11 @@ function registerRecordCommands(parent: Command) {
 		}
 		const content = await core.getDocumentViewText(document);
 		if (content === null) return false;
-		if (plain) console.log(content);
-		else await scrollableViewer(content);
+		if (plain) {
+			console.log(content);
+			// stdout is the exact file, so that it can be saved or piped. The revision is not a part of the file.
+			console.error(`Revision: ${document.revision}`);
+		} else await scrollableViewer(content);
 		return true;
 	}
 
@@ -4935,9 +4973,11 @@ function registerRecordCommands(parent: Command) {
 				"backlog decision edit decision-1 -s superseded --superseded-by decision-2",
 				'backlog decision edit decision-1 --superseded-by ""',
 			],
+			notes: [REVISION_NOTE],
 		}),
 	)
 		.description("edit decision content, title, status or replacement link")
+		.option(REVISION_FLAG, REVISION_HELP, readRevision)
 		.option("-t, --title <title>", "set decision title")
 		.option("-s, --status <status>", "set decision status")
 		.option("--superseded-by <id>", "set the replacing decision; pass an empty value to clear")
@@ -4960,8 +5000,12 @@ function registerRecordCommands(parent: Command) {
 				return;
 			}
 			const core = await openSelectedRecords();
-			const decision = await core.updateDecisionFromInput(decisionId, input);
+			const decision = await core.updateDecisionFromInput(decisionId, {
+				...input,
+				expectedRevision: options.revision,
+			});
 			console.log(`Updated decision ${decision.id}`);
+			console.log(`Revision: ${decision.revision}`);
 		});
 
 	addHelpSchema(decisionCmd.command("accept <decisionId>"), {
@@ -5093,7 +5137,7 @@ function registerRecordCommands(parent: Command) {
 						...decisionViewJson(detail),
 					});
 				} else {
-					console.log(formatDecisionPlainText(detail));
+					console.log(formatDecisionPlainText(detail, { showRevision: true }));
 				}
 				return;
 			}
@@ -5105,7 +5149,7 @@ function registerRecordCommands(parent: Command) {
 				return;
 			}
 			if (mode === "json") printJson(decisionViewJson(detail));
-			else console.log(formatDecisionPlainText(detail));
+			else console.log(formatDecisionPlainText(detail, { showRevision: true }));
 		});
 
 	addHelpSchema(decisionCmd.command("archive <decisionId>"), {
@@ -5787,7 +5831,7 @@ async function resolveBrowserTarget(context: BacklogContext | null) {
 const browserCmd = program
 	.command("browser")
 	.description("open the web interface with optional Groma architecture (default host 127.0.0.1, Ctrl+C to stop)")
-	.option("-p, --port <port>", "port to run server on")
+	.option("-p, --port <port>", "port to run server on (0 uses any free port)")
 	.option(
 		"--host <hostname>",
 		"listening hostname or IP for this run. DANGER: remote access is unauthenticated; see warning below",
@@ -5813,13 +5857,15 @@ const browserCmd = program
 			const host = await resolveBrowserHost(options.host ?? config?.browserHostname);
 
 			let port = Number.parseInt(options.port || defaultPort.toString(), 10);
-			if (Number.isNaN(port) || port < 1 || port > 65535) {
-				console.error("Invalid port number. Must be between 1 and 65535.");
+			// With port 0 the system picks a free port. A saved port must keep the same address, so only --port accepts 0.
+			const lowestPort = options.port ? 0 : 1;
+			if (Number.isNaN(port) || port < lowestPort || port > 65535) {
+				console.error("Invalid port number. Must be between 1 and 65535, or --port 0 for any free port.");
 				process.exit(1);
 			}
 
 			// Pre-check port availability and offer interactive retry
-			if (!(await isPortAvailable(port, host.address))) {
+			if (port !== 0 && !(await isPortAvailable(port, host.address))) {
 				const nextPort = await findNextAvailablePort(port + 1, 65535, host.address);
 				if (nextPort === null) {
 					console.error(`No available port found after ${port}. Use --port to specify an available port.`);

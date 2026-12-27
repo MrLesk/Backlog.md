@@ -8,6 +8,7 @@ import { EntityType, type MarkdownDocumentFile } from "../types/index.ts";
 import { documentIdKey } from "../utils/document-id.ts";
 import { RecordRefusedError } from "../utils/entity-id.ts";
 import { isWithin } from "../utils/path-within.ts";
+import { getRevision } from "../utils/revision.ts";
 import { recordFolders } from "./record-ids.ts";
 
 export interface AdoptionPlan {
@@ -28,9 +29,7 @@ export async function planDocumentAdoption(fs: FileSystem): Promise<AdoptionPlan
 		if (doc.kind !== "file") continue;
 		const target = await realpath(fs.contentRecordFilePath("document", doc));
 		if (!isWithin(folder, target) || !isWithin(project, target)) continue;
-		const revision = createHash("sha256")
-			.update(await fs.readDocumentSource(doc))
-			.digest("hex");
+		const revision = getRevision(await fs.readDocumentSource(doc));
 		digest.update(JSON.stringify([doc.path, revision]));
 		files.push({ document: doc, revision });
 	}

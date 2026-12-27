@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { getAcceptanceCriteriaProgressCounts, loadTaskDetail, loadTaskListItems } from "../core/task-detail.ts";
+import { taskRevision } from "../core/task-fields.ts";
 import { readProjectTaskList } from "../core/workspace.ts";
 import { parseTask } from "../markdown/parser.ts";
 import * as sections from "../markdown/structured-sections.ts";
@@ -62,18 +63,18 @@ ${body}
 
 	it("refuses an edit when the checkout switches during fetch even if the task is identical", async () => {
 		const config = await core.fs.loadConfig();
-		const task = await core.fs.loadTask("1");
-		if (!config || !task?.revision) throw new Error("Missing local task or configuration");
+		const task = await core.getTask("1");
+		if (!config || !task) throw new Error("Missing local task or configuration");
 		await core.fs.saveConfig({ ...config, remoteOperations: true });
 		const fetch = spyOn(core.gitOps, "fetch").mockImplementation(async () => {
 			await $`git switch main`.cwd(dir).quiet();
 		});
 		try {
 			await expect(
-				core.editTaskOrDraft("TASK-1", { title: "Edited", expectedRevision: task.revision }, false),
+				core.editTaskOrDraft("TASK-1", { title: "Edited", expectedRevision: taskRevision(task) }, false),
 			).rejects.toThrow("checkout changed");
 			expect(fetch).toHaveBeenCalledTimes(1);
-			expect((await core.fs.loadTask("1"))?.revision).toBe(task.revision);
+			expect((await core.fs.loadTask("1"))?.fileRevision).toBe(task.fileRevision);
 		} finally {
 			fetch.mockRestore();
 		}
