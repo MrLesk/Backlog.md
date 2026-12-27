@@ -80,8 +80,20 @@ function main() {
 		}
 	});
 
-	// Spawn failures can surface as a synchronous throw (e.g. ENOEXEC) or as an 'error' event
 	let child;
+
+	// Stay alive until the binary exits, so a signal sent to the launcher's PID does not leave it running.
+	// Ctrl+C already reaches the binary from the terminal, so SIGINT is waited out instead of sent twice.
+	// Register before spawn: a signal can arrive as soon as the binary starts. Node runs these handlers only
+	// after main() returns, so `child` is set by then.
+	if (process.platform !== "win32") {
+		process.on("SIGINT", () => {});
+		for (const signal of ["SIGTERM", "SIGHUP", "SIGQUIT"]) {
+			process.on(signal, () => child.kill(signal));
+		}
+	}
+
+	// Spawn failures can surface as a synchronous throw (e.g. ENOEXEC) or as an 'error' event
 	try {
 		child = spawn(binaryPath, cleanedArgs, {
 			stdio: "inherit",
@@ -92,15 +104,6 @@ function main() {
 	} catch (error) {
 		handleSpawnError(binaryPath, error);
 		return;
-	}
-
-	// Stay alive until the binary exits, so a signal sent to the launcher's PID does not leave it running.
-	// Ctrl+C already reaches the binary from the terminal, so SIGINT is waited out instead of sent twice.
-	if (process.platform !== "win32") {
-		process.on("SIGINT", () => {});
-		for (const signal of ["SIGTERM", "SIGHUP", "SIGQUIT"]) {
-			process.on(signal, () => child.kill(signal));
-		}
 	}
 
 	child.on("exit", (code, signal) => {
