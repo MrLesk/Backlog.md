@@ -5757,7 +5757,7 @@ async function resolveBrowserTarget(context: BacklogContext | null) {
 const browserCmd = program
 	.command("browser")
 	.description("open the web interface with optional Groma architecture (default host 127.0.0.1, Ctrl+C to stop)")
-	.option("-p, --port <port>", "port to run server on")
+	.option("-p, --port <port>", "port to run server on (0 uses any free port)")
 	.option(
 		"--host <hostname>",
 		"listening hostname or IP for this run. DANGER: remote access is unauthenticated; see warning below",
@@ -5783,13 +5783,15 @@ const browserCmd = program
 			const host = await resolveBrowserHost(options.host ?? config?.browserHostname);
 
 			let port = Number.parseInt(options.port || defaultPort.toString(), 10);
-			if (Number.isNaN(port) || port < 1 || port > 65535) {
-				console.error("Invalid port number. Must be between 1 and 65535.");
+			// With port 0 the system picks a free port. A saved port must keep the same address, so only --port accepts 0.
+			const lowestPort = options.port ? 0 : 1;
+			if (Number.isNaN(port) || port < lowestPort || port > 65535) {
+				console.error("Invalid port number. Must be between 1 and 65535, or --port 0 for any free port.");
 				process.exit(1);
 			}
 
 			// Pre-check port availability and offer interactive retry
-			if (!(await isPortAvailable(port, host.address))) {
+			if (port !== 0 && !(await isPortAvailable(port, host.address))) {
 				const nextPort = await findNextAvailablePort(port + 1, 65535, host.address);
 				if (nextPort === null) {
 					console.error(`No available port found after ${port}. Use --port to specify an available port.`);
