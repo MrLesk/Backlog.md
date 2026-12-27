@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-27T14:03:07Z'
-updated_date: '2026-12-27T14:18:55Z'
+updated_date: '2026-12-27T14:21:07Z'
 field_updated_at:
   status: '2026-12-27T14:18:55.084Z'
-  content: '2026-12-27T14:18:55.084Z'
+  content: '2026-12-27T14:21:07.487Z'
 labels: []
 dependencies: []
 references:
@@ -103,6 +103,8 @@ Evidence:
 `scripts/prepare-bun-runtime.cjs` still needs Node.js 24.14 or later, because it calls `setGlobalProxyFromEnv`. CI uses 26.13.1; the code comment and DEVELOPMENT.md say which version to use.
 
 Rechecked after moving the branch to main at 195b7c76: types, Biome, `bun run update-nix` and the Git tests pass. Criterion #1 is checked from the comparison of the three workflow files. CI runs `ci.yml` on the PR. `release.yml` runs for the first time with the next release, and the Pages jobs of `architecture.yml` after the merge.
+
+The first CI run failed at the lock check: the Bun release archive that `scripts/prepare-bun-runtime.cjs` installs has no `bunx` command. `update-nix` now runs `bun x`, which needs only `bun`. Reproduced and checked locally with a PATH that contains only the `bun` executable.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
