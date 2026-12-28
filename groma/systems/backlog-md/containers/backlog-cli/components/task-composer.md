@@ -8,8 +8,6 @@ groma:
   code:
     - scanner: typescript
       file: src/ui/components/task-composer.ts
-    - scanner: typescript
-      file: src/ui/components/composer-input.ts
   technology: neo-neo-bblessed
 description: Form for a new task or draft in the terminal app
 ---

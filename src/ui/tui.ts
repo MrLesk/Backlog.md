@@ -162,7 +162,9 @@ export interface TextboxInterface extends ElementInterface {
 	readInput(callback?: (error?: Error, value?: string) => void): void;
 }
 
-export interface TextareaInterface extends TextboxInterface {}
+export interface TextareaInterface extends TextboxInterface {
+	getCursor(): { x: number; y: number };
+}
 
 export interface TextInputInterface extends BoxInterface {
 	getValue(): string;

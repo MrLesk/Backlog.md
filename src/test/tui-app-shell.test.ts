@@ -776,7 +776,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
-	it("asks before discarding typed question text and closes an untouched promote prompt at once", async () => {
+	it("keeps a question editable after canceling discard and closes an untouched promote prompt at once", async () => {
 		const { task } = await core.createTaskFromInput({ title: "Promo codes" });
 		await core.updateTaskFromInput(task.id, { askQuestion: { body: "Clear codes on quantity change?" } });
 		await core.updateTaskFromInput(task.id, { answerQuestion: { index: 1, body: "Keep them with a warning." } });
@@ -802,9 +802,14 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		};
 		try {
 			const ask = await openPrompt(0, `Ask a question on ${task.id}`);
-			await typeThenEscape("Ship to Canada?");
+			await typeThenEscape("Ship to CanadaXY?");
 			harness.typeText("n");
 			await harness.waitFor(() => !harness.getText().includes("Keep editing"));
+			// Remove X and Y on either side of the cursor, keeping the question mark.
+			harness.typeText(LEFT);
+			harness.typeText(LEFT);
+			harness.typeText("\x7f"); // Backspace
+			harness.typeText("\x1b[3~"); // Delete
 			harness.typeText("\x13");
 			expect((await ask.closed)?.questions?.[2]?.body).toBe("Ship to Canada?");
 
