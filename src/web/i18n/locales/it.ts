@@ -713,6 +713,8 @@ export const it = {
 	"nav.nounDocument": "documenti",
 	"nav.nounDecision": "decisioni",
 
+	"init.openLast": "Riapri ultimo",
+	"init.reopened": "Ultimo Backlog riaperto",
 	"init.title": "Inizializza Backlog.md",
 	"init.projectNameHeading": "Nome del progetto",
 	"init.projectNamePlaceholder": "Il mio progetto fantastico",

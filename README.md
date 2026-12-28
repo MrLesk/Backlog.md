@@ -177,6 +177,10 @@ Everything is stored as plain YAML-frontmatter Markdown in `backlog/`, `.backlog
 
 ### 3. Launch Web UI or Terminal Kanban
 
+Run `backlog` in a terminal or `backlog browser` to open the project or workspace detected in the current folder. If Backlog finds none, you can initialize the folder or choose **Open last** to reopen the last project or workspace on this machine. The browser offers **Open last** only when the server is listening locally. Plain output and scripted commands keep using the current folder.
+
+The browser remembers your last page, task layout, lanes and filters for each project or workspace in the same browser and port. Direct links keep their own page and filters. These preferences stay outside your project files.
+
 ```bash
 backlog browser             # Starts local Web UI on 127.0.0.1 (auto-opens browser)
 backlog browser --port 8080 # Custom port (--no-open keeps browser closed)

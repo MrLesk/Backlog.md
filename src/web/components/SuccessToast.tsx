@@ -7,9 +7,10 @@ interface SuccessToastProps {
 	message: string;
 	onDismiss: () => void;
 	icon?: React.ReactNode;
+	duration?: number;
 }
 
-export function SuccessToast({ message, onDismiss, icon }: SuccessToastProps) {
+export function SuccessToast({ message, onDismiss, icon, duration }: SuccessToastProps) {
 	const { t } = useI18n();
 	const toast = useRef<HTMLDivElement>(null);
 	const [closing, setClosing] = useState(false);
@@ -18,7 +19,13 @@ export function SuccessToast({ message, onDismiss, icon }: SuccessToastProps) {
 
 	useEffect(() => {
 		setClosing(false);
-	}, [message]);
+		if (!duration) return;
+		const timer = setTimeout(() => {
+			if (supportsCssAnimationExit()) setClosing(true);
+			else onDismissRef.current();
+		}, duration);
+		return () => clearTimeout(timer);
+	}, [message, duration]);
 
 	useEffect(() => {
 		if (!closing || !toast.current) return;
@@ -35,6 +42,7 @@ export function SuccessToast({ message, onDismiss, icon }: SuccessToastProps) {
 
 	return (
 		<div
+			role="status"
 			data-state={closing ? "closed" : "open"}
 			ref={toast}
 			className="ui-toast fixed top-4 right-4 z-50 flex items-center gap-2.5 rounded-control border border-ink bg-ink px-3.5 py-2.5 text-[13px] text-on-ink shadow-lg transition-colors duration-200"

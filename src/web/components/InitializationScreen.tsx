@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { DEFAULT_INIT_CONFIG } from "../../constants/index.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
+import { browserView } from "../lib/view-preferences";
 import BrandMark from "./BrandMark";
 import InitializationAdvancedSettings, {
 	type AdvancedInitConfig,
@@ -54,7 +55,7 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 	const [configLocation, setConfigLocation] = useState<ConfigLocationChoice>("folder");
 	const [advancedConfig, setAdvancedConfig] = useState<AdvancedInitConfig>(INITIAL_ADVANCED_CONFIG);
 
-	const [isInitializing, setIsInitializing] = useState(false);
+	const [pending, setPending] = useState<"init" | "reopen" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -88,7 +89,19 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 	const isCustomDirValid =
 		backlogDirectorySource !== "custom" || normalizeRelativeBacklogDirectory(backlogDirectory) !== null;
 	const isAdvancedCustomized = JSON.stringify(advancedConfig) !== JSON.stringify(INITIAL_ADVANCED_CONFIG);
-	const canSubmit = projectName.trim().length > 0 && isCustomDirValid && !isInitializing;
+	const canSubmit = projectName.trim().length > 0 && isCustomDirValid && !pending;
+
+	const reopenLast = async () => {
+		setPending("reopen");
+		setError(null);
+		try {
+			await apiClient.reopenLast();
+			window.location.replace("/?reopened");
+		} catch (err) {
+			setError(err instanceof Error ? err.message : t("common.tryAgain"));
+			setPending(null);
+		}
+	};
 
 	const handleInitialize = async (event: React.FormEvent) => {
 		event.preventDefault();
@@ -98,7 +111,7 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 		}
 		if (!isCustomDirValid) return;
 
-		setIsInitializing(true);
+		setPending("init");
 		setError(null);
 
 		try {
@@ -122,7 +135,7 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 			onInitialized();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : t("init.failedToInitialize"));
-			setIsInitializing(false);
+			setPending(null);
 		}
 	};
 
@@ -134,6 +147,7 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 
 	const toggleAdvanced = () => setShowAdvanced((open) => !open);
 
+	const isInitializing = pending === "init";
 	const submitLabel = isInitializing ? t("init.initializing") : t("init.initializeProject");
 
 	const projectFields = (
@@ -149,7 +163,7 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 					onChange={handleProjectNameChange}
 					placeholder={t("init.projectNamePlaceholder")}
 					className={INPUT_FIELD}
-					autoFocus
+					autoFocus={!browserView.reopenPath}
 				/>
 			</div>
 			<div className="space-y-1">
@@ -180,6 +194,22 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 					</div>
 				</div>
 
+				{browserView.reopenPath && (
+					<button
+						type="button"
+						autoFocus
+						disabled={!!pending}
+						onClick={reopenLast}
+						className="focus-ring flex w-full items-center gap-3 rounded-panel border border-line bg-surface px-6 py-4 text-left shadow-xs hover:border-ink-3 disabled:opacity-60"
+					>
+						<span className="shrink-0 text-sm font-semibold text-ink">{t("init.openLast")}</span>
+						<span dir="rtl" className="min-w-0 flex-1 truncate text-left font-mono text-xs text-ink-2" title={browserView.reopenPath}>
+							<bdi dir="ltr">{browserView.reopenPath}</bdi>
+						</span>
+						<span aria-hidden="true" className="text-ink-2">→</span>
+					</button>
+				)}
+
 				<form
 					onSubmit={handleInitialize}
 					className="space-y-5 rounded-panel border border-line bg-surface p-6 shadow-xs"
@@ -187,8 +217,8 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 					<div className="space-y-1">
 						<h1 className="text-lg font-semibold tracking-tight text-ink">{t("init.title")}</h1>
 						{projectPath && (
-							<p className="truncate font-mono text-xs text-ink-3" title={projectPath}>
-								{projectPath}
+							<p dir="rtl" className="truncate text-left font-mono text-xs text-ink-3" title={projectPath}>
+								<bdi dir="ltr">{projectPath}</bdi>
 							</p>
 						)}
 					</div>

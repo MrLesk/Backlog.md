@@ -714,6 +714,8 @@ export const ja = {
 	"nav.nounDocument": "ドキュメント",
 	"nav.nounDecision": "決定",
 
+	"init.openLast": "前回のフォルダーを開く",
+	"init.reopened": "前回の Backlog を開きました",
 	"init.title": "Backlog.md の初期化",
 	"init.projectNameHeading": "プロジェクト名",
 	"init.projectNamePlaceholder": "My Awesome Project",

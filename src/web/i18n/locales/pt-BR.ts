@@ -713,6 +713,8 @@ export const ptBR = {
 	"nav.nounDocument": "documentos",
 	"nav.nounDecision": "decisões",
 
+	"init.openLast": "Abrir o último",
+	"init.reopened": "Último Backlog reaberto",
 	"init.title": "Inicializar Backlog.md",
 	"init.projectNameHeading": "Nome do projeto",
 	"init.projectNamePlaceholder": "Meu Projeto Incrível",

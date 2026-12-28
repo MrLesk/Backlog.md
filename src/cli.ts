@@ -157,6 +157,7 @@ import type { TaskEditArgs } from "./types/task-edit-args.ts";
 import { genericSelectList } from "./ui/components/generic-list.ts";
 import { createLoadingScreen } from "./ui/loading.ts";
 import { viewMarkdownDocument } from "./ui/markdown-document.ts";
+import { lastOpenedRoot, rememberOpenedRoot } from "./ui/preferences.ts";
 import { onUiOpen } from "./ui/startup.ts";
 import { viewTaskEnhanced } from "./ui/task-viewer-with-search.ts";
 import { scrollableViewer } from "./ui/tui.ts";
@@ -899,8 +900,12 @@ async function prepareProject(root: string): Promise<void> {
 		if (updated.length)
 			console.error(`Updated Backlog instructions in ${updated.map((file) => file.fileName).join(", ")}.`);
 	};
-	if (upgrade && !upgrade.pending) refresh();
-	else onUiOpen(refresh);
+	const refreshed = upgrade && !upgrade.pending;
+	if (refreshed) refresh();
+	onUiOpen(() => {
+		if (!refreshed) refresh();
+		rememberOpenedRoot(root);
+	});
 }
 
 function isPlainRequested(options?: { plain?: boolean }): boolean {
@@ -951,9 +956,60 @@ if (process.env.BUN_OPTIONS) {
 // Get version from package.json
 const version = await getVersion();
 
-// Bare-run entry handling (before Commander parses commands)
-// Show a plain local help entry when invoked without subcommands, unless help/version requested.
-try {
+/** Only a choice made on an empty startup screen may open a different root. */
+async function reopenRoot(cwd: string, root: string): Promise<BacklogContext> {
+	if (await findBacklogContext(cwd)) throw new Error("A Backlog is now available here. Restart Backlog to open it.");
+	const context = await findBacklogContext(root);
+	if (context?.root !== root) throw new Error("The previous Backlog is no longer available.");
+	await prepareProject(root);
+	return context;
+}
+
+async function startRoot(wantsPlain: boolean): Promise<"init" | undefined> {
+	const cwd = await requireRuntimeCwd();
+	let context = await findBacklogContext(cwd, prepareProject);
+	const interactive = hasInteractiveTTY && !wantsPlain;
+	let reopened = false;
+	if (interactive && !context) {
+		const last = await lastOpenedRoot();
+		const choices = [{ id: "init", label: "Initialize here", path: cwd }];
+		if (last) choices.unshift({ id: "open", label: "Open last", path: last });
+		const choice = await genericSelectList("Backlog.md", choices, {
+			itemRenderer: ({ label, path }) => {
+				const width = Math.max(1, Math.floor(process.stdout.columns * 0.9) - label.length - 5);
+				const visible = path.length > width ? `…${path.slice(-width)}` : path;
+				return blessed.helpers.escape(`${label}  ${visible}`);
+			},
+			top: "center",
+			left: "center",
+			height: choices.length + 4,
+			scrollbar: false,
+		});
+		if (!choice) return;
+		if (choice.id === "init") return "init";
+		context = await reopenRoot(cwd, choice.path);
+		reopened = true;
+	}
+
+	const workspace = context?.kind === "workspace";
+	const core = context && new Core(context.root);
+	const initialized = !workspace && !!(await core?.filesystem.loadConfig());
+	if (interactive && core && (workspace || initialized)) {
+		const { runBacklogTuiShell } = await import("./ui/app-shell.ts");
+		await runBacklogTuiShell({
+			core,
+			workspaceRoot: workspace ? core.filesystem.rootDir : undefined,
+			initialTab: "overview",
+			reopened,
+		});
+		return;
+	}
+	const { printRootEntry } = await import("./ui/root-entry.ts");
+	await printRootEntry({ version, workspace, initialized, ...(wantsPlain ? { color: false } : {}) });
+}
+
+let cliArgs = process.argv;
+{
 	let rawArgs = process.argv.slice(2);
 	// Some package managers (e.g., Bun global shims) may inject the resolved
 	// CLI executable path as the first non-node argument. Strip it if detected.
@@ -966,68 +1022,17 @@ try {
 			rawArgs = rawArgs.slice(1);
 		}
 	}
-	const wantsHelp = rawArgs.includes("-h") || rawArgs.includes("--help");
-	const wantsVersion = rawArgs.includes("-v") || rawArgs.includes("--version");
 	const wantsPlain = rawArgs.includes("--plain");
-	const isBareRoot = rawArgs.length === 0 || (rawArgs.length === 1 && wantsPlain);
-	if (isBareRoot && !wantsHelp && !wantsVersion) {
-		let initialized = false;
-		let workspace = false;
-		let resolvedRoot: string | undefined;
+	if (rawArgs.length === 0 || (rawArgs.length === 1 && wantsPlain)) {
 		try {
-			const runtimeCwd = await resolveRuntimeCwd();
-			const context = await findBacklogContext(runtimeCwd.cwd, prepareProject).catch((error: unknown) => {
-				console.error(error instanceof Error ? error.message : String(error));
-				process.exit(1);
-			});
-			workspace = context?.kind === "workspace";
-			resolvedRoot = context?.root;
-			if (context?.kind === "project") {
-				const core = new Core(context.root);
-				const cfg = await core.filesystem.loadConfig();
-				initialized = !!cfg;
-			}
+			if ((await startRoot(wantsPlain)) !== "init") process.exit(0);
+			// Use the very same interactive setup and validation as backlog init.
+			cliArgs = [...process.argv.slice(0, 2), "init"];
 		} catch (error) {
-			// An initialized project whose config Backlog refuses to read must not be presented as an
-			// uninitialized directory: report the value and stop, as every other entry point does.
-			if (isConfigValueError(error)) {
-				console.error(error.message);
-				process.exit(1);
-			}
-			initialized = false;
+			console.error(error instanceof Error ? error.message : String(error));
+			process.exit(1);
 		}
-
-		if (hasInteractiveTTY && !wantsPlain && resolvedRoot && (workspace || initialized)) {
-			try {
-				if (workspace) {
-					const { runSuperprojectOverviewTui } = await import("./ui/superproject-overview-tui.ts");
-					await runSuperprojectOverviewTui(resolvedRoot);
-				} else {
-					const { runBacklogTuiShell } = await import("./ui/app-shell.ts");
-					await runBacklogTuiShell({
-						core: new Core(resolvedRoot),
-						initialTab: "overview",
-					});
-				}
-			} catch (tuiError) {
-				reportCommandFailure("Failed to display project overview", tuiError);
-				process.exit(1);
-			}
-			process.exit(0);
-		}
-
-		const { printRootEntry } = await import("./ui/root-entry.ts");
-		await printRootEntry({
-			version,
-			workspace,
-			initialized,
-			...(wantsPlain ? { color: false } : {}),
-		});
-		// Ensure we don't enter Commander command parsing
-		process.exit(0);
 	}
-} catch {
-	// Fall through to normal CLI parsing on any root entry error.
 }
 
 const program = new Command();
@@ -5840,17 +5845,25 @@ const browserCmd = program
 	.option("--non-interactive", "automatically use next free port without asking")
 	.addHelpText(
 		"after",
-		"\nOpen Architecture to set up a map. You can install or upgrade Groma there.\nAfter a manual install or upgrade, choose Check again.\n",
+		"\nIn a folder without a Backlog, initialize here or reopen the last project or workspace on this machine (local browser only).\nThe browser remembers pages, task layouts and filters per project or workspace.\nOpen Architecture to set up a map. You can install or upgrade Groma there.\nAfter a manual install or upgrade, choose Check again.\n",
 	)
 	.addHelpText("after", `\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\n${"=".repeat(72)}\n`)
 	.action(async (options) => {
 		try {
-			const context = await findBacklogContext(await requireRuntimeCwd());
+			const cwd = await requireRuntimeCwd();
+			const context = await findBacklogContext(cwd);
 			const target = await resolveBrowserTarget(context);
 			const { BacklogServer, findNextAvailablePort, isPortAvailable, resolveBrowserHost } = await import(
 				"./server/index.ts"
 			);
-			const server = new BacklogServer(target);
+			const server = new BacklogServer(
+				target,
+				context
+					? undefined
+					: {
+							reopen: async (root) => resolveBrowserTarget(await reopenRoot(cwd, root)),
+						},
+			);
 			const core = server.standaloneProject?.core;
 			const config = await core?.filesystem.loadConfig();
 			const defaultPort = config?.defaultPort ?? 6420;
@@ -6116,7 +6129,7 @@ program
 	});
 
 program
-	.parseAsync(process.argv)
+	.parseAsync(cliArgs)
 	.catch((error) => {
 		console.error(error instanceof Error ? error.message : String(error));
 		process.exitCode = 1;

@@ -710,6 +710,8 @@ export const ko = {
 	"nav.nounDocument": "문서",
 	"nav.nounDecision": "결정",
 
+	"init.openLast": "마지막 폴더 열기",
+	"init.reopened": "마지막 Backlog를 다시 열었습니다",
 	"init.title": "Backlog.md 초기화",
 	"init.projectNameHeading": "프로젝트 이름",
 	"init.projectNamePlaceholder": "멋진 프로젝트",

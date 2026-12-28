@@ -70,6 +70,7 @@ const URL_KEYS: Record<keyof TaskPageFilters, string> = {
 	priority: "priority",
 	milestone: "milestone",
 };
+export const TASK_FILTER_KEYS = Object.values(URL_KEYS);
 const FILTER_FIELDS = Object.keys(URL_KEYS) as Array<keyof TaskPageFilters>;
 
 function trimmedValues(values: string[]): string[] {

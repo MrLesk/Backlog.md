@@ -1,6 +1,7 @@
 import { type DragEvent, type ReactNode, useId, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { Milestone, MilestoneBucket, Task } from "../../types";
+import { writeTaskFilters } from "../lib/task-filters";
 import { useTaskTextSearch } from "../lib/use-task-text-search";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
@@ -73,7 +74,8 @@ export default function MilestonesPage({
 	const { apiClient, canWrite, sections } = useBrowserAccess();
 	const { t, tPlural } = useI18n();
 	const showTasks = sections.tasks;
-	const [searchQuery, setSearchQuery] = useState("");
+	const [params, setParams] = useSearchParams();
+	const searchQuery = params.get("search") ?? "";
 	// The groups a person opened or closed; every other group follows its default. A search lists only the groups with
 	// matches, open, so it keeps its own record, which ends with the search.
 	const [openByKey, setOpenByKey] = useState<Record<string, boolean>>({});
@@ -169,7 +171,7 @@ export default function MilestonesPage({
 		listedCompletedMilestones.length === 0;
 
 	const changeSearch = (query: string) => {
-		setSearchQuery(query);
+		setParams((current) => writeTaskFilters(current, { search: query }), { replace: true });
 		setOpenInSearchByKey({});
 	};
 

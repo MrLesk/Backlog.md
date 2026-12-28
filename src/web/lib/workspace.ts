@@ -1,13 +1,36 @@
 import type { WorkspaceProject } from "../../file-system/workspace.ts";
 
-export type BrowserWorkspace =
+export type BrowserWorkspace = {
+	/** Stable for this server root, including when another project later uses the same port. */
+	viewKey?: string;
+	reopenPath?: string;
+} & (
 	| { mode: "single"; hasArchitecture?: boolean }
 	| {
 			mode: "workspace";
 			rootName?: string;
 			hasArchitecture?: boolean;
 			projects: Array<WorkspaceProject & { projectName?: string }>;
-	  };
+	  }
+);
+
+export const projectPagePaths = [
+	"/tasks",
+	"/tasks/*",
+	"/board",
+	"/board/*",
+	"/flow",
+	"/flow/*",
+	"/architecture",
+	"/milestones",
+	"/drafts",
+	"/documentation",
+	"/documentation/*",
+	"/decisions",
+	"/decisions/*",
+	"/statistics",
+	"/settings",
+];
 
 // Browsers remove "." path segments. Mounted project IDs never contain "@".
 const ROOT_SEGMENT = "@root";
