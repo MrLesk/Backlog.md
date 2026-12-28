@@ -173,6 +173,10 @@ export const ja = {
 	"superproject.noMatchingTasks": "サブプロジェクト内に一致するタスクが見つかりません。",
 
 	"tasks.newTask": "新規タスク",
+	"tasks.sortBy": "並べ替え",
+	"tasks.defaultOrder": "標準の順序",
+	"tasks.newestFirst": "作成日時の新しい順",
+	"tasks.earliestDueFirst": "期限が早い順",
 	"tasks.layout": "表示形式",
 	"tasks.list": "リスト",
 	"tasks.flow": "フロー",

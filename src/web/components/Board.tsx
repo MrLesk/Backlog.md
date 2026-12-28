@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { buildMilestoneLanes, createLaneMilestoneResolver } from '../../core/milestone-lanes';
 import { needsCompletionOverride } from '../../core/task-completion';
 import { type Milestone, type Task } from '../../types';
+import type { TaskViewSort } from '../../utils/task-sorting';
 import { type ReorderTaskPayload } from '../lib/api';
 import { saveWithCompletionPrompt } from '../lib/completion-prompt';
 import { DEFAULT_LANE_KEY, groupTasksByLaneAndStatus, type LaneMode, sortTasksForStatus } from '../lib/lanes';
@@ -18,6 +19,7 @@ import { BoardLoadingSkeleton } from './BoardLoadingSkeleton';
 import SelectPopover from './ui/SelectPopover';
 
 interface BoardProps {
+  sort?: TaskViewSort;
   /** Every task of the page. Lanes are built from all of them, and moves look tasks up here. */
   tasks: Task[];
   /** The tasks the filters of the page keep. Columns and lane counts show these. */
@@ -53,6 +55,7 @@ const SELECTION_CONTROL_CLASS =
 const Board: React.FC<BoardProps> = ({
   tasks,
   visibleTasks,
+  sort = 'default',
   nesting,
   onOpenTask,
   onRefreshData,
@@ -131,9 +134,9 @@ const Board: React.FC<BoardProps> = ({
 
   // targetMilestone is only supplied by a drop into a milestone lane; the toolbar moves the
   // selection between columns and leaves every task's milestone alone.
-  const handleBatchMove = async (targetStatus: string, targetMilestone?: string | null) => {
-    if (selectedTaskIds.length === 0 || !targetStatus) return;
-    const resolutions = selectedTaskIds.map((taskId) => {
+  const handleMoveTasks = async (ids: string[], targetStatus: string, targetMilestone?: string | null) => {
+    if (ids.length === 0 || !targetStatus) return;
+    const resolutions = ids.map((taskId) => {
       const resolution = resolveTaskById(tasks, taskId);
       return { taskId, task: resolution.status === 'found' ? resolution.task : undefined };
     });
@@ -141,9 +144,8 @@ const Board: React.FC<BoardProps> = ({
       .map((resolution) => resolution.task)
       .filter((task): task is Task => task !== undefined);
 
-    // The batch lands in the target column in the order it reads on the board, not in the order
-    // the cards happened to be clicked. Unresolvable IDs stay in the request so the server can
-    // report them per task.
+    // Keep the default board order for moves, even when viewing the cards by date.
+    // Leave unresolvable IDs in the request so the server can report them per task.
     const orderedTasks = statuses.flatMap((status) =>
       sortTasksForStatus(selectedTasks.filter((task) => resolveStatus(task.status) === status), status, statuses)
     );
@@ -219,8 +221,8 @@ const Board: React.FC<BoardProps> = ({
 
   // Only cards that match the filters can be selected or moved.
   const visibleTasksByLane = useMemo(
-    () => groupTasksByLaneAndStatus(laneMode, statuses, visibleTasks, milestoneEntities, archivedMilestones),
-    [laneMode, statuses, visibleTasks, milestoneEntities, archivedMilestones]
+    () => groupTasksByLaneAndStatus(laneMode, statuses, visibleTasks, milestoneEntities, archivedMilestones, sort),
+    [laneMode, statuses, visibleTasks, milestoneEntities, archivedMilestones, sort]
   );
 
   const getTasksForLane = (laneKey: string, status: string): Task[] => {
@@ -313,7 +315,7 @@ const Board: React.FC<BoardProps> = ({
   };
 
   const columnActions = canWrite ? {
-    onTaskReorder: handleTaskReorder,
+    onTaskReorder: sort === 'default' ? handleTaskReorder : undefined,
     dragSourceStatus,
     dragSourceLane,
     onDragStart: handleColumnDragStart,
@@ -322,7 +324,7 @@ const Board: React.FC<BoardProps> = ({
     selectionAnchorId,
     onToggleTaskSelection: toggleTaskSelection,
     onSelectTaskRange: selectTaskRange,
-    onBatchMove: handleBatchMove,
+    onMoveTasks: handleMoveTasks,
     isSelectionDragging,
     onSelectionDragChange: setIsSelectionDragging,
     onQuickCreateTask: handleQuickCreateTask,
@@ -393,7 +395,7 @@ const Board: React.FC<BoardProps> = ({
             type="button"
             className={SELECTION_CONTROL_CLASS}
             disabled={!batchMoveStatus}
-            onClick={() => handleBatchMove(batchMoveStatus)}
+            onClick={() => handleMoveTasks(selectedTaskIds, batchMoveStatus)}
           >
             {t('board.move')}
           </button>

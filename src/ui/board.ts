@@ -16,7 +16,7 @@ import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts
 import { getPriorityOptions } from "../utils/priority-config.ts";
 import { needsFeedback } from "../utils/task-questions.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
-import { sortTasks } from "../utils/task-sorting.ts";
+import { sortTasks, type TaskViewSort } from "../utils/task-sorting.ts";
 import { createTaskHierarchy } from "../utils/task-subtasks.ts";
 import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-config.ts";
 import { sameTaskContent } from "../utils/task-watcher.ts";
@@ -53,6 +53,7 @@ import {
 } from "./footer-content.ts";
 import { archiveTaskFromTui, formatArchiveNotice, formatEditTaskOutcomeNotice } from "./task-lifecycle.ts";
 import { createTaskRowFormatter } from "./task-row.ts";
+import { createTaskSort } from "./task-sort.ts";
 import {
 	browseTaskOutline,
 	createTaskPopup,
@@ -135,12 +136,16 @@ export function prepareBoardColumns(
 	tasks: Task[],
 	configuredStatuses: string[],
 	columnOrder = configuredStatuses,
+	sort: TaskViewSort = "default",
 ): ColumnData[] {
 	const { orderedStatuses, groupedTasks } = buildKanbanStatusGroups(tasks, columnOrder);
 
 	return orderedStatuses.map((status) => {
 		const items = groupedTasks.get(status) ?? [];
-		const orderedTasks = orderColumnTasks(items, isTerminalStatus(status, configuredStatuses));
+		const orderedTasks =
+			sort === "default"
+				? orderColumnTasks(items, isTerminalStatus(status, configuredStatuses))
+				: sortTasks(items, sort);
 		return { status, tasks: orderedTasks };
 	});
 }
@@ -336,8 +341,9 @@ export async function renderBoardTui(
 		let outline: TaskOutline;
 		let cardHeight = 1;
 		let currentStatuses = initialColumns.map((column) => column.status);
-		const prepareCurrentColumns = (tasks: Task[]) =>
-			prepareBoardColumns(tasks, configuredWorkflowStatuses, currentStatuses);
+		const boardSort = createTaskSort(options?.core?.filesystem.rootDir ?? process.cwd(), "board");
+		const prepareCurrentColumns = (tasks: Task[], sort: TaskViewSort = "default") =>
+			prepareBoardColumns(tasks, configuredWorkflowStatuses, currentStatuses, sort);
 		let hideEmptyColumns = options?.hideEmptyColumns ?? false;
 		let pendingSettingWrite: Promise<void> | null = null;
 		let currentCol = 0;
@@ -874,7 +880,7 @@ export async function renderBoardTui(
 		// Pure function to calculate the projected board state
 		const getProjectedColumns = (allTasks: Task[], operation: MoveOperation | null): ColumnData[] => {
 			if (!operation) {
-				return prepareCurrentColumns(allTasks);
+				return prepareCurrentColumns(allTasks, boardSort.order);
 			}
 
 			const movingTask = allTasks.find((t) => t.id === operation.taskId);
@@ -1020,11 +1026,12 @@ export async function renderBoardTui(
 			}
 			if (moveOp) {
 				setFooterContent(
-					" {green-fg}MOVE MODE{/} | {cyan-fg}[←→]{/}Change Column | {cyan-fg}[↑↓]{/}Reorder | {cyan-fg}[Shift+↑↓]{/}Highlight | {cyan-fg}[Shift+M]{/}Select | {cyan-fg}[Enter]{/}Confirm | {cyan-fg}[Esc]{/}Cancel",
+					` {green-fg}MOVE MODE${boardSort.order === "default" ? "" : " · Default order"}{/} | {cyan-fg}[←→]{/}Change Column | {cyan-fg}[↑↓]{/}Reorder | {cyan-fg}[Shift+↑↓]{/}Highlight | {cyan-fg}[Shift+M]{/}Select | {cyan-fg}[Enter]{/}Confirm | {cyan-fg}[Esc]{/}Cancel`,
 				);
 			} else {
 				const selected = getSelectedTask();
 				const base = getBoardFooterContent({
+					sortLabel: boardSort.shortcutLabel,
 					hasSelection: selected !== undefined,
 					hasLaneLine: areLanesOn && laneBoard.getSelectedLine() !== undefined,
 					hasOutline: selected && hasRelations(selected, outline),
@@ -1210,6 +1217,13 @@ export async function renderBoardTui(
 			pendingSearchWrap = null;
 			filterHeader?.focus("search");
 			updateFooter();
+		});
+
+		keys.bind(["z", "Z", "S-z"], async () => {
+			if (popupOpen || filterPopupOpen || modalOpen || moveOp || currentFocus === "filters") return;
+			const changed = await runWithModalGuard(() => boardSort.choose(screen));
+			if (changed) renderView();
+			focusBoard();
 		});
 
 		keys.bind(["n", "N", "S-n"], async () => {
@@ -1766,11 +1780,16 @@ export async function renderBoardTui(
 				return;
 			}
 
-			// Enter move mode - store original position for cancel
+			// A move previews and saves the manual order. Start on the same card in that order.
+			let origin = position;
+			if (boardSort.order !== "default") {
+				const manualTasks = getTasksAt(prepareCurrentColumns(getFilteredTasks()), position);
+				origin = { ...position, index: manualTasks.findIndex((item) => item.id === task.id) };
+			}
 			moveOp = {
 				taskId: task.id,
-				origin: position,
-				target: position,
+				origin,
+				target: origin,
 				selectedIds: [],
 				highlightTaskId: null,
 			};

@@ -61,6 +61,37 @@ describe("CLI Integration", () => {
 			expect(tasks).toHaveLength(0);
 		});
 
+		it("shows newest or earliest due tasks first without changing manual order", async () => {
+			const core = new Core(TEST_DIR);
+			for (const [id, createdDate, dueDate] of [
+				["TASK-1", "2026-03-01 09:00", undefined],
+				["TASK-2", "2026-03-01T10:00:00Z", "2026-04-04"],
+				["TASK-3", "2026-03-01T08:30:00Z", "2026-04-02"],
+			] as const) {
+				await core.createTask(
+					{
+						id,
+						title: `Item ${id.slice(-1)}`,
+						status: "To Do",
+						assignee: [],
+						labels: [],
+						dependencies: [],
+						createdDate,
+						dueDate,
+						ordinal: Number(id.slice(-1)),
+					},
+					false,
+				);
+			}
+			const ids = async (...options: string[]) => {
+				const result = await $`bun ${CLI_PATH} task list --json ${options}`.cwd(TEST_DIR).quiet();
+				return result.json().tasks.map((row: { id: string }) => row.id);
+			};
+			expect(await ids("--sort", "newest")).toEqual(["TASK-2", "TASK-1", "TASK-3"]);
+			expect(await ids("--sort", "due-date")).toEqual(["TASK-3", "TASK-2", "TASK-1"]);
+			expect(await ids()).toEqual(["TASK-1", "TASK-2", "TASK-3"]);
+		});
+
 		it("should list tasks grouped by status", async () => {
 			const core = new Core(TEST_DIR);
 

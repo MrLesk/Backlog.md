@@ -173,6 +173,10 @@ export const ptBR = {
 	"superproject.noMatchingTasks": "Nenhuma tarefa correspondente encontrada nos subprojetos.",
 
 	"tasks.newTask": "Nova tarefa",
+	"tasks.sortBy": "Ordenar por",
+	"tasks.defaultOrder": "Ordem padrão",
+	"tasks.newestFirst": "Mais recentes primeiro",
+	"tasks.earliestDueFirst": "Vencimento mais próximo primeiro",
 	"tasks.layout": "Visualização",
 	"tasks.list": "Lista",
 	"tasks.flow": "Fluxo",

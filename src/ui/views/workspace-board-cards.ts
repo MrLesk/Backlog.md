@@ -4,10 +4,11 @@
  */
 
 import type { ScopedTask } from "../../core/superproject-queries.ts";
-import { mergeWorkspaceBoardColumns } from "../../core/workspace-board.ts";
+import { groupAdjacentProjects, mergeWorkspaceBoardColumns, sortWorkspaceRows } from "../../core/workspace-board.ts";
 import { workspaceTaskKey } from "../../core/workspace-milestone-lanes.ts";
 import type { Task } from "../../types/index.ts";
 import { createTaskSearchIndex, type TaskSearchIndex } from "../../utils/task-search.ts";
+import type { TaskViewSort } from "../../utils/task-sorting.ts";
 import { createTaskHierarchy, type TaskHierarchy } from "../../utils/task-subtasks.ts";
 import { orderColumnTasks } from "../components/board-column.ts";
 import type { CardGroup } from "../components/lane-rows.ts";
@@ -46,7 +47,7 @@ export const cardId = (card: Card): string => workspaceTaskKey(card);
 export interface CardColumn {
 	title: string;
 	completed: boolean;
-	/** From top to bottom. The cards of one project stand together, below its name. */
+	/** From top to bottom. Each change of project starts a new heading. */
 	cards: Card[];
 }
 
@@ -71,7 +72,7 @@ export function toBoardProjects(rows: ScopedTask[]): BoardProject[] {
 }
 
 /** The columns come from all projects that have tasks, so a search or filter never changes them. */
-export function buildColumns(projects: BoardProject[], cards: Card[]): CardColumn[] {
+export function buildColumns(projects: BoardProject[], cards: Card[], sort: TaskViewSort): CardColumn[] {
 	const { titles, columnOf } = mergeWorkspaceBoardColumns(projects.map((project) => project.statuses));
 	const cardsOfProject = Map.groupBy(cards, (card) => card.project);
 	return titles.map((title, column) => {
@@ -79,18 +80,16 @@ export function buildColumns(projects: BoardProject[], cards: Card[]): CardColum
 		const columnCards = projects.flatMap((project): Card[] => {
 			const tasks = (cardsOfProject.get(project) ?? []).map((card) => card.task);
 			const columnTasks = tasks.filter((task) => columnOf(task.status, project.statuses) === column);
-			return orderColumnTasks(columnTasks, completed).map((task) => ({ project, task }));
+			const ordered = sort === "default" ? orderColumnTasks(columnTasks, completed) : columnTasks;
+			return ordered.map((task) => ({ project, task }));
 		});
-		return { title, completed, cards: columnCards };
+		return { title, completed, cards: sortWorkspaceRows(columnCards, sort) };
 	});
 }
 
-/** The cards of a column, each project's below its name. */
-export function groupByProject(cards: Card[]): (CardGroup<Card> & { projectName: string })[] {
-	return [...Map.groupBy(cards, (card) => card.project)].map(([project, projectCards]) => ({
-		projectName: project.name,
-		cards: projectCards,
-	}));
+/** Show a heading each time the next card belongs to a different project. */
+export function projectHeadingGroups(cards: Card[]): (CardGroup<Card> & { projectName: string })[] {
+	return groupAdjacentProjects(cards).map(({ project, cards }) => ({ projectName: project.name, cards }));
 }
 
 /** `cards` are all cards of a column. The task IDs of one project line up in it. */

@@ -47,8 +47,8 @@ export interface SelectPopoverProps {
 	menuClassName?: string;
 	/** Preferred vertical opening direction; "auto" flips upward near the bottom of the viewport. */
 	side?: "bottom" | "top" | "auto";
-	/** Horizontal edge alignment of the popover against the trigger. */
-	align?: "start" | "end";
+	/** On a wrapping toolbar, "auto" opens towards the side with more room. */
+	align?: "start" | "end" | "auto";
 	/** Whether to draw a trailing chevron inside the trigger automatically. */
 	showCaret?: boolean;
 	ref?: Ref<HTMLButtonElement>;
@@ -68,19 +68,27 @@ const POPOVER_ORIGIN: Record<"bottom" | "top", Record<"start" | "end", string>> 
 };
 
 interface MenuPlacement {
+	align: "start" | "end";
 	side: "bottom" | "top";
 	maxHeight?: number;
 }
 
-function menuPlacement(side: "bottom" | "top" | "auto", button: HTMLButtonElement | null): MenuPlacement {
-	if (side !== "auto" || !button) return { side: side === "top" ? "top" : "bottom" };
-	const rect = button.getBoundingClientRect();
+function menuPlacement(
+	side: "bottom" | "top" | "auto",
+	edge: "start" | "end" | "auto",
+	button: HTMLButtonElement | null,
+): MenuPlacement {
+	const rect = button?.getBoundingClientRect();
+	const moreRoomOnLeft = rect && rect.left > window.innerWidth - rect.right;
+	const align = edge === "auto" ? (moreRoomOnLeft ? "end" : "start") : edge;
+	if (side !== "auto" || !button || !rect) return { side: side === "top" ? "top" : "bottom", align };
 	const panel = button.closest("[data-panel-scroll-body]")?.getBoundingClientRect();
 	const below = (panel?.bottom ?? window.innerHeight) - rect.bottom;
 	const above = rect.top - (panel?.top ?? 0);
 	const openAbove = below < 220 && above > below;
 	const space = openAbove ? above : below;
 	return {
+		align,
 		side: openAbove ? "top" : "bottom",
 		// In short panels keep the list scrollable inside the same area as its trigger.
 		maxHeight: panel && space < 256 ? Math.max(0, space - 4) : undefined,
@@ -108,7 +116,7 @@ export default function SelectPopover({
 	children,
 }: SelectPopoverProps) {
 	const [isOpen, setIsOpen] = useState(false);
-	const [placement, setPlacement] = useState<MenuPlacement>({ side: "bottom" });
+	const [placement, setPlacement] = useState<MenuPlacement>({ side: "bottom", align: "start" });
 	const [activeIndex, setActiveIndex] = useState(0);
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -126,7 +134,7 @@ export default function SelectPopover({
 		if (disabled || saving || visibleChoices.length === 0) return;
 		// WebKit can leave focus on the task after a click. The open combobox must receive Escape and arrow keys.
 		buttonRef.current?.focus({ preventScroll: true });
-		setPlacement(menuPlacement(side, buttonRef.current));
+		setPlacement(menuPlacement(side, align, buttonRef.current));
 		setActiveIndex(Math.max(0, Math.min(initialIndex, visibleChoices.length - 1)));
 		setIsOpen(true);
 	};
@@ -235,9 +243,9 @@ export default function SelectPopover({
 	};
 
 	const placementClasses = `${placement.side === "top" ? "bottom-full mb-1" : "top-full mt-1"} ${
-		align === "end" ? "right-0" : "left-0"
+		placement.align === "end" ? "right-0" : "left-0"
 	}`;
-	const originClass = POPOVER_ORIGIN[placement.side][align];
+	const originClass = POPOVER_ORIGIN[placement.side][placement.align];
 	const menuPresence = usePresence<HTMLDivElement>(isOpen, 150);
 	const activeChoice = isOpen ? visibleChoices[activeIndex] : undefined;
 

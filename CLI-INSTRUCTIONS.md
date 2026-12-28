@@ -213,7 +213,11 @@ A checklist number is the item's number in the list as that command saved it. A 
 
 ### Task list order
 
-Without `--sort`, `task list` orders tasks by ordinal, then priority, then ID: tasks that have an ordinal come first, lowest ordinal first, and priorities rank in the configured order. `--sort priority`, `--sort id`, and `--sort ordinal` order by that field and then by ID. Plain output groups the ordered tasks by status in the configured status order, except that `--sort priority` prints one flat list; `--json` returns the ordered tasks as one flat array. The interactive list shows the same tasks in the same order and status groups as `--plain` for the same options.
+By default, `backlog task list` orders tasks by ordinal, then priority, then ID. Tasks with an ordinal come first, lowest ordinal first. Priorities follow the configured order. Use `--sort priority`, `--sort id` or `--sort ordinal` to choose a single field. Use `--sort newest` for the latest creation time first or `--sort due-date` for the earliest due date first. Missing dates come last. Ties are broken by ID.
+
+Plain output groups the ordered tasks by status in the configured order. Only `--sort priority` prints one flat list. In JSON, the `tasks` array is always flat.
+
+In the terminal, press `Z` in Tasks or Kanban to choose **Default order**, **Newest first** or **Due date, earliest first**. The browser has the same **Sort by** menu. Each interface saves the choice locally for that view and project or workspace. Sorting the view leaves task files unchanged. An explicit `--sort` takes precedence for that task list session. Saved choices never affect `--plain` or `--json`.
 
 ### Paging long lists
 

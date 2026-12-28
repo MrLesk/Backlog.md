@@ -9,6 +9,7 @@ import { type BacklogTuiTheme, getTuiTheme, tuiFg, tuiPill } from "./theme.ts";
  * which is how Shift+letter is delivered).
  */
 interface TaskFooterOptions {
+	sortLabel: string;
 	hasRepoSwitcher: boolean;
 	hasSelection: boolean;
 	/** The number of tasks with open questions, whatever the filters show. */
@@ -40,7 +41,7 @@ export function getBoardFooterContent(
 	const waitingHint = formatWaitingHint(options.waitingCount, options.isWaitingFilterOn);
 	const waiting = waitingHint ? ` | ${waitingHint}` : "";
 	const laneActions = options.hasLaneLine ? " | {cyan-fg}[Enter]{/}Open/Fold" : "";
-	return ` {cyan-fg}[Tab]{/}View${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[G]{/}Lanes | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F]{/}Filter${waiting} | {cyan-fg}[←→/↑↓]{/}Nav${taskActions}${laneActions}${outline} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+	return ` {cyan-fg}[Tab]{/}View${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[G]{/}Lanes | {cyan-fg}[/]{/}Search | {cyan-fg}[Z]{/}${options.sortLabel} | {cyan-fg}[T/P/I/F]{/}Filter${waiting} | {cyan-fg}[←→/↑↓]{/}Nav${taskActions}${laneActions}${outline} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 export function getTaskListFooterContent(options: TaskFooterOptions): string {
@@ -50,7 +51,7 @@ export function getTaskListFooterContent(options: TaskFooterOptions): string {
 		: " | {cyan-fg}[N]{/}New";
 	const waitingHint = formatWaitingHint(options.waitingCount, options.isWaitingFilterOn);
 	const waiting = waitingHint ? ` | ${waitingHint}` : "";
-	return ` {cyan-fg}[Tab]{/}View${repoPart} | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter${waiting}${taskActions} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+	return ` {cyan-fg}[Tab]{/}View${repoPart} | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[Z]{/}${options.sortLabel} | {cyan-fg}[S/T/P/I/L]{/}Filter${waiting}${taskActions} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 /**

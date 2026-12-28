@@ -415,13 +415,13 @@ it("shows the tasks of all projects on one board with merged columns", async () 
 	};
 	const launch = { id: "TASK-1", title: "Launch", createdDate: localDaysAgo(9) };
 	const step = { id: "TASK-1.1", title: "Step", parentTaskId: "TASK-1", createdDate: localDaysAgo(8) };
-	const records: Record<string, Array<typeof launch & { status: string }>> = {
+	const records: Record<string, Array<typeof launch & { status: string; dueDate?: string }>> = {
 		Platform: [{ ...launch, status: "Review" }, { ...step, status: "To Do" }],
 		Api: [
 			{ ...launch, status: "Review" },
 			{ ...step, status: "Building" },
 			{ id: "TASK-2", title: "Later", createdDate: localDaysAgo(2), status: "Review" },
-			{ id: "TASK-3", title: "Idea", createdDate: localDaysAgo(2), status: "Inbox" },
+			{ id: "TASK-3", title: "Idea", createdDate: localDaysAgo(2), status: "Inbox", dueDate: "2026-04-04" },
 		],
 		Empty: [],
 	};
@@ -477,6 +477,9 @@ it("shows the tasks of all projects on one board with merged columns", async () 
 			["REVIEW/Done", "Api TASK-2", "Api TASK-1"],
 		]);
 		expect(mount.querySelector('main [draggable="true"]')).toBeTruthy();
+
+		await selectComboboxOption(findCombobox(mount, "Sort by"), "due-date");
+		expect(readBoard()[0]).toEqual(["To Do/Inbox", "Api TASK-3", "Platform TASK-1.1"]);
 
 		// Opening the subtasks of TASK-1 in one project leaves TASK-1 of the other project closed.
 		const launchCard = (project: string) =>

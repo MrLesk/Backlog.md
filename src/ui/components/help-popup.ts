@@ -10,6 +10,7 @@ type Shortcut = {
 };
 
 const TASK_OUTLINE: Shortcut = { key: "O", desc: "Browse parent and subtasks in Tasks or Kanban" };
+const TASK_SORT: Shortcut = { key: "Z", desc: "Sort Tasks or Kanban by creation date, due date or default order" };
 const TASK_FLOW: Shortcut = { key: "V", desc: "Open Flow in Tasks or Kanban" };
 const MILESTONE_LANES: Shortcut = { key: "G", desc: "Turn milestone lanes on or off in Kanban" };
 const TASK_ARCHITECTURE: Shortcut = { key: "Ctrl+G", desc: "Read linked architecture in task details" };
@@ -30,6 +31,7 @@ const BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "←→", desc: "Navigate columns" },
 	{ key: "↑↓", desc: "Navigate tasks" },
 	{ key: "Enter", desc: "View task details" },
+	TASK_SORT,
 	TASK_FLOW,
 	TASK_OUTLINE,
 	TASK_ARCHITECTURE,
@@ -57,6 +59,7 @@ const WORKSPACE_BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "←→", desc: "Navigate columns" },
 	{ key: "↑↓", desc: "Navigate tasks" },
 	{ key: "Enter", desc: "Open the task in its project to edit it" },
+	TASK_SORT,
 	MILESTONE_LANES,
 	{ key: "Mouse", desc: "Click tabs, cards, filters, or footer actions" },
 	{ key: "?", desc: "Show this help menu" },
@@ -97,6 +100,7 @@ const TASK_LIST_SHORTCUTS: Shortcut[] = [
 	{ key: "↑↓", desc: "Navigate tasks" },
 	{ key: "←→", desc: "Switch between list and details" },
 	{ key: "Enter", desc: "Focus task details" },
+	TASK_SORT,
 	TASK_FLOW,
 	TASK_OUTLINE,
 	TASK_ARCHITECTURE,
@@ -120,6 +124,7 @@ const SHELL_SHORTCUTS: Shortcut[] = [
 	{ key: "/", desc: "Search or filter current tab" },
 	{ key: "↑↓/jk", desc: "Navigate rows or scroll details" },
 	{ key: "Enter", desc: "Open, toggle, or edit selected item" },
+	TASK_SORT,
 	TASK_FLOW,
 	TASK_OUTLINE,
 	TASK_ARCHITECTURE,

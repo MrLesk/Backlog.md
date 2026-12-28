@@ -16,11 +16,11 @@ import {
 	type CardColumn,
 	cardId,
 	createCardFormatter,
-	groupByProject,
 	MIN_COLUMN_WIDTH,
+	projectHeadingGroups,
 } from "./workspace-board-cards.ts";
 
-/** The rows of a column: the name of each project and below it the cards of that project. */
+/** Column rows alternate between project headings and the cards under each heading. */
 interface ColumnRows {
 	/** The text of every row. */
 	texts: string[];
@@ -56,7 +56,7 @@ function formatRows(cards: Card[], width: number): ColumnRows {
 	const headingRows = new Set<number>();
 	const cardRows: number[] = [];
 	const formatCard = createCardFormatter(cards, width);
-	for (const group of groupByProject(cards)) {
+	for (const group of projectHeadingGroups(cards)) {
 		headingRows.add(texts.length);
 		// A row has as many lines as a card, so a blank line stands above the name.
 		texts.push(`\n${formatProjectHeading(group.projectName, width)}`);

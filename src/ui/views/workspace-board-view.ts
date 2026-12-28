@@ -32,6 +32,7 @@ import { openMilestoneFilterPopup } from "../components/filter-popup.ts";
 import type { BoundaryNavigationKey } from "../components/generic-list.ts";
 import { formatShellKeyHints, formatWaitingHint } from "../footer-content.ts";
 import { nameMilestoneProject, type ProjectNames } from "../milestone-title.ts";
+import { createTaskSort } from "../task-sort.ts";
 import {
 	type PendingSearchWrap,
 	resolveListBoundaryNavigation,
@@ -48,8 +49,8 @@ import {
 	type CardColumn,
 	cardId,
 	createCardFormatter,
-	groupByProject,
 	MIN_COLUMN_WIDTH,
+	projectHeadingGroups,
 	toBoardProjects,
 } from "./workspace-board-cards.ts";
 import { createCardColumnsView } from "./workspace-board-columns.ts";
@@ -97,9 +98,10 @@ export function mountWorkspaceBoardTab(
 	/** `milestone` is a reference, NO_MILESTONE_FILTER_VALUE, or "" for all milestones. */
 	const filters = { query: "", needsFeedback: false, milestone: "" };
 	let areLanesOn = options.milestoneMode;
+	const boardSort = createTaskSort(workspaceRoot, "workspace-board");
 
-	let isMilestoneListOpen = false;
-	const isPopupOpen = () => isMilestoneListOpen || Boolean(ctx.isOverlayOpen?.());
+	let isPickerOpen = false;
+	const isPopupOpen = () => isPickerOpen || Boolean(ctx.isOverlayOpen?.());
 
 	// Set when an arrow key at the end of a column moved the focus to the search. The next arrow key goes on from there.
 	let pendingSearchWrap: PendingSearchWrap = null;
@@ -191,7 +193,7 @@ export function mountWorkspaceBoardTab(
 					title,
 					completed,
 					cardCount: cards.length,
-					lanes: new Map([...cardsOfLane].map(([laneKey, laneCards]) => [laneKey, groupByProject(laneCards)])),
+					lanes: new Map([...cardsOfLane].map(([laneKey, laneCards]) => [laneKey, projectHeadingGroups(laneCards)])),
 					createFormatter: (width) => createCardFormatter(cards, width),
 				};
 			}),
@@ -206,7 +208,7 @@ export function mountWorkspaceBoardTab(
 		const isFiltering = filters.query.trim() !== "" || filters.needsFeedback || filters.milestone !== "";
 		const filterKey = isFiltering ? JSON.stringify(filters) : "";
 		const matches = findMatches();
-		columns = buildColumns(projects, matches);
+		columns = buildColumns(projects, matches, boardSort.order);
 		if (areLanesOn) {
 			columnsView.clear();
 			laneBoard.update(getLaneContent(matches, filterKey), selectedId);
@@ -231,7 +233,7 @@ export function mountWorkspaceBoardTab(
 			parts.push(key("Enter/Space", "Open Picker"), key("←/→", "Prev/Next"), key("Esc", "Back"));
 		} else {
 			parts.push(key("Tab", "Next Tab"), key("R", "Project"), key("G", "Lanes"));
-			parts.push(key("/", "Search"), key("I", "Filter"));
+			parts.push(key("/", "Search"), key("Z", boardSort.shortcutLabel), key("I", "Filter"));
 			const waitingCount = projects.flatMap((project) => project.tasks).filter(needsFeedback).length;
 			const waitingHint = formatWaitingHint(waitingCount, filters.needsFeedback);
 			if (waitingHint) parts.push(waitingHint);
@@ -254,7 +256,7 @@ export function mountWorkspaceBoardTab(
 
 	const openMilestoneFilter = async () => {
 		if (isPopupOpen()) return;
-		isMilestoneListOpen = true;
+		isPickerOpen = true;
 		const activeFirst = [
 			...milestones.filter((milestone) => !milestone.isCompleted),
 			...milestones.filter((milestone) => milestone.isCompleted),
@@ -264,7 +266,7 @@ export function mountWorkspaceBoardTab(
 			label: blessed.helpers.escape(project ? `${title} · ${project.full}` : title),
 		}));
 		const chosen = await openMilestoneFilterPopup(ctx.screen, choices, filters.milestone);
-		isMilestoneListOpen = false;
+		isPickerOpen = false;
 		if (container.detached) return;
 		filterHeader.focus("milestone");
 		if (chosen === null) return;
@@ -326,6 +328,14 @@ export function mountWorkspaceBoardTab(
 		filters.needsFeedback = !filters.needsFeedback;
 		showBoard();
 	});
+	boardKeys.bind(["z", "Z", "S-z"], async () => {
+		isPickerOpen = true;
+		const changed = await boardSort.choose(ctx.screen);
+		isPickerOpen = false;
+		if (container.detached) return;
+		if (changed) showBoard();
+		currentView().focus();
+	});
 	boardKeys.bind(["g", "G", "S-g"], () => {
 		const card = columnsView.getSelectedCard();
 		const selectedId = areLanesOn ? laneBoard.getLastSelectedCardId() : card && cardId(card);
@@ -358,7 +368,7 @@ export function mountWorkspaceBoardTab(
 
 	return {
 		helpContext: "workspace-board",
-		isModalActive: () => isMilestoneListOpen || filterHeader.isSearching(),
+		isModalActive: () => isPickerOpen || filterHeader.isSearching(),
 		focus: () => currentView().focus(),
 		onResize: () => {
 			filterHeader.rebuild();

@@ -1,4 +1,22 @@
+import { compareTaskDates, type TaskViewSort } from "../utils/task-sorting.ts";
 import { isInitialStatus, isTerminalStatus, normalizeStatusForComparison } from "../utils/terminal-status.ts";
+import type { WorkspaceTask } from "./workspace-milestone-lanes.ts";
+
+/** Order the whole column or list section, keeping each task with its project, even when IDs match. */
+export function sortWorkspaceRows<T extends WorkspaceTask>(rows: T[], sort: TaskViewSort): T[] {
+	return sort === "default" ? rows : rows.toSorted((a, b) => compareTaskDates(a.task, b.task, sort));
+}
+
+/** A date order may return to a project after cards from another one. Keep those groups separate. */
+export function groupAdjacentProjects<T extends WorkspaceTask>(cards: T[]) {
+	const groups: { project: T["project"]; cards: [T, ...T[]] }[] = [];
+	for (const card of cards) {
+		const last = groups.at(-1);
+		if (last && last.project === card.project) last.cards.push(card);
+		else groups.push({ project: card.project, cards: [card] });
+	}
+	return groups;
+}
 
 /** The columns of one board for the tasks of several projects, which can use different statuses. */
 export interface WorkspaceBoardColumns {

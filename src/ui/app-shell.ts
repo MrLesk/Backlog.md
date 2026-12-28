@@ -20,6 +20,7 @@ import { openSplashPopup } from "./components/splash-popup.ts";
 import { nextTuiTab, TopNav, type TopNavBadges, TUI_TABS, type TuiTabId } from "./components/top-nav.ts";
 import { mountStatisticsTab } from "./statistics-tui.ts";
 import { buildSubprojectSwitcherChoices, loadWorkspaceOverviewViewModel } from "./superproject-overview-model.ts";
+import { createTaskSort } from "./task-sort.ts";
 import {
 	buildTaskViewerMilestoneFilterModel,
 	type TasksMountedController,
@@ -117,6 +118,7 @@ function isTextInputFocused(screen: ScreenInterface): boolean {
 
 interface ProjectTaskSession {
 	root: string;
+	listSort: ReturnType<typeof createTaskSort>;
 	core: Core;
 	tasks: Task[];
 	statuses: string[];
@@ -315,7 +317,6 @@ async function mountEmbeddedKanban(args: {
 	params: TabMountParams;
 	projectBadge?: string;
 	switcher?: { currentId: string; loadChoices: () => Promise<FilterPopupChoice[]> };
-	sort?: string;
 	milestoneMode: boolean;
 	onMilestoneModeChange: (isOn: boolean) => void;
 	isOverlayOpen: () => boolean;
@@ -352,7 +353,7 @@ async function mountEmbeddedKanban(args: {
 			availableLabels,
 			availableMilestones: session.availableMilestoneTitles,
 			priorities: cfg?.priorities,
-			sort: args.sort,
+			sort: session.listSort.field,
 			types: cfg?.types,
 			onFilterChange: (next) => {
 				session.filters = mergeUnifiedViewFilters(session.filters, {
@@ -389,7 +390,6 @@ async function mountEmbeddedTasks(args: {
 	title: string;
 	filterDescription?: string;
 	readyFilter?: boolean;
-	sort?: string;
 	projectBadge?: string;
 	switcher?: { currentId: string; loadChoices: () => Promise<FilterPopupChoice[]> };
 	isOverlayOpen: () => boolean;
@@ -436,7 +436,7 @@ async function mountEmbeddedTasks(args: {
 			needsFeedbackFilter: session.filters.needsFeedback,
 			readinessTasks: session.readinessTasks,
 			limit: session.filters.limit,
-			sort: args.sort,
+			listSort: session.listSort,
 			startOnFirstRow: !preferredId,
 			startWithDetailFocus: params.startWithDetailFocus,
 			startWithSearchFocus: params.startWithSearchFocus,
@@ -593,6 +593,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 
 		const session: ProjectTaskSession = {
 			root,
+			listSort: createTaskSort(root, "list", useInitial ? options.filter?.sort : undefined),
 			core: activeCore,
 			tasks: baseTasks,
 			statuses: loaded.statuses ?? cfg?.statuses ?? ["To Do", "In Progress", "Done"],
@@ -1092,7 +1093,6 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 						params,
 						projectBadge,
 						switcher,
-						sort: options.filter?.sort,
 						...lanes,
 						isOverlayOpen,
 						onSwitchSubproject,
@@ -1111,7 +1111,6 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 						title: options.filter?.title || options.title || "Tasks",
 						filterDescription: options.filter?.filterDescription,
 						readyFilter: options.filter?.ready,
-						sort: options.filter?.sort,
 						projectBadge,
 						switcher,
 						isOverlayOpen,

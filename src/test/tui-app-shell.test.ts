@@ -2026,6 +2026,32 @@ describe("The Kanban of a project with milestone lanes", () => {
 		}
 	};
 
+	it("keeps the sort of a milestone board separate from Tasks and leaves manual order alone", async () => {
+		await core.updateTaskFromInput("TASK-2", { dueDate: "2027-01-03" }, false);
+		const before = await core.filesystem.listTasks();
+		await withBoard(true, async (harness) => {
+			const order = () => harness.getText().indexOf("Explain codes") < harness.getText().indexOf("Reject codes");
+			expect(order()).toBe(false);
+			harness.typeText("z");
+			await harness.waitFor(() => harness.getText().includes("Due date, earliest first"));
+			harness.typeText("jj");
+			harness.press("enter");
+			await harness.waitFor(order);
+			harness.typeText("3");
+			await harness.waitFor(() => harness.isTopTabActive("[3]Tasks") && harness.getText().includes("Explain codes"));
+			expect(order()).toBe(false);
+			harness.typeText("2");
+			await harness.waitFor(() => harness.getText().includes("▾ Coupons"));
+			expect(order()).toBe(true);
+			harness.typeText("z");
+			await harness.waitFor(() => harness.getText().includes("Default order"));
+			harness.typeText("kk");
+			harness.press("enter");
+			await harness.waitFor(() => !order());
+		});
+		expect(await core.filesystem.listTasks()).toEqual(before);
+	});
+
 	it("shows the lanes with G, folds them, and has them again after a visit to another tab", async () => {
 		await withBoard(false, async (harness) => {
 			harness.typeText(DOWN);
@@ -2455,6 +2481,37 @@ describe("The Kanban of a workspace shows the tasks of all projects on one board
 	};
 
 	const readTitles = (harness: HeadlessHarness) => readColumns(harness).map(([title]) => title);
+
+	it("orders a column by due date across projects and keeps the selected project and task", async () => {
+		await shop.createTaskFromInput({ title: "First", status: "In Progress", dueDate: "2027-01-01" });
+		await shop.createTaskFromInput({ title: "Undated", status: "In Progress" });
+		await billing.createTaskFromInput({ title: "Second", status: "In Progress", dueDate: "2027-01-02" });
+		const { harness, shell } = await openBoard(200, 38);
+		try {
+			harness.typeText(DOWN + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Second"));
+			harness.typeText("z");
+			await harness.waitFor(() => harness.getText().includes("Due date, earliest first"));
+			harness.typeText("jj");
+			harness.press("enter");
+			await harness.waitFor(() => !harness.getText().includes("Default order"));
+			expect(readColumns(harness)[2]?.slice(1)).toEqual([
+				"Shop Web",
+				"TASK-1 First",
+				"(due 2027-01-01)",
+				"Billing",
+				"TASK-1 Second",
+				"(due 2027-01-02)",
+				"Shop Web",
+				"TASK-2 Undated",
+			]);
+			expect(isSelected(harness, "Second")).toBe(true);
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
 
 	it("puts the tasks of each project under its name in the columns of all projects", async () => {
 		await createTasks();

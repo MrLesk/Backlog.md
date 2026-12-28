@@ -1,4 +1,5 @@
 import { getPriorityRank } from "./priority-config.ts";
+import { parseStoredUtcDate } from "./utc-timestamp.ts";
 
 /**
  * Parse a task ID into its numeric components for proper sorting.
@@ -153,24 +154,51 @@ function sortByOrdinalAndPriority<T extends { id: string; ordinal?: number; prio
 	});
 }
 
-type SortableTask = { id: string; priority?: string; ordinal?: number };
+interface SortableTask {
+	id: string;
+	priority?: string;
+	ordinal?: number;
+	createdDate?: string;
+	dueDate?: string;
+}
+
+const DATE_SORTS = ["newest", "due-date"] as const;
+export const TASK_VIEW_SORTS = ["default", ...DATE_SORTS] as const;
+export type TaskViewSort = (typeof TASK_VIEW_SORTS)[number];
+export type TaskDateSort = (typeof DATE_SORTS)[number];
+
+/** Unknown or absent preferences keep the normal order of the current view. */
+export function taskViewSort(value: string | null | undefined): TaskViewSort {
+	return TASK_VIEW_SORTS.find((option) => option === value) ?? "default";
+}
+
+/** Dates without a time are calendar days. Legacy creation times without a zone are UTC. */
+export function compareTaskDates(a: SortableTask, b: SortableTask, order: TaskDateSort | "oldest"): number {
+	const dateOf = (task: SortableTask) =>
+		order === "due-date" ? task.dueDate?.trim() || null : (parseStoredUtcDate(task.createdDate)?.getTime() ?? null);
+	const left = dateOf(a);
+	const right = dateOf(b);
+	if (left === right) return compareTaskIds(a.id, b.id);
+	if (left === null) return 1;
+	if (right === null) return -1;
+	const ascending = left < right ? -1 : 1;
+	return order === "newest" ? -ascending : ascending;
+}
+
 type TaskSorter = <T extends SortableTask>(items: T[], priorityOrder?: readonly string[]) => T[];
 
-/**
- * The named orders of a task list. Their names are the values `--sort` accepts, so adding an
- * entry here is all a new `--sort` value needs.
- */
-const TASK_SORTERS = new Map<string, TaskSorter>([
+/** Draft and task lists share the original field orders. */
+const FIELD_SORTERS = new Map<string, TaskSorter>([
 	["priority", sortByPriority],
 	["id", sortByTaskId],
 	["ordinal", (items) => sortByOrdinal(items)],
 ]);
 
-export const TASK_SORT_FIELDS = [...TASK_SORTERS.keys()];
+export const DRAFT_SORT_FIELDS = [...FIELD_SORTERS.keys()];
+export const TASK_SORT_FIELDS = [...DRAFT_SORT_FIELDS, ...DATE_SORTS];
 
 /**
- * Orders a task list for the plain, JSON, MCP, TUI and browser lists; the browser's list uses the
- * default order. The column order of both boards is decided where they are drawn.
+ * Orders a task list for the CLI, terminal and browser. Each board keeps its own default column order.
  *
  * `sortField` is one of TASK_SORT_FIELDS in any letter case. Without one the list is in its
  * default order: ordinal, then priority, then ID. A name that is not in TASK_SORT_FIELDS also
@@ -181,7 +209,10 @@ export function sortTasks<T extends SortableTask>(
 	sortField?: string,
 	priorityOrder?: readonly string[],
 ): T[] {
-	const sorter = TASK_SORTERS.get(sortField?.toLowerCase() ?? "") ?? sortByOrdinalAndPriority;
+	const field = sortField?.toLowerCase() ?? "";
+	const date = taskViewSort(field);
+	if (date !== "default") return items.toSorted((a, b) => compareTaskDates(a, b, date));
+	const sorter = FIELD_SORTERS.get(field) ?? sortByOrdinalAndPriority;
 	return sorter(items, priorityOrder);
 }
 

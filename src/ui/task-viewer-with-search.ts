@@ -90,6 +90,7 @@ import {
 	formatReadOnlyNotice,
 } from "./task-lifecycle.ts";
 import { createTaskRowFormatter } from "./task-row.ts";
+import { createTaskSort } from "./task-sort.ts";
 import { formatTaskTypeBadge } from "./task-type.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "./theme.ts";
 import {
@@ -330,8 +331,8 @@ export async function viewTaskEnhanced(
 		/** Unfiltered corpus for dependency readiness; defaults to the tasks being displayed. */
 		readinessTasks?: Task[];
 		limit?: number;
-		/** The `--sort` value the list was opened with. Without one the list is in the default order. */
-		sort?: string;
+		/** Kept by the shell while visiting another tab. */
+		listSort?: ReturnType<typeof createTaskSort>;
 		/** Start on the first listed row instead of on `task`, for a list opened without a chosen task. */
 		startOnFirstRow?: boolean;
 		startWithDetailFocus?: boolean;
@@ -380,6 +381,7 @@ export async function viewTaskEnhanced(
 
 	// Reuse the caller's Core so every surface reads the same project root.
 	const core = options.core || (await createRuntimeCore({ enableWatchers: true }));
+	const listSort = options.listSort ?? createTaskSort(core.filesystem.rootDir, "list");
 
 	// Show loading screen while loading tasks (can be slow with cross-branch loading)
 	let allTasks: Task[];
@@ -805,9 +807,9 @@ export async function viewTaskEnhanced(
 			? withReadiness(nextFilteredTasks, resolveDependencyCorpus()).filter((task) => task.isReady)
 			: nextFilteredTasks;
 		// Sorted, cut by the limit, then section after section.
-		const sortedTasks = sortTasks(readyFilteredTasks, options.sort, priorityOrder);
+		const sortedTasks = sortTasks(readyFilteredTasks, listSort.field, priorityOrder);
 		const limitedTasks = taskLimit !== undefined ? sortedTasks.slice(0, taskLimit) : sortedTasks;
-		return sectionTasks(limitedTasks, options.sort, statuses).flatMap((section) => section.tasks);
+		return sectionTasks(limitedTasks, listSort.field, statuses).flatMap((section) => section.tasks);
 	}
 
 	function taskRowFormatter() {
@@ -1289,6 +1291,7 @@ export async function viewTaskEnhanced(
 				" {cyan-fg}[Tab]{/}View | {cyan-fg}[←]{/}List | {cyan-fg}[↑↓]{/}Scroll | {cyan-fg}[E]{/}Edit | {cyan-fg}[W]{/}Questions | {cyan-fg}[C]{/}Comment | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit";
 		} else {
 			content = getTaskListFooterContent({
+				sortLabel: listSort.shortcutLabel,
 				hasSelection,
 				hasRepoSwitcher: Boolean(options.superprojectSwitcher),
 				waitingCount: allTasks.filter(needsFeedback).length,
@@ -1591,6 +1594,14 @@ export async function viewTaskEnhanced(
 	keys.bind(["n", "N"], () => {
 		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
 		void handleCreateTask();
+	});
+
+	keys.bind(["z", "Z", "S-z"], async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
+		const changed = await runWithModalGuard(() => listSort.choose(screen));
+		if (changed) applyFilters();
+		if (currentFocus === "list") focusTaskList();
+		else focusDetailPane();
 	});
 
 	keys.bind(["s", "S"], () => {

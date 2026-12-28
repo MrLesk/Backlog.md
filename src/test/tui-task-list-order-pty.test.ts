@@ -182,7 +182,15 @@ describe("interactive task list order", () => {
 	itInteractive(
 		"shows the rows --plain prints, in the same order, for the default order and every option",
 		async () => {
-			for (const options of [[], ["--sort", "priority"], ["--sort", "id"], ["--sort", "ordinal"], ["--limit", "3"]]) {
+			for (const options of [
+				[],
+				["--sort", "priority"],
+				["--sort", "id"],
+				["--sort", "ordinal"],
+				["--sort", "newest"],
+				["--sort", "due-date"],
+				["--limit", "3"],
+			]) {
 				const rows = await plainRows(projectDir, options);
 				const transcript = await runTerminalSession({
 					projectDir,

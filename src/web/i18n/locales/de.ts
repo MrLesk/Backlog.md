@@ -174,6 +174,10 @@ export const de = {
 	"superproject.noMatchingTasks": "Keine passenden Aufgaben in den Teilprojekten gefunden.",
 
 	"tasks.newTask": "Neue Aufgabe",
+	"tasks.sortBy": "Sortieren nach",
+	"tasks.defaultOrder": "Standardreihenfolge",
+	"tasks.newestFirst": "Neueste zuerst",
+	"tasks.earliestDueFirst": "Früheste Fälligkeit zuerst",
 	"tasks.layout": "Ansicht",
 	"tasks.list": "Liste",
 	"tasks.flow": "Ablauf",
