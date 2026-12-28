@@ -193,9 +193,8 @@ Record evidence for the task's criteria and report what changed, how it was veri
 - For other work, use a feature branch for the task, such as `tasks/back-123-feature-name`. Inspect current changes before
   editing shared files. Preserve unrelated changes by other contributors and agents. Do not revert, reformat, or stage them.
 - For a task that needs a PR, once a maintainer has approved the scope, push the completed changes to the task branch
-  and open or update the PR. Merge it without asking again when CI passes and no code review comments remain unresolved.
-  Verify both conditions on GitHub immediately before merging the checked revision. Honor any explicit request to wait.
-- Get a project maintainer's approval before any other commit, push, or merge that places commits on `main`.
+  and open or update the PR. Get a project maintainer's approval before any other commit, push, or merge that places
+  commits on `main`.
 - For task work, use the exact task ID and title for both the commit subject and PR title: `BACK-123 - Title of the task`.
 - Use `gh` for GitHub work when available.
 
