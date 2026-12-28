@@ -4,7 +4,6 @@ import type { Task } from "../../types/index.ts";
 import { commentInputError } from "../../utils/task-comment.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
 import type { BoxInterface, ScreenInterface, TextboxInterface } from "../tui.ts";
-import { bindComposerInput } from "./composer-input.ts";
 import { confirmDiscard } from "./confirm-popup.ts";
 import { createPopupChrome } from "./filter-popup.ts";
 
@@ -25,7 +24,15 @@ export function addTaskComment(screen: ScreenInterface, core: Core, task: Task):
 				else if (x >= 30 && x <= 46) switchField();
 			},
 		});
-		const field = { parent: popup, left: 1, right: 1, border: ROUNDED_BORDER, mouse: true, keys: true };
+		const field = {
+			parent: popup,
+			left: 1,
+			right: 1,
+			border: ROUNDED_BORDER,
+			mouse: true,
+			keys: true,
+			ignoreKeys: ["tab"],
+		};
 		const text = textarea({ ...field, top: 0, bottom: 6, label: " Comment ", scrollable: true }) as TextboxInterface;
 		const author = textbox({
 			...field,
@@ -99,7 +106,7 @@ export function addTaskComment(screen: ScreenInterface, core: Core, task: Task):
 		}
 
 		for (const input of [text, author]) {
-			bindComposerInput(input, screen, () => error.setContent(""));
+			input.on("change", () => error.setContent(""));
 			input.key(["tab", "S-tab"], switchField);
 			input.key(["C-s"], () => void save());
 			input.key(["escape"], () => void cancel());

@@ -8,13 +8,6 @@ import { TaskCompletionConflict } from "../core/task-completion.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import type { Task, TaskCreateInput } from "../types/index.ts";
 import { getCreatedTaskBoardOutcome, renderBoardTui, upsertBoardTask } from "../ui/board.ts";
-import {
-	type CaretLines,
-	caretIndexFromCursor,
-	cursorFromCaretIndex,
-	deletionEnd,
-	deletionStart,
-} from "../ui/components/composer-input.ts";
 import { openSingleSelectFilterPopup } from "../ui/components/filter-popup.ts";
 import {
 	createTaskComposerValues,
@@ -62,7 +55,6 @@ async function installFailingHook(testDir: string, body = "exit 1"): Promise<str
 }
 
 type TestWidget = {
-	_clines?: { length: number; real?: string[]; rtof?: number[]; fake?: string[] };
 	_reading?: boolean;
 	childBase?: number;
 	content?: string;
@@ -108,8 +100,9 @@ async function waitUntil(predicate: () => boolean, message: string): Promise<voi
 
 function pressKey(widget: TestWidget | undefined, name: string, ch = ""): void {
 	const shift = name.startsWith("S-");
-	const keyName = shift ? name.slice(2) : name;
-	const key = { name: keyName, full: name, shift };
+	const ctrl = name.startsWith("C-");
+	const keyName = shift || ctrl ? name.slice(2) : name;
+	const key = { name: keyName, full: name, shift, ctrl };
 	widget?.emit?.("keypress", ch, key);
 	widget?.emit?.(`key ${name}`, ch, key);
 }
@@ -144,79 +137,6 @@ async function escapeAndDiscard(screen: { focused?: TestWidget; children?: unkno
 }
 
 describe("TUI task composer model", () => {
-	it("places the caret from the widget's end-relative cursor", () => {
-		const singleLine = { real: ["abcdef"], rtof: [0], fakeCount: 1 };
-		expect(caretIndexFromCursor("abcdef", { x: 0, y: 0 }, singleLine)).toBe(6);
-		expect(caretIndexFromCursor("abcdef", { x: -2, y: 0 }, singleLine)).toBe(4);
-
-		// Two logical lines: the newline between them counts as a character.
-		const twoLines = { real: ["alpha beta", "second line"], rtof: [0, 1], fakeCount: 2 };
-		expect(caretIndexFromCursor("alpha beta\nsecond line", { x: -3, y: 0 }, twoLines)).toBe(19);
-		expect(caretIndexFromCursor("alpha beta\nsecond line", { x: -2, y: -1 }, twoLines)).toBe(8);
-
-		// One logical line wrapped across two rows: no newline to account for.
-		const wrapped = { real: ["wwww xxxx ", "yyyy zzzz"], rtof: [0, 0], fakeCount: 1 };
-		expect(caretIndexFromCursor("wwww xxxx yyyy zzzz", { x: -2, y: -1 }, wrapped)).toBe(8);
-	});
-
-	it("deletes one character or one word back from the caret", () => {
-		expect(deletionStart("abcdef", 4, "char")).toBe(3);
-		expect(deletionStart("abcdef", 0, "char")).toBe(0);
-		expect(deletionStart("hello world", 11, "word")).toBe(6);
-		expect(deletionStart("hello world  ", 13, "word")).toBe(6);
-		expect(deletionStart("hello", 5, "word")).toBe(0);
-		expect(deletionStart("", 0, "word")).toBe(0);
-	});
-
-	it("treats an astral character as one unit in both directions", () => {
-		const value = "ab🚀cd";
-		// Four visible characters, but six UTF-16 units: the emoji occupies indices 2 and 3.
-		expect(value.length).toBe(6);
-		// Backspace just after the emoji removes both of its UTF-16 units.
-		expect(deletionStart(value, 4, "char")).toBe(2);
-		expect(value.slice(0, deletionStart(value, 4, "char")) + value.slice(4)).toBe("abcd");
-		// Delete just before it does the same going forward.
-		expect(deletionEnd(value, 2)).toBe(4);
-		expect(value.slice(0, 2) + value.slice(deletionEnd(value, 2))).toBe("abcd");
-		// Ordinary characters either side still move by one.
-		expect(deletionStart(value, 2, "char")).toBe(1);
-		expect(deletionEnd(value, 4)).toBe(5);
-		expect(deletionEnd(value, value.length)).toBe(value.length);
-	});
-
-	it("round-trips the caret between an index and the widget's cursor offsets", () => {
-		const cases: Array<[string, CaretLines]> = [
-			["abcdef", { real: ["abcdef"], rtof: [0], fakeCount: 1 }],
-			["alpha beta\nsecond line", { real: ["alpha beta", "second line"], rtof: [0, 1], fakeCount: 2 }],
-			["wwww xxxx yyyy zzzz", { real: ["wwww xxxx ", "yyyy zzzz"], rtof: [0, 0], fakeCount: 1 }],
-		];
-		for (const [value, lines] of cases) {
-			for (let index = 0; index <= value.length; index += 1) {
-				const cursor = cursorFromCaretIndex(value, index, lines);
-				expect(caretIndexFromCursor(value, cursor, lines)).toBe(index);
-			}
-		}
-	});
-
-	it("maps a display-cell cursor onto code-point boundaries around a wide astral character", () => {
-		const value = "A𠮷B";
-		const lines: CaretLines = {
-			// Blessed adds \x03 as an internal placeholder for the second terminal cell.
-			real: ["A𠮷\x03B"],
-			rtof: [0],
-			fakeCount: 1,
-			displayWidth: (text) => Array.from(text).reduce((width, character) => width + (character === "𠮷" ? 2 : 1), 0),
-		};
-
-		// The widget can leave its cursor on the second cell of a wide character. Resolve that
-		// ambiguous cell to the boundary before the character, never between its surrogates.
-		expect(caretIndexFromCursor(value, { x: -2, y: 0 }, lines)).toBe(1);
-		expect(cursorFromCaretIndex(value, 1, lines)).toEqual({ x: -3, y: 0 });
-		for (const index of [0, 1, 3, 4]) {
-			expect(caretIndexFromCursor(value, cursorFromCaretIndex(value, index, lines), lines)).toBe(index);
-		}
-	});
-
 	it("offers Draft only in the opened status choices without changing the resting value", () => {
 		const values = createTaskComposerValues(["Backlog", "Doing", "Done"]);
 		const choices = getTaskComposerStatusChoices(["Backlog", "Doing", "Done"]);
@@ -1429,16 +1349,13 @@ describe("TUI task composer interaction", () => {
 			renders = 0;
 			pressKey(title, "backspace", "\x7f");
 			expect(title?.getValue?.()).toBe("abcde");
-			// The library deletes without rendering, so the field looks frozen until the next key.
 			expect(renders).toBeGreaterThan(0);
 
-			// Mid-field: the library always removes the last character instead of the caret's.
 			pressKey(title, "left");
 			pressKey(title, "left");
 			pressKey(title, "backspace", "\x7f");
 			expect(title?.getValue?.()).toBe("abde");
 
-			// Ctrl+W removes the word before the caret, not the trailing one.
 			pressKey(title, "C-w", "\x17");
 			expect(title?.getValue?.()).toBe("de");
 
@@ -1458,7 +1375,6 @@ describe("TUI task composer interaction", () => {
 			expect(description?.getValue?.()).toBe("hello rl");
 
 			// An astral character is removed whole, never leaving half a surrogate pair behind.
-			// setValue does not move the caret, so anchor it at the end before stepping back.
 			const putCaret = (stepsBack: number) => {
 				description?.emit?.("keypress", "", { name: "end", full: "end" });
 				for (let step = 0; step < stepsBack; step += 1) {
@@ -1470,7 +1386,7 @@ describe("TUI task composer interaction", () => {
 			pressKey(description, "backspace", "\x7f");
 			expect(description?.getValue?.()).toBe("abcd");
 			description?.setValue?.("ab🚀cd");
-			putCaret(3); // just before the emoji (terminal columns, not UTF-16 units)
+			putCaret(3); // just before the emoji
 			pressKey(description, "delete", "");
 			expect(description?.getValue?.()).toBe("abcd");
 
@@ -1561,24 +1477,16 @@ describe("TUI task composer interaction", () => {
 			const description = eventScreen.focused;
 			const longDescription = "one ".repeat(80).trim();
 			description?.setValue?.(longDescription);
-			description?.setCursor?.(0, -Math.max(0, (description?._clines?.length ?? 1) - 1));
-			const valueBeforeEdit = description?.getValue?.() ?? "";
-			const cursorBeforeEdit = description?.getCursor?.() ?? { x: 0, y: 0 };
-			const clines = description?._clines;
-			const caretBeforeEdit = caretIndexFromCursor(valueBeforeEdit, cursorBeforeEdit, {
-				real: clines?.real ?? [valueBeforeEdit],
-				rtof: clines?.rtof ?? [0],
-				fakeCount: clines?.fake?.length ?? 1,
-			});
-			expect(caretBeforeEdit).toBeLessThan(valueBeforeEdit.length / 2);
+			const lines = description?.getScreenLines?.() ?? [];
+			expect(lines.length).toBeGreaterThan(2);
+			description?.setCursor?.(0, 1 - lines.length);
+			const firstLineEnd = lines[0]?.length ?? 0;
 			typeText(description, "X");
 
 			expect(description?.getValue?.()).toBe(
-				`${valueBeforeEdit.slice(0, caretBeforeEdit)}X${valueBeforeEdit.slice(caretBeforeEdit)}`,
+				`${longDescription.slice(0, firstLineEnd)}X${longDescription.slice(firstLineEnd)}`,
 			);
-			// The caret is on an early wrapped line, so setValue must not leave the textarea parked
-			// on its final line. The exact offset can vary with the terminal's wrapping geometry.
-			expect(description?.childBase).toBeLessThan((description?._clines?.length ?? 1) - 1);
+			expect(description?.childBase).toBeLessThan(lines.length - 1);
 
 			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "description viewport cancellation", 1000)).toBeNull();

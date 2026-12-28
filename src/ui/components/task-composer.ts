@@ -5,9 +5,8 @@ import { normalizeDueDate } from "../../utils/due-date.ts";
 import { getPriorityOptions } from "../../utils/priority-config.ts";
 import { getTaskTypeValues } from "../../utils/task-type-config.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
-import type { BoxInterface, ScreenInterface, TextboxInterface } from "../tui.ts";
+import type { BoxInterface, ScreenInterface, TextareaInterface, TextboxInterface } from "../tui.ts";
 import { saveWithCompletionPrompt } from "./completion-prompt.ts";
-import { bindComposerInput, type ComposerInput } from "./composer-input.ts";
 import { confirmDiscard } from "./confirm-popup.ts";
 import {
 	createPopupChrome,
@@ -309,8 +308,8 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			keys: true,
 			mouse: true,
 			inputOnFocus: false,
-			// Suppresses the scroll key bindings this widget inherits from its scrollable base.
-			ignoreKeys: true,
+			// Tab moves between fields without inserting a tab character.
+			ignoreKeys: ["tab"],
 			style: { border: { fg: "gray" } },
 		}) as TextboxInterface;
 
@@ -326,8 +325,9 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			mouse: true,
 			inputOnFocus: false,
 			scrollable: true,
+			ignoreKeys: ["tab"],
 			style: { border: { fg: "gray" } },
-		}) as TextboxInterface;
+		}) as TextareaInterface;
 
 		const dueDateInput = textbox({
 			parent: form,
@@ -340,7 +340,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			keys: true,
 			mouse: true,
 			inputOnFocus: false,
-			ignoreKeys: true,
+			ignoreKeys: ["tab"],
 			style: { border: { fg: "gray" } },
 		}) as TextboxInterface;
 
@@ -462,7 +462,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			widget.style = style;
 		};
 
-		const syncInputs = () => {
+		const readTextFields = () => {
 			controller.values.title = titleInput.getValue();
 			controller.values.description = descriptionInput.getValue();
 			controller.values.dueDate = dueDateInput.getValue();
@@ -520,7 +520,6 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 
 		const focusField = (field: TaskComposerField) => {
 			if (activeField === "title" || activeField === "description" || activeField === "dueDate") {
-				syncInputs();
 				cancelInputIfReading(widgets[activeField] as TextboxInterface);
 			}
 			activeField = field;
@@ -578,7 +577,6 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			if (next) focusField(next);
 		};
 		const onResize = () => {
-			syncInputs();
 			// Applying the layout brings the composer to the front, so it waits until a child popup closes.
 			if (!childPopupOpen) applyLayout();
 			options.screen.render();
@@ -611,7 +609,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 
 		const submit = async () => {
 			if (childPopupOpen) return;
-			syncInputs();
+			readTextFields();
 			errorBox.setContent(" Creating task...");
 			options.screen.render();
 			childPopupOpen = true;
@@ -631,7 +629,6 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 
 		const openPicker = async (field: "status" | "type" | "priority") => {
 			if (childPopupOpen) return;
-			syncInputs();
 			childPopupOpen = true;
 			const currentValue = controller.values[field];
 			const choices =
@@ -659,7 +656,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 
 		cancel = async () => {
 			if (childPopupOpen) return;
-			syncInputs();
+			readTextFields();
 			if (controller.hasUnsavedInput()) {
 				childPopupOpen = true;
 				stopReadingText();
@@ -693,14 +690,13 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			});
 		}
 
-		let cursorBeforeKey: { y: number; lines: number } | null = null;
-		for (const input of [titleInput, descriptionInput, dueDateInput] as ComposerInput[]) {
-			bindComposerInput(input, options.screen, syncInputs);
+		// The widget moves the cursor before the arrow key handlers run.
+		let descriptionRowBeforeKey = 0;
+		descriptionInput.on("keypress", () => {
+			descriptionRowBeforeKey = descriptionInput.getCursor().y;
+		});
+		for (const input of [titleInput, descriptionInput, dueDateInput]) {
 			input.on("keypress", () => {
-				cursorBeforeKey = {
-					y: input.getCursor?.().y ?? 0,
-					lines: Math.max(1, input._clines?.length ?? input.getValue().split("\n").length),
-				};
 				controller.error = "";
 				errorBox.setContent("");
 			});
@@ -711,12 +707,12 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		});
 		titleInput.on("submit", () => focusField("description"));
 		descriptionInput.key(["up"], () => {
-			const cursor = cursorBeforeKey;
-			if (cursor && cursor.y <= -(cursor.lines - 1)) focusField("title");
+			const firstRow = 1 - descriptionInput.getScreenLines().length;
+			if (descriptionRowBeforeKey <= firstRow) focusField("title");
 			return false;
 		});
 		descriptionInput.key(["down"], () => {
-			if (cursorBeforeKey?.y === 0) focusField("dueDate");
+			if (descriptionRowBeforeKey === 0) focusField("dueDate");
 			return false;
 		});
 		dueDateInput.key(["up"], () => {
