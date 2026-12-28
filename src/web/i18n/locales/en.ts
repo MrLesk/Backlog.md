@@ -176,6 +176,10 @@ export const en = {
 	"superproject.noMatchingTasks": "No matching tasks found across subprojects.",
 
 	"tasks.newTask": "New task",
+	"tasks.sortBy": "Sort by",
+	"tasks.defaultOrder": "Default order",
+	"tasks.newestFirst": "Newest first",
+	"tasks.earliestDueFirst": "Due date, earliest first",
 	"tasks.layout": "Layout",
 	"tasks.list": "List",
 	"tasks.flow": "Flow",

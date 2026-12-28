@@ -172,6 +172,10 @@ export const fr = {
 	"superproject.noMatchingTasks": "Aucune tâche correspondante dans les sous-projets.",
 
 	"tasks.newTask": "Nouvelle tâche",
+	"tasks.sortBy": "Trier par",
+	"tasks.defaultOrder": "Ordre par défaut",
+	"tasks.newestFirst": "Plus récentes en premier",
+	"tasks.earliestDueFirst": "Échéance la plus proche d’abord",
 	"tasks.layout": "Disposition",
 	"tasks.list": "Liste",
 	"tasks.flow": "Flux",

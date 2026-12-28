@@ -173,6 +173,10 @@ export const it = {
 	"superproject.noMatchingTasks": "Nessuna attività corrispondente trovata nei sottoprogetti.",
 
 	"tasks.newTask": "Nuova attività",
+	"tasks.sortBy": "Ordina per",
+	"tasks.defaultOrder": "Ordine predefinito",
+	"tasks.newestFirst": "Prima le più recenti",
+	"tasks.earliestDueFirst": "Prima le scadenze più vicine",
 	"tasks.layout": "Vista",
 	"tasks.list": "Elenco",
 	"tasks.flow": "Flusso",

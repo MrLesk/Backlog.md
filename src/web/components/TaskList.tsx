@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type { Task, TaskRecordState } from "../../types";
-import { sectionTasks, sortTasks } from "../../utils/task-sorting.ts";
+import { sectionTasks, sortTasks, type TaskViewSort } from "../../utils/task-sorting.ts";
 import { newestOpenQuestion } from "../../utils/task-questions.ts";
 import { findTopLevelTasks } from "../../utils/task-subtasks.ts";
 import { getTerminalStatus } from "../../utils/terminal-status.ts";
@@ -27,6 +27,7 @@ import TaskLink, { isTaskOpeningClick } from "./TaskLink";
 import TaskTags from "./TaskTags";
 
 interface TaskListProps {
+	sort: TaskViewSort;
 	/** The tasks to show, already narrowed by the filters of the page. */
 	tasks: Task[];
 	/** The tab of the page the tasks come from; it decides what an empty list says. */
@@ -67,11 +68,12 @@ const EMPTY_LIST_TEXT: Record<TaskRecordState, TranslationKey> = {
 /**
  * The List layout of the Tasks page: one group per status and one row per task. Groups and their order come from
  * the shared task list functions, so the list matches `backlog task list --plain`: configured statuses in workflow
- * order, then any other status, and inside a group ordinal, then priority, then ID. A subtask whose parent is in the
- * same group is listed under that parent, which opens it in place; findTopLevelTasks decides which tasks those are.
+ * order, then any other status. Each group uses the chosen order (by default ordinal, priority, then ID).
+ * A subtask with a parent in the same group stays under that parent. See findTopLevelTasks.
  */
 export default function TaskList({
 	tasks,
+	sort,
 	recordState,
 	nesting,
 	statuses,
@@ -99,7 +101,7 @@ export default function TaskList({
 	}
 
 	// The page says when its filters match nothing, so an empty list here means the open tab has no tasks.
-	const groups = sectionTasks(sortTasks(tasks, undefined, priorities), undefined, statuses).map((group) => ({
+	const groups = sectionTasks(sortTasks(tasks, sort, priorities), sort, statuses).map((group) => ({
 		...group,
 		topLevelTasks: findTopLevelTasks(group.tasks, nesting.visible),
 	}));

@@ -1,13 +1,15 @@
-import { type Ref, useRef } from "react";
+import { type Ref, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { TASK_VIEW_SORTS, type TaskViewSort, taskViewSort } from "../../utils/task-sorting.ts";
 import { useI18n } from "../contexts/I18nContext";
 import type { TranslationKey } from "../i18n";
 import type { LaneMode } from "../lib/lanes.ts";
 import { TASK_LAYOUT_PATHS, type TaskLayout } from "../lib/task-view.ts";
+import { readView, rememberView } from "../lib/view-preferences.ts";
 import { NewButton } from "./PageHeader";
-import { Button, SegmentedNav } from "./ui";
+import { Button, buttonClass, SegmentedNav, SelectPopover } from "./ui";
 
-interface TaskToolbarProps extends MilestoneLanesToggleProps {
+interface TaskToolbarProps extends MilestoneLanesToggleProps, TaskSortProps {
 	layout: TaskLayout;
 	ready: boolean;
 	onToggleReady: () => void;
@@ -55,6 +57,51 @@ function ToolbarIcon({ path }: { path: string }) {
 /** The icon of a layout of the Tasks page: on the layout switch, and on links that open a layout, such as a milestone's. */
 export function TaskLayoutIcon({ layout }: { layout: TaskLayout }) {
 	return <ToolbarIcon path={LAYOUT_ICON_PATHS[layout]} />;
+}
+
+interface TaskSortProps {
+	sort: TaskViewSort;
+	onSortChange: (order: TaskViewSort) => void;
+}
+
+export function useTaskSort(layout: TaskLayout): TaskSortProps {
+	const [orders, setOrders] = useState(() => ({
+		list: taskViewSort(readView("tasks.list.sort")),
+		board: taskViewSort(readView("tasks.board.sort")),
+	}));
+	return {
+		sort: layout === "flow" ? "default" : orders[layout],
+		onSortChange: (order) => {
+			setOrders((previous) => ({ ...previous, [layout]: order }));
+			rememberView(`tasks.${layout}.sort`, order);
+		},
+	};
+}
+
+export function TaskSortControl({ sort, onSortChange }: TaskSortProps) {
+	const { t } = useI18n();
+	const labels = {
+		default: t("tasks.defaultOrder"),
+		newest: t("tasks.newestFirst"),
+		"due-date": t("tasks.earliestDueFirst"),
+	};
+	const triggerLabel = sort === "default" ? t("tasks.sortBy") : labels[sort];
+	return (
+		<SelectPopover
+			label={t("tasks.sortBy")}
+			title={triggerLabel}
+			align="auto"
+			value={sort}
+			choices={TASK_VIEW_SORTS.map((value) => ({ value, label: labels[value] }))}
+			onChange={(value) => onSortChange(taskViewSort(value))}
+			triggerClassName={buttonClass({ variant: "quiet", active: sort !== "default" })}
+			menuClassName="w-max max-w-64"
+			showCaret
+		>
+			<ToolbarIcon path="M2 3h7M2 7h5M2 11h3M12 3v10m-3-3 3 3 3-3" />
+			{sort === "due-date" ? t("taskDetails.dueDate") : triggerLabel}
+		</SelectPopover>
+	);
 }
 
 export function ReadyFilter({ ready, onToggle }: { ready: boolean; onToggle: () => void }) {
@@ -124,15 +171,13 @@ export function MilestoneLanesToggle({ laneMode, onLaneModeChange, hasTasksWithM
 }
 
 /**
- * The controls of the Tasks page in two groups. On the left, the layout switch, Ready outside Flow and the board's Milestone lanes
- * toggle; on the right, Clear filters, the search, Filter and New task. The right group keeps to the right edge and
- * Clear filters is its first control, so nothing right of the search appears or disappears. In a toolbar narrower
- * than 60rem, where both groups with every control do not fit on one row, the right group always takes a row of
- * its own, so changing the layout or typing the first letter never moves the search either. It holds no state;
- * TasksPage owns the URL the controls change.
+ * Layout, order and quick filters sit on the left. Search and task actions stay together on the right,
+ * with Clear filters first so typing does not move the search field. On narrow screens they take their own row.
  */
 export default function TaskToolbar({
 	layout,
+	sort,
+	onSortChange,
 	ready,
 	onToggleReady,
 	search,
@@ -166,6 +211,7 @@ export default function TaskToolbar({
 						current: link.layout === layout,
 					}))}
 				/>
+				{layout !== "flow" && <TaskSortControl sort={sort} onSortChange={onSortChange} />}
 				{layout !== "flow" && <ReadyFilter ready={ready} onToggle={onToggleReady} />}
 				{layout === "board" && (
 					<MilestoneLanesToggle
@@ -176,7 +222,7 @@ export default function TaskToolbar({
 				)}
 			</div>
 
-			<div className="ml-auto flex w-full flex-wrap items-center justify-end gap-2 @[60rem]:w-auto">
+			<div className="ml-auto flex w-full flex-wrap items-center justify-end gap-2 @[64rem]:w-auto">
 				{isFiltered && (
 					<Button
 						variant="quiet"

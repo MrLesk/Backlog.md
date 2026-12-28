@@ -111,6 +111,8 @@ Run `backlog browser` for the full browser interface: **Waiting for you** inbox,
 
 ### Terminal Kanban & 9-tab TUI
 
+Use **Sort by** in the browser or press `Z` in Tasks or Kanban to see the newest tasks or the earliest due dates first. The list and board each remember your choice per project or workspace. Choose **Default order** to see the original order again. These choices leave task files unchanged. For plain text, use `backlog task list --plain --sort newest` or `--sort due-date`.
+
 Stay in your shell with `backlog board` (or `backlog`). Use the arrow keys to select a task, `Enter` to open its details, `M` to move it, and `E` to edit it. Press `P` to filter by priority, `G` for milestone lanes, or `V` for Flow. With milestone lanes on, `M` can also move a task to another milestone. Switch tabs with `Tab` or `1`-`9`, change workspace projects with `R`, and press `Ctrl+G` inside a task to view linked architecture. In a workspace, `backlog` starts on the Overview and `backlog board` shows the tasks of all projects on one read-only board, where `Enter` opens a task in its own project.
 
 <p align="center">

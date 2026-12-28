@@ -37,7 +37,7 @@ import TaskFilterPanel, { MilestoneFilter } from "./TaskFilterPanel";
 import TaskFlowView from "./TaskFlowView";
 import TaskList from "./TaskList";
 import TaskMotion from "./TaskMotion";
-import TaskToolbar from "./TaskToolbar";
+import TaskToolbar, { useTaskSort } from "./TaskToolbar";
 import { Button, Collapsible, SelectPopover } from "./ui";
 
 interface TasksPageProps {
@@ -203,6 +203,7 @@ export default function TasksPage({
 	}, [layout]);
 
 	const [laneMode, changeLaneMode] = useLaneMode(layout);
+	const taskSort = useTaskSort(layout);
 
 	const search = useTaskTextSearch(sourceTasks, filters.search, recordState, refreshVersion);
 	const allMilestones = useMemo(
@@ -264,6 +265,7 @@ export default function TasksPage({
 	const renderBoard = () => (
 		<TaskMotion statuses={taskStatuses}>
 			<Board
+				sort={taskSort.sort}
 				tasks={tasks}
 				visibleTasks={visibleTasks}
 				nesting={nesting}
@@ -306,6 +308,7 @@ export default function TasksPage({
 				{/* One block, so the filter panel keeps its own distance below the toolbar. */}
 				<div className="flex flex-col gap-2">
 					<TaskToolbar
+						{...taskSort}
 						layout={layout}
 						ready={filters.ready}
 						onToggleReady={() => changeFilters({ ready: !filters.ready })}
@@ -474,6 +477,7 @@ export default function TasksPage({
 							) : layout === "list" ? (
 								<TaskMotion statuses={taskStatuses}>
 									<TaskList
+										sort={taskSort.sort}
 										tasks={visibleTasks}
 										recordState={recordState}
 										nesting={nesting}

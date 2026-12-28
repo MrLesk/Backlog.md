@@ -1,6 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { WorkspaceOverviewTask } from "../../core/workspace";
+import { sortWorkspaceRows } from "../../core/workspace-board";
 import { countsTask, hasNoMilestone } from "../../core/workspace-milestone-lanes";
 import { collectDescendantIds, countLeafReposInSubtree, relativeLineageLabel } from "../../utils/subproject-tree";
 import { needsFeedback } from "../../utils/task-questions";
@@ -21,7 +22,7 @@ import StatusMark from "./StatusMark";
 import TaskFlowView from "./TaskFlowView";
 import TaskLink from "./TaskLink";
 import TaskMotion from "./TaskMotion";
-import { FilterButton, MilestoneLanesToggle, TaskLayoutIcon } from "./TaskToolbar";
+import { FilterButton, MilestoneLanesToggle, TaskLayoutIcon, TaskSortControl, useTaskSort } from "./TaskToolbar";
 import { Button, buttonClass, SegmentedControl, SelectPopover } from "./ui";
 import WorkspaceBoard from "./WorkspaceBoard";
 
@@ -226,6 +227,7 @@ export default function SuperprojectTasksView({
 		setSearchParams(next, { replace: true });
 	};
 	const [laneMode, changeLaneMode] = useLaneMode(layout);
+	const taskSort = useTaskSort(layout);
 
 	const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 
@@ -364,6 +366,7 @@ export default function SuperprojectTasksView({
 							{ value: "flow", label: t("tasks.flow"), icon: <TaskLayoutIcon layout="flow" /> },
 						]}
 					/>
+					{layout !== "flow" && <TaskSortControl {...taskSort} />}
 					{layout === "board" && (
 						<MilestoneLanesToggle
 							laneMode={laneMode}
@@ -415,6 +418,7 @@ export default function SuperprojectTasksView({
 					<div hidden={hasNoMatches}>
 						<TaskMotion statuses={taskStatuses}>
 							<WorkspaceBoard
+								sort={taskSort.sort}
 								projects={activeProjects.filter((project) => !allowedFilterIds || allowedFilterIds.has(project.id))}
 								rows={allRows}
 								visibleRows={filtered}
@@ -441,7 +445,7 @@ export default function SuperprojectTasksView({
 									<span className="font-mono text-ink-3">{group.rows.length}</span>
 								</h2>
 								<div className="overview-card @container divide-y divide-line-soft">
-									{group.rows.map(({ project, task }) => (
+									{sortWorkspaceRows(group.rows, taskSort.sort).map(({ project, task }) => (
 										<AggregatedTaskItem
 											key={`${project.id}:${task.id}`}
 											project={project}

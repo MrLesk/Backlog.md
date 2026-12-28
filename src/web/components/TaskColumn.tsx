@@ -1,9 +1,8 @@
 import React from 'react';
 import { type Task } from '../../types';
-import { compareTaskIds, sortByPriority } from '../../utils/task-sorting';
+import { compareTaskDates, sortByPriority, type TaskDateSort } from '../../utils/task-sorting';
 import type { ReorderTaskPayload } from '../lib/api';
 import type { SubtaskLevels, TaskNesting } from '../lib/task-nesting';
-import { parseStoredUtcDate } from '../../utils/utc-timestamp.ts';
 import { useI18n } from '../contexts/I18nContext';
 import ActionsMenu from './ActionsMenu';
 import { BoardColumnFrame, EmptyColumnText } from './BoardColumn';
@@ -51,52 +50,12 @@ interface TaskColumnProps {
   selectionAnchorId?: string | null;
   onToggleTaskSelection?: (taskId: string) => void;
   onSelectTaskRange?: (taskIds: string[]) => void;
-  onBatchMove?: (targetStatus: string, targetMilestone?: string | null) => void;
+  onMoveTasks?: (ids: string[], targetStatus: string, targetMilestone?: string | null) => void;
   isSelectionDragging?: boolean;
   onSelectionDragChange?: (active: boolean) => void;
   /** Resolves to whether the task was created. */
   onQuickCreateTask?: (status: string, title: string, targetMilestone?: string | null) => Promise<boolean>;
 }
-
-type CreatedDateSortDirection = 'asc' | 'desc';
-
-const getCreatedDateTime = (task: Task): number | null => {
-  const parsed = parseStoredUtcDate(task.createdDate ?? '');
-  return parsed ? parsed.getTime() : null;
-};
-
-const sortByCreatedDate = (tasks: Task[], direction: CreatedDateSortDirection): Task[] => {
-  return tasks.slice().sort((a, b) => {
-    const aTime = getCreatedDateTime(a);
-    const bTime = getCreatedDateTime(b);
-
-    if (aTime === null && bTime === null) {
-      return compareTaskIds(a.id, b.id);
-    }
-    if (aTime === null) {
-      return 1;
-    }
-    if (bTime === null) {
-      return -1;
-    }
-    if (aTime !== bTime) {
-      return direction === 'asc' ? aTime - bTime : bTime - aTime;
-    }
-    return compareTaskIds(a.id, b.id);
-  });
-};
-
-const sortByDueDate = (tasks: Task[]): Task[] => {
-  return tasks.slice().sort((a, b) => {
-    const aDue = a.dueDate?.trim() || null;
-    const bDue = b.dueDate?.trim() || null;
-    if (aDue === null && bDue === null) return compareTaskIds(a.id, b.id);
-    if (aDue === null) return 1;
-    if (bDue === null) return -1;
-    if (aDue !== bDue) return aDue.localeCompare(bDue);
-    return compareTaskIds(a.id, b.id);
-  });
-};
 
 const TaskColumn: React.FC<TaskColumnProps> = ({
   title,
@@ -121,7 +80,7 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
   selectionAnchorId,
   onToggleTaskSelection,
   onSelectTaskRange,
-  onBatchMove,
+  onMoveTasks,
   isSelectionDragging,
   onSelectionDragChange,
   onQuickCreateTask,
@@ -133,7 +92,7 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
   const [dropPosition, setDropPosition] = React.useState<{ index: number; position: 'before' | 'after' | 'self' } | null>(null);
   // The space around and between the cards; dragging over it, rather than over a card, clears the insertion point.
   const cardListRef = React.useRef<HTMLDivElement>(null);
-  const canDropTask = Boolean(onTaskReorder || onBatchMove);
+  const canDropTask = Boolean(onTaskReorder || onMoveTasks);
   const canReorderColumn = Boolean(onTaskReorder) && tasks.length > 1 && tasks.every(task => !task.branch);
 
   const emitColumnReorder = (orderedTaskIds: string[]) => {
@@ -159,12 +118,9 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
     emitColumnReorder(sortByPriority(tasks, priorityOrder).map(t => t.id));
   };
 
-  const handleSortByCreatedDate = (direction: CreatedDateSortDirection) => {
-    emitColumnReorder(sortByCreatedDate(tasks, direction).map(t => t.id));
-  };
-
-  const handleSortByDueDate = () => {
-    emitColumnReorder(sortByDueDate(tasks).map(t => t.id));
+  const handleSortByDate = (order: TaskDateSort | 'oldest') => {
+    const ordered = tasks.toSorted((a, b) => compareTaskDates(a, b, order));
+    emitColumnReorder(ordered.map(task => task.id));
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -177,15 +133,10 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
     
     if (!droppedTaskId) return;
 
-    // Dragging one card of a selection moves the whole selection, so the drop skips reordering.
-    // The lane travels with the column exactly as it does for a single-card drop below, so a batch
-    // dropped into a milestone lane lands in that milestone too.
-    if (onBatchMove && selectedTaskIds && selectedTaskIds.length > 1 && selectedTaskIds.includes(droppedTaskId)) {
-      onBatchMove(title, targetMilestone);
-      return;
-    }
-
-    if (!onTaskReorder) {
+    // A date view has no insertion point. Move the card or selection without writing the displayed order.
+    const moveSelection = selectedTaskIds && selectedTaskIds.length > 1 && selectedTaskIds.includes(droppedTaskId);
+    if (!onTaskReorder || moveSelection) {
+      onMoveTasks?.(moveSelection ? selectedTaskIds : [droppedTaskId], title, targetMilestone);
       return;
     }
 
@@ -342,16 +293,16 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
               menuClassName="absolute inset-x-0 top-full"
               actions={[
                 { label: t('board.sortByPriority'), icon: <SortIcon path={SORT_BY_PRIORITY_ICON} />, onSelect: handleSortByPriority },
-                { label: t('board.sortByDueDate'), icon: <SortIcon path={SORT_BY_DUE_DATE_ICON} />, onSelect: handleSortByDueDate },
+                { label: t('board.sortByDueDate'), icon: <SortIcon path={SORT_BY_DUE_DATE_ICON} />, onSelect: () => handleSortByDate('due-date') },
                 {
                   label: t('board.sortByCreatedOldest'),
                   icon: <SortIcon path={SORT_BY_OLDEST_ICON} />,
-                  onSelect: () => handleSortByCreatedDate('asc'),
+                  onSelect: () => handleSortByDate('oldest'),
                 },
                 {
                   label: t('board.sortByCreatedNewest'),
                   icon: <SortIcon path={SORT_BY_NEWEST_ICON} />,
-                  onSelect: () => handleSortByCreatedDate('desc'),
+                  onSelect: () => handleSortByDate('newest'),
                 },
               ]}
             />

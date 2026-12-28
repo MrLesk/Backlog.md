@@ -218,14 +218,13 @@ import {
 	taskNotFoundMessage,
 	type UnreadableTaskFile,
 } from "./utils/task-path.ts";
-import { sectionTasks, sortTasks, TASK_SORT_FIELDS } from "./utils/task-sorting.ts";
+import { DRAFT_SORT_FIELDS, sectionTasks, sortTasks, TASK_SORT_FIELDS } from "./utils/task-sorting.ts";
 import { getTerminalStatus } from "./utils/terminal-status.ts";
 import { formatUtcDateForDisplay } from "./utils/utc-date-display.ts";
 import { getVersion } from "./utils/version.ts";
 
 const DOCUMENT_SEARCH_QUERY_MAX_LENGTH = 200;
 const DOCUMENT_SEARCH_LIMIT_MAX = 100;
-const TASK_SORT_FIELD_LIST = TASK_SORT_FIELDS.join(", ");
 const NO_CHANGES_APPLIED = "No changes were applied.";
 
 // Helper function for accumulating multiple CLI option values
@@ -2540,7 +2539,10 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 	.option("--completed", "list completed tasks in backlog/completed/")
 	.option("--archived", "list unfinished archived tasks in backlog/archive/tasks/")
 	.optionsGroup("Ordering and paging:")
-	.option("--sort <field>", `sort order (${TASK_SORT_FIELD_LIST}; default: ordinal, priority, ID)`)
+	.option(
+		"--sort <field>",
+		`sort order (${TASK_SORT_FIELDS.join(", ")}). Default: ordinal, priority, ID. Newest uses creation time. Due dates are earliest first, missing dates last.`,
+	)
 	.option("--limit <number>", "cap total tasks after sorting");
 addListWindowOptions(taskListCommand)
 	.optionsGroup("Output:")
@@ -3704,7 +3706,7 @@ const draftListCommand = addHelpSchema(draftCmd.command("list"), {
 })
 	.description("list all drafts")
 	.option("--archived", "list archived drafts instead of active ones")
-	.option("--sort <field>", `sort drafts by field (${TASK_SORT_FIELD_LIST}; default: priority)`);
+	.option("--sort <field>", `sort drafts by field (${DRAFT_SORT_FIELDS.join(", ")}; default: priority)`);
 addListWindowOptions(draftListCommand)
 	.option("--plain", "print plain text output (default outside interactive terminals)")
 	.option("--json", "print versioned machine-readable JSON output")

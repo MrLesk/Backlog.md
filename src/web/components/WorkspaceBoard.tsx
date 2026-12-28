@@ -1,8 +1,9 @@
 import { type DragEvent, useMemo, useState } from "react";
 import { needsCompletionOverride } from "../../core/task-completion";
-import { mergeWorkspaceBoardColumns } from "../../core/workspace-board";
-import { buildWorkspaceMilestoneLanes, groupByMilestoneLane } from "../../core/workspace-milestone-lanes";
+import { groupAdjacentProjects, mergeWorkspaceBoardColumns, sortWorkspaceRows } from "../../core/workspace-board";
+import { buildWorkspaceMilestoneLanes, groupByMilestoneLane, workspaceTaskKey } from "../../core/workspace-milestone-lanes";
 import type { Task } from "../../types";
+import type { TaskViewSort } from "../../utils/task-sorting";
 import { createTaskHierarchy } from "../../utils/task-subtasks";
 import { BrowserAccessProvider, useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -19,6 +20,7 @@ import TaskCard from "./TaskCard";
 import { useOpenTask } from "./TaskLink";
 
 interface WorkspaceBoardProps {
+	sort: TaskViewSort;
 	/** The projects the project filter keeps, in workspace order. */
 	projects: WorkspaceProjectView[];
 	/** Every task of the page. The lanes and their progress come from all of them. */
@@ -53,6 +55,7 @@ interface BoardProject {
  * A drop changes only the status of the card in its own project and lane.
  */
 export default function WorkspaceBoard({
+	sort,
 	projects,
 	rows,
 	visibleRows,
@@ -93,7 +96,7 @@ export default function WorkspaceBoard({
 	const tasksInColumn = ({ statuses }: BoardProject, visibleTasks: Task[], column: number): Task[] => {
 		const tasks = visibleTasks.filter((task) => columns.columnOf(task.status, statuses) === column);
 		// The tasks of one project in one column all have the same status.
-		return tasks[0] ? sortTasksForStatus(tasks, tasks[0].status, statuses) : [];
+		return sort === "default" && tasks[0] ? sortTasksForStatus(tasks, tasks[0].status, statuses) : tasks;
 	};
 
 	const lanes = useMemo(
@@ -168,13 +171,12 @@ export default function WorkspaceBoard({
 	const renderColumns = (laneKey: string, stackOnMobile = false) => (
 		<BoardColumnGrid stackOnMobile={stackOnMobile}>
 			{columns.titles.map((title, column) => {
-				const cardGroups = boardProjects
-					.map((project) => {
-						const visibleTasks = visibleTasksByLane.get(laneKey)?.get(project.id) ?? [];
-						return { project, tasks: tasksInColumn(project, visibleTasks, column) };
-					})
-					.filter(({ tasks }) => tasks.length > 0);
-				const count = cardGroups.reduce((total, { tasks }) => total + tasks.length, 0);
+				const cards = boardProjects.flatMap((project) => {
+					const visibleTasks = visibleTasksByLane.get(laneKey)?.get(project.id) ?? [];
+					return tasksInColumn(project, visibleTasks, column).map((task) => ({ project, task }));
+				});
+				const cardGroups = groupAdjacentProjects(sortWorkspaceRows(cards, sort));
+				const count = cards.length;
 				const headerOnlyOnMobile = stackOnMobile && count === 0;
 				return (
 					<BoardColumnFrame
@@ -188,12 +190,12 @@ export default function WorkspaceBoard({
 						isDimmed={dragged !== null && (dragged.lane !== laneKey || columns.statusIn(column, dragged.project.statuses) === null)}
 					>
 						<div data-motion-list={laneMode === "none" || undefined} className={`space-y-2 ${headerOnlyOnMobile ? "max-sm:hidden" : ""}`}>
-							{cardGroups.map(({ project, tasks }) => (
+							{cardGroups.map(({ project, cards }) => (
 								// Two projects can use the same task ID. The links of the cards take their project from this provider.
-								<BrowserAccessProvider key={project.id} projectId={project.id}>
+								<BrowserAccessProvider key={sort === "default" ? project.id : workspaceTaskKey(cards[0])} projectId={project.id}>
 									<ProjectCards
 										project={project}
-										tasks={tasks}
+										tasks={cards.map(({ task }) => task)}
 										subtaskLevels={subtaskLevelsOf(project.id)}
 										onDragStart={(task, client) => setDragged({ project, task, lane: laneKey, client })}
 										onDragEnd={endDrag}

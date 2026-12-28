@@ -173,6 +173,10 @@ export const ko = {
 	"superproject.noMatchingTasks": "하위 프로젝트에서 일치하는 작업을 찾을 수 없습니다.",
 
 	"tasks.newTask": "새 작업",
+	"tasks.sortBy": "정렬 기준",
+	"tasks.defaultOrder": "기본 순서",
+	"tasks.newestFirst": "최신순",
+	"tasks.earliestDueFirst": "마감일이 빠른 순",
 	"tasks.layout": "레이아웃",
 	"tasks.list": "목록",
 	"tasks.flow": "흐름",

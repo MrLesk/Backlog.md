@@ -173,6 +173,10 @@ export const es = {
 	"superproject.noMatchingTasks": "No se encontraron tareas coincidentes en los subproyectos.",
 
 	"tasks.newTask": "Nueva tarea",
+	"tasks.sortBy": "Ordenar por",
+	"tasks.defaultOrder": "Orden predeterminado",
+	"tasks.newestFirst": "Más recientes primero",
+	"tasks.earliestDueFirst": "Vencimiento más próximo primero",
 	"tasks.layout": "Vista",
 	"tasks.list": "Lista",
 	"tasks.flow": "Flujo",
