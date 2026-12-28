@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, spyOn, vi } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { addConfiguredSubprojects } from "../file-system/workspace.ts";
 import { runBacklogTuiShell } from "../ui/app-shell.ts";
 import { editTaskQuestions } from "../ui/components/task-questions.ts";
 import { TUI_TABS } from "../ui/components/top-nav.ts";
-import { getTuiTheme, setTuiColorMode, tuiFg } from "../ui/theme.ts";
+import { getTuiColorMode, getTuiTheme, setTuiColorMode, tuiFg } from "../ui/theme.ts";
 import { createProgram, createScreen, type ScreenInterface } from "../ui/tui.ts";
 import { initializeFilesystemTestProject } from "./test-utils.ts";
 
@@ -38,6 +38,18 @@ interface HeadlessHarness {
 	resizeWidth(width: number): void;
 	waitFor(predicate: () => boolean, timeoutMs?: number): Promise<void>;
 	destroy(): void;
+}
+
+/** NO_COLOR and TERM=dumb override even an explicit color mode. */
+function useColorTerminal(mode: "ansi" | "dark") {
+	const previousMode = getTuiColorMode();
+	onTestFinished(() => {
+		vi.unstubAllEnvs();
+		setTuiColorMode(previousMode);
+	});
+	vi.stubEnv("NO_COLOR", undefined);
+	vi.stubEnv("TERM", "xterm-256color");
+	setTuiColorMode(mode);
 }
 
 function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
@@ -250,7 +262,6 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 	});
 
 	afterEach(async () => {
-		setTuiColorMode("auto");
 		await rm(testDir, { recursive: true, force: true });
 	});
 
@@ -1345,7 +1356,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 
 	it("marks tasks with open questions on the Kanban and in Tasks and shows only them with U", async () => {
 		// Named colors, because hasCellPillBg can take a number of an RGB color for a background.
-		setTuiColorMode("ansi");
+		useColorTerminal("ansi");
 		const { task: refund } = await core.createTaskFromInput({ title: "Refund order", status: "To Do" });
 		const { task: receipt } = await core.createTaskFromInput({ title: "Send receipt", status: "In Progress" });
 		await core.createTaskFromInput({ title: "Print label", status: "To Do" });
@@ -2688,7 +2699,6 @@ describe("The Kanban of a workspace groups and filters the tasks of all projects
 	});
 
 	afterEach(async () => {
-		setTuiColorMode("auto");
 		await rm(testDir, { recursive: true, force: true });
 	});
 
@@ -2837,7 +2847,7 @@ describe("The Kanban of a workspace groups and filters the tasks of all projects
 
 	it("keeps the selected task in its lane, the folds and the open list while files change", async () => {
 		// With colors, the board stays visible behind the open list.
-		setTuiColorMode("dark");
+		useColorTerminal("dark");
 		// Two milestones of the workspace count this task of the shop now, so it is in two lanes.
 		const launch = await studio.fs.loadMilestone("m-0");
 		const shopLink = launch?.projectMilestones?.find((link) => link.startsWith("shop::"));
@@ -3078,7 +3088,7 @@ describe("The Milestones tab of a workspace shows and changes the milestones of 
 
 	it("keeps the selected milestone and an open question while milestones of other projects come and go", async () => {
 		// Without colors an open question hides the tab behind it.
-		setTuiColorMode("dark");
+		useColorTerminal("dark");
 		const { harness, close } = await openMilestones();
 		try {
 			harness.typeText(DOWN.repeat(4));
@@ -3100,7 +3110,6 @@ describe("The Milestones tab of a workspace shows and changes the milestones of 
 			// The last row is gone, so the one above it is selected.
 			expect(isSelected(harness, "Beta (0/0)")).toBe(true);
 		} finally {
-			setTuiColorMode("auto");
 			await close();
 		}
 	});
