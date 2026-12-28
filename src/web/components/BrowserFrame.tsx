@@ -1,7 +1,10 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useI18n } from "../contexts/I18nContext";
+import { browserSnapshot } from "../lib/browser-snapshot";
+import { browserView, rememberBrowserPage } from "../lib/view-preferences";
 import BrandMark from "./BrandMark";
+import { SuccessToast } from "./SuccessToast";
 import { IconButton, MenuIcon, onExitAnimation, type PresenceState, supportsCssAnimationExit } from "./ui";
 
 const DRAWER_MEDIA_QUERY = "(width < 64rem)";
@@ -21,6 +24,7 @@ export default function BrowserFrame({
 	// The address bar, not the page on screen: opening a task from the drawer, or another task from an open one, closes it.
 	const addressBarLocation = useAddressBarLocation();
 	const { t } = useI18n();
+	const [reopened, setReopened] = useState(browserView.reopened);
 	const drawer = useRef<HTMLDialogElement>(null);
 	const [useDrawer, setUseDrawer] = useState(() => window.matchMedia?.(DRAWER_MEDIA_QUERY).matches ?? false);
 	const [drawerState, setDrawerState] = useState<PresenceState>("closed");
@@ -66,11 +70,22 @@ export default function BrowserFrame({
 
 	useEffect(() => {
 		closeDrawer();
+		if (!browserSnapshot) rememberBrowserPage();
 	}, [addressBarLocation.key, closeDrawer]);
 
 	const sidebar = navigation(useDrawer ? { onCloseDrawer: closeDrawer } : {});
 	return (
 		<div className={`h-dvh flex gap-2 overflow-hidden p-2 ${useDrawer ? "flex-col" : ""}`}>
+			{reopened && (
+				<SuccessToast
+					message={t("init.reopened")}
+					duration={2500}
+					onDismiss={() => {
+						browserView.reopened = false;
+						setReopened(false);
+					}}
+				/>
+			)}
 			{useDrawer ? (
 				<>
 					<dialog

@@ -315,6 +315,7 @@ describe("Web drafts list", () => {
 		archivedDrafts.push({ ...draft("DRAFT-3", "Obsolete draft"), source: "archived" });
 		await click(buttonNamed(container, "Archived"));
 		await waitFor(() => container.textContent?.includes("Archived draft") ?? false);
+		expect(currentAddress).toBe("/drafts?archived=true");
 
 		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Restore DRAFT-2"));
 		await waitFor(() => !container.textContent?.includes("Archived draft"));

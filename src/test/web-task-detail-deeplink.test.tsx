@@ -1808,7 +1808,7 @@ describe("task detail routes", () => {
 			const breadcrumb = Array.from(container.querySelectorAll<HTMLAnchorElement>("nav[aria-label='Breadcrumb'] a")).find(
 				(link) => link.textContent === "Milestones",
 			);
-			expect(breadcrumb?.getAttribute("href")).toBe("/milestones");
+			expect(breadcrumb?.getAttribute("href")).toBe("/milestones?search=Filler");
 
 			const returnedToMilestones = nextHistoryChange("/milestones");
 			await click(container.querySelector("button[aria-label='Close task']") as HTMLButtonElement);

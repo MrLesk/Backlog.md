@@ -7,6 +7,7 @@ import { WorkspaceProvider } from "./contexts/WorkspaceContext";
 import { ApiClient } from "./lib/api";
 import { browserSnapshot } from "./lib/browser-snapshot";
 import { readTaskRouteState } from "./lib/task-links";
+import { browserView, openBrowserView, workspaceScope } from "./lib/view-preferences";
 import { fetchBrowserWorkspace, projectIdFromPath, projectPageBase, workspaceRouterOf } from "./lib/workspace";
 
 interface WorkspaceRouteSelection {
@@ -50,39 +51,39 @@ function resolveWorkspaceRoute(
 
 const root = createRoot(document.getElementById("root") as HTMLElement);
 async function openPage() {
+	if (browserSnapshot) return <App />;
+	const entry = window.location.pathname;
+	const workspace = await fetchBrowserWorkspace().catch((error) => {
+		if (workspaceRouterOf(entry) || projectIdFromPath(entry)) throw error;
+		return null;
+	});
+	if (workspace) openBrowserView(workspace);
 	const path = window.location.pathname;
-	const selectedId = projectIdFromPath(path);
-	if (!browserSnapshot && (workspaceRouterOf(path) || selectedId)) {
-		const workspace = await fetchBrowserWorkspace();
-		if (workspace.mode === "workspace") {
-			const route = resolveWorkspaceRoute(path, workspace.projects, window.history.state?.usr);
-			if (route.selectedId) {
-				await new ApiClient({ projectId: route.selectedId }).openProject();
-			}
-			return (
-				<WorkspaceProvider
-					projects={workspace.projects}
-					selectedId={route.selectedId}
-					scopeId={route.scopeId}
-					hasArchitecture={workspace.hasArchitecture}
-					rootName={workspace.rootName}
-					showOverview={route.overview && !route.workspaceRecords}
-				>
-					{route.overview ? (
-						<WorkspacePage workspaceRecords={route.workspaceRecords} scopeId={route.scopeId} />
-					) : (
-						<App hasArchitecture={workspace.hasArchitecture} />
-					)}
-				</WorkspaceProvider>
-			);
+	if (workspace?.mode === "workspace" && (workspaceRouterOf(path) || projectIdFromPath(path))) {
+		const route = resolveWorkspaceRoute(path, workspace.projects, window.history.state?.usr);
+		// An expanded task can have a member's address while All tasks is still the page beneath it.
+		browserView.scope = route.selectedId ? projectPageBase(route.selectedId) : workspaceScope(route.scopeId);
+		if (route.selectedId) {
+			await new ApiClient({ projectId: route.selectedId }).openProject();
 		}
-		return <App hasArchitecture={workspace.hasArchitecture} />;
+		return (
+			<WorkspaceProvider
+				projects={workspace.projects}
+				selectedId={route.selectedId}
+				scopeId={route.scopeId}
+				hasArchitecture={workspace.hasArchitecture}
+				rootName={workspace.rootName}
+				showOverview={route.overview && !route.workspaceRecords}
+			>
+				{route.overview ? (
+					<WorkspacePage workspaceRecords={route.workspaceRecords} scopeId={route.scopeId} />
+				) : (
+					<App hasArchitecture={workspace.hasArchitecture} />
+				)}
+			</WorkspaceProvider>
+		);
 	}
-	if (!browserSnapshot) {
-		const workspace = await fetchBrowserWorkspace().catch(() => null);
-		return <App hasArchitecture={workspace?.hasArchitecture} />;
-	}
-	return <App />;
+	return <App hasArchitecture={workspace?.hasArchitecture} />;
 }
 void openPage().then(
 	(page) => root.render(<StrictMode>{page}</StrictMode>),

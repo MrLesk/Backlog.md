@@ -708,6 +708,8 @@ export const en = {
 	"recordArchive.commitFailedDecision":
 		"The decision was archived, but committing the change failed. Check the repository before retrying.",
 
+	"init.openLast": "Open last",
+	"init.reopened": "Reopened the last Backlog",
 	"init.title": "Initialize Backlog.md",
 	"init.projectNameHeading": "Project Name",
 	"init.projectNamePlaceholder": "My Awesome Project",

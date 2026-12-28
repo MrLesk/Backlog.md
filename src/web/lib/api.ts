@@ -1156,6 +1156,10 @@ export class ApiClient {
 		return this.fetchJson<InitializationStatus>(`${API_BASE}/status`);
 	}
 
+	async reopenLast(): Promise<void> {
+		await this.fetchWithoutRetry("/api/reopen", { method: "POST" });
+	}
+
 	async openProject(): Promise<void> {
 		await this.fetchWithoutRetry(`${API_BASE}/open`, { method: "POST" });
 	}

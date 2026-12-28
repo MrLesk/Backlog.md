@@ -234,8 +234,9 @@ describe("browser command port selection", () => {
 		expect(output).toContain("not encrypted");
 	});
 
-	it("starts a workspace from BACKLOG_CWD using backlog.config.yml", async () => {
+	it("opens a workspace from BACKLOG_CWD and offers it again only on a local setup screen", async () => {
 		const workspace = join(TEST_DIR, "workspace");
+		const state = join(TEST_DIR, "settings");
 		const product = join(workspace, "product");
 		await mkdir(product, { recursive: true });
 		await initializeFilesystemTestProject(new Core(product), "Product");
@@ -249,18 +250,46 @@ describe("browser command port selection", () => {
 		await closeServer(probe.server);
 		const child = spawn("bun", [CLI_PATH, "--", "browser", "--port", String(probe.port), "--no-open"], {
 			cwd: TEST_DIR,
-			env: { ...process.env, BACKLOG_CWD: workspace },
+			env: { ...process.env, BACKLOG_CWD: workspace, XDG_STATE_HOME: state },
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 
 		try {
 			const { port } = await waitForBrowser(child, probe.port);
 			const result = await fetch(`http://127.0.0.1:${port}/api/workspace`);
-			expect(await result.json()).toMatchObject({
+			const opened = await result.json();
+			expect(opened).toMatchObject({
 				mode: "workspace",
 				projects: [{ id: "product", projectName: "Product" }],
 			});
 			expect(await readFile(configPath, "utf8")).toBe(legacy);
+			expect(opened.reopenPath).toBeUndefined();
+
+			const fresh = await createTestDirOutsideRepository("browser-setup");
+			const setup = spawn("bun", [CLI_PATH, "browser", "--port", "0", "--no-open"], {
+				cwd: fresh,
+				env: { ...process.env, XDG_STATE_HOME: state },
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+			try {
+				const origin = `http://127.0.0.1:${(await waitForBrowser(setup, 0)).port}`;
+				const describe = async () => (await fetch(`${origin}/api/workspace`)).json();
+				const offer = await describe();
+				expect(offer.reopenPath).toBe(workspace);
+				expect(offer.viewKey).not.toBe(opened.viewKey);
+				const reopen = () => fetch(`${origin}/api/reopen`, { method: "POST" });
+				expect((await reopen()).ok).toBe(true);
+				const resumed = await describe();
+				expect(resumed.mode).toBe("workspace");
+				expect(resumed.viewKey).toBe(opened.viewKey);
+				expect(resumed.projects[0].projectName).toBe("Product");
+				expect(resumed.reopenPath).toBeUndefined();
+				expect((await reopen()).ok).toBe(false);
+				expect(await new Core(fresh).filesystem.loadConfig()).toBeNull();
+			} finally {
+				await stopChild(setup);
+				await safeCleanup(fresh);
+			}
 		} finally {
 			await stopChild(child);
 		}

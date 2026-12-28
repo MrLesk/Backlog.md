@@ -17,6 +17,7 @@ import { Button, ChevronLeftIcon, ChevronRightIcon, CloseIcon, IconButton, Searc
 import { getWebVersion } from '../utils/version';
 import { APP_PAGES } from '../lib/app-pages';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, taskLayoutOfPath } from '../lib/task-view';
+import { rememberedTaskFilters } from '../lib/view-preferences';
 
 const NavigationCount = ({
 	count,
@@ -219,7 +220,7 @@ const SideNavigation = memo(function SideNavigation({
 	const pageItems = pageLinks.map(({ path, label, Icon, end, count }) => (
 		<li key={path}>
 			<NavLink
-				to={path}
+				to={path === tasksPath ? path + rememberedTaskFilters() : path}
 				end={end}
 				aria-label={isCollapsed ? label : undefined}
 				data-tooltip-id={isCollapsed ? 'sidebar-tooltip' : undefined}

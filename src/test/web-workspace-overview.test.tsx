@@ -271,7 +271,7 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 		await act(async () => {
 			window.dispatchEvent(new Event("focus"));
 		});
-		expect(mount.querySelector('nav a[href="/tasks"]')?.textContent).toContain("1");
+		expect(mount.querySelector('nav a[href="/tasks?ready=true"]')?.textContent).toContain("1");
 		expect(mount.querySelector("main")?.textContent).not.toContain("Child launch");
 		projects = [{ id: "root", path: "./root" }];
 		await act(async () => {

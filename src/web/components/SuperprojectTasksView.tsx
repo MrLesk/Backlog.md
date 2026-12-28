@@ -6,9 +6,9 @@ import { collectDescendantIds, countLeafReposInSubtree, relativeLineageLabel } f
 import { needsFeedback } from "../../utils/task-questions";
 import { isTerminalStatus } from "../../utils/terminal-status";
 import { useI18n } from "../contexts/I18nContext";
-import { NO_MILESTONE, writeTaskFilters } from "../lib/task-filters";
+import { NO_MILESTONE, readTaskFilters, type TaskPageFilters, writeTaskFilters } from "../lib/task-filters";
 import { taskMotionKey } from "../lib/task-motion";
-import type { TaskLayout } from "../lib/task-view";
+import { readRememberedTaskLayout, rememberTaskLayout, type TaskLayout } from "../lib/task-view";
 import { useLaneMode } from "../lib/use-lane-mode";
 import { useWorkspaceMilestones } from "../lib/use-workspace-milestones";
 import { findWorkspaceMilestone, readWorkspaceMilestones, type WorkspaceMilestone } from "../lib/workspace-milestones";
@@ -211,13 +211,20 @@ export default function SuperprojectTasksView({
 	scopeId?: string;
 }) {
 	const { t } = useI18n();
-	const [search, setSearch] = useState("");
-	const [layout, setLayout] = useState<TaskLayout>("list");
-	const [projectFilter, setProjectFilter] = useState<string>("");
-	const [onlyReady, setOnlyReady] = useState(false);
-	const [onlyWaiting, setOnlyWaiting] = useState(false);
-
+	const [layout, setLayout] = useState<TaskLayout>(() => readRememberedTaskLayout(undefined, "list"));
 	const [searchParams, setSearchParams] = useSearchParams();
+	const { search, ready: onlyReady, needsFeedback: onlyWaiting, milestone: milestoneInAddress } = readTaskFilters(
+		searchParams,
+		{ statuses: [] },
+	);
+	const changeFilters = (changes: Partial<TaskPageFilters>) =>
+		setSearchParams((params) => writeTaskFilters(params, changes), { replace: true });
+	const setProjectFilter = (id: string) => {
+		const next = new URLSearchParams(searchParams);
+		if (id) next.set("projectFilter", id);
+		else next.delete("projectFilter");
+		setSearchParams(next, { replace: true });
+	};
 	const [laneMode, changeLaneMode] = useLaneMode(layout);
 
 	const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
@@ -244,6 +251,7 @@ export default function SuperprojectTasksView({
 		[byId, projects, scopeId],
 	);
 
+	const projectFilter = filterOptions.find((option) => option.id === searchParams.get("projectFilter"))?.id ?? "";
 	const allowedFilterIds = useMemo(() => {
 		if (!projectFilter) return null;
 		const descendants = collectDescendantIds(projects, projectFilter);
@@ -278,7 +286,6 @@ export default function SuperprojectTasksView({
 		() => readWorkspaceMilestones(milestoneRows ?? [], projects, scopeId),
 		[milestoneRows, projects, scopeId],
 	);
-	const milestoneInAddress = searchParams.get("milestone")?.trim() ?? "";
 	const selectedMilestone = findWorkspaceMilestone(milestones, milestoneInAddress, scopeId ?? ".");
 	const milestoneFilter = milestoneInAddress === NO_MILESTONE ? NO_MILESTONE : (selectedMilestone?.reference ?? "");
 	const hasLanes = layout === "board" && laneMode === "milestone";
@@ -347,7 +354,10 @@ export default function SuperprojectTasksView({
 					<SegmentedControl
 						label={t("tasks.layout")}
 						value={layout}
-						onChange={setLayout}
+						onChange={(next) => {
+							rememberTaskLayout(next);
+							setLayout(next);
+						}}
 						options={[
 							{ value: "list", label: t("tasks.list"), icon: <TaskLayoutIcon layout="list" /> },
 							{ value: "board", label: t("tasks.board"), icon: <TaskLayoutIcon layout="board" /> },
@@ -365,11 +375,11 @@ export default function SuperprojectTasksView({
 				<SuperprojectFilterToolbar
 					flow={layout === "flow"}
 					search={search}
-					onSearchChange={setSearch}
+					onSearchChange={(search) => changeFilters({ search })}
 					onlyReady={onlyReady}
-					onToggleReady={() => setOnlyReady((v) => !v)}
+					onToggleReady={() => changeFilters({ ready: !onlyReady })}
 					onlyWaiting={onlyWaiting}
-					onToggleWaiting={() => setOnlyWaiting((v) => !v)}
+					onToggleWaiting={() => changeFilters({ needsFeedback: !onlyWaiting })}
 					projectFilter={projectFilter}
 					onProjectChange={setProjectFilter}
 					filterOptions={filterOptions}
@@ -380,9 +390,7 @@ export default function SuperprojectTasksView({
 								milestones={milestones.listed}
 								value={milestoneFilter}
 								selected={selectedMilestone}
-								onChange={(milestone) =>
-									setSearchParams((params) => writeTaskFilters(params, { milestone }), { replace: true })
-								}
+								onChange={(milestone) => changeFilters({ milestone })}
 							/>
 						)
 					}

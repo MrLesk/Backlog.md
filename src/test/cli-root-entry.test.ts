@@ -71,16 +71,19 @@ describe("CLI root entry (bare run)", () => {
 	});
 
 	it.skipIf(!HAS_PSEUDO_TERMINAL)(
-		"opens the 9-tab TUI on [1]Overview in an interactive TTY when initialized, while --plain and uninitialized TTY runs print the splash screen",
+		"offers setup or the last project only when a bare terminal launch has no local Backlog",
 		async () => {
 			const uninitDir = await createTestDirOutsideRepository("root-entry-uninit-pty");
 			const projectDir = await createTestDirOutsideRepository("root-entry-init-pty");
 			try {
-				const uninitSession = await runCliInPseudoTerminal(CLI_PATH, [], uninitDir);
+				const uninitSession = await runCliInPseudoTerminal(CLI_PATH, [], uninitDir, {
+					question: "Initialize here",
+					keys: "q",
+				});
 				expect(uninitSession.timedOut, uninitSession.output).toBe(false);
 				expect(uninitSession.exitCode, uninitSession.output).toBe(0);
-				expect(uninitSession.output).toContain("This directory is not initialized for Backlog.md.");
-				expect(uninitSession.output).toContain("backlog init");
+				expect(uninitSession.output).toContain("Initialize here");
+				expect(uninitSession.output).not.toContain("Open last");
 
 				const core = new Core(projectDir);
 				await initializeFilesystemTestProject(core, "TTY Root Splash");
@@ -100,6 +103,22 @@ describe("CLI root entry (bare run)", () => {
 				expect(tuiSession.exitCode, tuiSession.output).toBe(0);
 				expect(tuiSession.output).toContain("[1]Overview");
 				expect(tuiSession.output).toContain("Pulse");
+				expect(tuiSession.output).not.toContain("Open last");
+
+				const resume = await runCliInPseudoTerminal(
+					CLI_PATH,
+					[],
+					uninitDir,
+					{ question: "Open last", keys: "\r" },
+					{ question: "Reopened", keys: "q" },
+				);
+				expect(resume.timedOut, resume.output).toBe(false);
+				expect(resume.exitCode, resume.output).toBe(0);
+				// The terminal can draw the space in the unselected row by moving the cursor.
+				expect(resume.output.replaceAll("\u001b[1C", " ")).toContain("Initialize here");
+				expect(resume.output).toContain("TTY Root Splash");
+				expect(resume.output).toContain("Reopened");
+				expect(await new Core(uninitDir).filesystem.loadConfig()).toBeNull();
 			} finally {
 				await safeCleanup(uninitDir);
 				await safeCleanup(projectDir);

@@ -699,6 +699,8 @@ export const zhCN = {
 	"nav.nounDocument": "文档",
 	"nav.nounDecision": "决策",
 
+	"init.openLast": "打开上次的目录",
+	"init.reopened": "已重新打开上次的 Backlog",
 	"init.title": "初始化 Backlog.md",
 	"init.projectNameHeading": "项目名称",
 	"init.projectNamePlaceholder": "我的新项目",

@@ -125,6 +125,8 @@ export class GenericList<T extends GenericListItem> implements GenericListContro
 		}
 
 		this.createListComponent();
+		// Embedded lists render with their parent. A standalone picker owns its first full frame.
+		this.screen?.render();
 	}
 
 	private buildDisplayContent(item: T, index: number, grouped: boolean): { normal: string; highlighted: string } {

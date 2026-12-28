@@ -59,6 +59,7 @@ import { mountWorkspaceMilestonesTab } from "./views/workspace-milestones-view.t
 
 export interface BacklogTuiShellOptions {
 	core: Core;
+	reopened?: boolean;
 	workspaceRoot?: string;
 	initialProjectId?: string;
 	initialTab?: TuiTabId;
@@ -457,6 +458,37 @@ async function mountEmbeddedTasks(args: {
 			onMounted: resolveMounted,
 		});
 	});
+}
+
+function showReopenedNotice(screen: ScreenInterface, label: string): void {
+	const theme = getTuiTheme();
+	const notice = box({
+		parent: screen,
+		content: ` Reopened ${label} `,
+		bottom: 2,
+		left: "center",
+		width: "shrink",
+		height: 3,
+		border: ROUNDED_BORDER,
+		style: { fg: theme.success, border: { fg: theme.success }, bold: true },
+	}) as BoxInterface;
+	screen.render();
+	// Terminals have no opacity. Step through the theme's dimmer colors.
+	const fade = (color: string) => {
+		notice.style.bold = false;
+		notice.style.fg = color;
+		notice.style.border = { fg: color };
+		screen.render();
+	};
+	const timers = [
+		setTimeout(() => fade(theme.muted), 2000),
+		setTimeout(() => fade(theme.borderMuted), 2300),
+		setTimeout(() => {
+			notice.destroy();
+			screen.render();
+		}, 2600),
+	];
+	screen.on("destroy", () => timers.forEach(clearTimeout));
 }
 
 export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promise<void> {
@@ -1188,6 +1220,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			},
 			true,
 		);
+		if (options.reopened && !shellClosed) showReopenedNotice(screen, initialLabel);
 		await shellDone;
 	} finally {
 		closeProject();

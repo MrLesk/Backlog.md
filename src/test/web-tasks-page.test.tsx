@@ -9,7 +9,8 @@ import type { Milestone, Task } from "../types/index.ts";
 import MilestonesPage from "../web/components/MilestonesPage.tsx";
 import TasksPage from "../web/components/TasksPage.tsx";
 import { apiClient } from "../web/lib/api.ts";
-import type { TaskLayout } from "../web/lib/task-view.ts";
+import { readRememberedTaskLayout, type TaskLayout } from "../web/lib/task-view.ts";
+import { openBrowserView, rememberBrowserPage } from "../web/lib/view-preferences.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
 import { comboboxValue, findCombobox, readComboboxChoices, selectComboboxOption } from "./react-dom-input.ts";
 import { ORDER_FIXTURE_PRIORITIES, ORDER_FIXTURE_TASKS } from "./task-list-order-fixture.ts";
@@ -241,18 +242,62 @@ describe("Tasks page layouts", () => {
 		const query = "?type=Bug&label=bug&lane=milestone";
 		const container = renderPage(`/tasks${query}`);
 		expect(await listedTaskIds(container)).toEqual(["task-101"]);
-		expect(localStorage.getItem("backlog.tasks.layout")).toBe("list");
+		expect(readRememberedTaskLayout()).toBe("list");
 
 		await click(layoutLink(container, "Board"));
 		expect(window.location.pathname).toBe("/board");
 		expect(window.location.search).toBe(query);
 		expect(layoutLink(container, "Board").getAttribute("aria-current")).toBe("page");
 		expect(boardTaskIds(container)).toEqual(["task-101"]);
-		expect(localStorage.getItem("backlog.tasks.layout")).toBe("board");
+		expect(readRememberedTaskLayout()).toBe("board");
 
 		await click(layoutLink(container, "List"));
 		expect(window.location.pathname).toBe("/tasks");
 		expect(window.location.search).toBe(query);
+	});
+
+	it("restores the filtered task page for just the opened project and keeps explicit links", async () => {
+		const container = renderPage("/board?label=bug&lane=milestone");
+		const open = (viewKey: string, url = "/") => {
+			window.history.replaceState(null, "", url);
+			openBrowserView({mode: "single", viewKey});
+		};
+		try {
+			open("first", window.location.href);
+			await click(layoutLink(container, "List"));
+			rememberBrowserPage();
+			open("second");
+			expect(window.location.pathname).toBe("/");
+			expect(readRememberedTaskLayout()).toBe("board");
+			open("first");
+			expect(window.location.pathname).toBe("/tasks");
+			expect(readRememberedTaskLayout()).toBe("list");
+			expect(search().get("label")).toBe("bug");
+			expect(search().get("lane")).toBe("milestone");
+			open("first", "/board?task=task-103");
+			expect(window.location.pathname).toBe("/board");
+			expect(search().get("task")).toBe("task-103");
+			expect(search().has("label")).toBe(false);
+		} finally {
+			openBrowserView({mode:"single"});
+		}
+	});
+
+	it("keeps a workspace member named like a page and restores its decision search", () => {
+		renderPage("/tasks");
+		const workspace = { mode: "workspace" as const, viewKey: "team", projects: [{ id: "tasks", path: "./tasks" }] };
+		try {
+			window.history.replaceState(null, "", "/projects/tasks/decisions?q=login&status=Accepted");
+			openBrowserView(workspace);
+			rememberBrowserPage();
+			window.history.replaceState(null, "", "/");
+			openBrowserView(workspace);
+			expect(window.location.pathname).toBe("/projects/tasks/decisions");
+			expect(search().get("q")).toBe("login");
+			expect(search().get("status")).toBe("Accepted");
+		} finally {
+			openBrowserView({ mode: "single" });
+		}
 	});
 
 	it("traces an outside blocker in milestone Flow and selects the newly ready task when the blocker finishes", async () => {

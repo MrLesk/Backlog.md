@@ -26,6 +26,7 @@ import { WorkspaceWatch } from "../core/workspace-watch.ts";
 import { isTaskLockError } from "../file-system/operations.ts";
 import { readWorkspaceProjects, resolveSuperprojectRoot, type WorkspaceProject } from "../file-system/workspace.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
+import { lastOpenedRoot, rememberOpenedRoot } from "../ui/preferences.ts";
 import { runUiStartup } from "../ui/startup.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import {
@@ -39,7 +40,12 @@ import { launchBrowser } from "../utils/browser-launch.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { getVersion } from "../utils/version.ts";
 import indexHtml from "../web/index.html";
-import { type BrowserWorkspace, projectIdFromPath, workspacePageAddresses } from "../web/lib/workspace.ts";
+import {
+	type BrowserWorkspace,
+	projectIdFromPath,
+	projectPagePaths,
+	workspacePageAddresses,
+} from "../web/lib/workspace.ts";
 import { GROMA_PLUGIN_PREFIX, GROMA_WORK_ROUTE_PREFIX, GromaPluginHost, hasGromaArchitecture } from "./groma-plugin.ts";
 import { BrowserProject, type ProjectSocketData } from "./project.ts";
 import { workspaceRecordEvents } from "./record-events.ts";
@@ -185,28 +191,14 @@ async function readProjectName(project: BrowserProject): Promise<string> {
 	return config.projectName;
 }
 
-const projectPagePaths = [
-	"/tasks",
-	"/tasks/*",
-	"/board",
-	"/board/*",
-	"/flow",
-	"/flow/*",
-	"/architecture",
-	"/milestones",
-	"/drafts",
-	"/documentation",
-	"/documentation/*",
-	"/decisions",
-	"/decisions/*",
-	"/statistics",
-	"/settings",
-];
+type BrowserTarget = string | { root?: string; file: string; projects: WorkspaceProject[] };
 
 export class BacklogServer {
-	readonly standaloneProject?: BrowserProject;
-	private readonly workspace?: { root: string; file: string; projects: WorkspaceProject[] };
-	private readonly gromaPlugin: GromaPluginHost;
+	standaloneProject?: BrowserProject;
+	private workspace?: { root: string; file: string; projects: WorkspaceProject[] };
+	private gromaPlugin: GromaPluginHost;
+	private reopenPath?: string;
+	private setupState: "ready" | "busy" | "done" = "ready";
 	private readonly overviewWatch = new WorkspaceWatch();
 	private projects = new Map<string, BrowserProject>();
 	private readonly mountedProject = (id: string) => this.projects.get(id)?.core;
@@ -218,28 +210,77 @@ export class BacklogServer {
 	private rebuildRoutes?: () => void;
 	private recordConnections = new AbortController();
 
-	constructor(project: string | { root?: string; file: string; projects: WorkspaceProject[] }) {
-		if (typeof project === "string") {
-			const rootDir = resolve(project);
-			this.standaloneProject = new BrowserProject(rootDir);
-			this.gromaPlugin = new GromaPluginHost(
-				rootDir,
-				() => this.getPort(),
-				() => (this.standaloneProject ? [this.standaloneProject] : []),
-			);
-		} else {
-			const rootDir = project.root ? resolve(project.root) : resolveSuperprojectRoot(project.file);
-			this.workspace = {
-				root: rootDir,
-				file: project.file,
-				projects: project.projects.map((entry) => ({ ...entry })),
-			};
-			this.gromaPlugin = new GromaPluginHost(
-				rootDir,
-				() => this.getPort(),
-				() => [...this.projects.values()],
-			);
+	constructor(
+		project: BrowserTarget,
+		private readonly setup?: { reopen: (root: string) => Promise<BrowserTarget> },
+	) {
+		this.gromaPlugin = this.mountTarget(project);
+	}
+
+	private mountTarget(project: BrowserTarget): GromaPluginHost {
+		const root =
+			typeof project === "string"
+				? resolve(project)
+				: project.root
+					? resolve(project.root)
+					: resolveSuperprojectRoot(project.file);
+		this.standaloneProject = typeof project === "string" ? new BrowserProject(root) : undefined;
+		this.workspace =
+			typeof project === "string"
+				? undefined
+				: {
+						root,
+						file: project.file,
+						projects: project.projects.map((entry) => ({ ...entry })),
+					};
+		return new GromaPluginHost(
+			root,
+			() => this.getPort(),
+			() => (this.standaloneProject ? [this.standaloneProject] : [...this.projects.values()]),
+		);
+	}
+
+	private async mountWorkspace(): Promise<void> {
+		if (!this.workspace) return;
+		const { root, projects } = this.workspace;
+		if (resolveBacklogDirectory(root).configPath)
+			this.projects.set(".", new BrowserProject(root, ".", this.overviewWatch, root, this.mountedProject));
+		this.projects = await this.loadWorkspaceProjects(projects);
+	}
+
+	/** Two setup tabs must not initialize a project after the other tab chose to reopen one. */
+	private async chooseSetup(action: () => Promise<Response>): Promise<Response> {
+		if (this.setupState !== "ready")
+			return Response.json({ error: "Setup has already started. Reload the page." }, { status: 409 });
+		this.setupState = "busy";
+		const setupProject = this.standaloneProject;
+		try {
+			const response = await action();
+			if (response.ok) {
+				this.setupState = "done";
+				this.reopenPath = undefined;
+				if (setupProject && setupProject === this.standaloneProject)
+					rememberOpenedRoot(setupProject.core.filesystem.rootDir);
+				this.rebuildRoutes?.();
+			}
+			return response;
+		} catch (error) {
+			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 409 });
+		} finally {
+			if (this.setupState === "busy") this.setupState = "ready";
 		}
+	}
+
+	private async reopen(): Promise<Response> {
+		// The client can select only the folder offered when this local server started.
+		if (!this.setup || !this.reopenPath || !this.standaloneProject) return new Response(null, { status: 409 });
+		const target = await this.setup.reopen(this.reopenPath);
+		this.standaloneProject.closeSockets();
+		await Promise.all([this.standaloneProject.stop(), this.gromaPlugin.stop()]);
+		this.gromaPlugin = this.mountTarget(target);
+		await this.mountWorkspace();
+		runUiStartup();
+		return new Response(null, { status: 204 });
 	}
 
 	getPort(): number | null {
@@ -387,7 +428,17 @@ export class BacklogServer {
 			}
 		};
 
-		addHandlers("/api/workspace", { GET: async () => Response.json(await this.describeWorkspace()) });
+		addHandlers("/api/workspace", {
+			GET: async () => {
+				const workspace = await this.describeWorkspace();
+				const root = this.workspace?.root ?? this.standaloneProject?.core.filesystem.rootDir;
+				const viewKey = Bun.hash(`${workspace.mode}:${root}`).toString(36);
+				return Response.json({ ...workspace, viewKey, reopenPath: this.reopenPath });
+			},
+		});
+		if (this.reopenPath) {
+			addHandlers("/api/reopen", { POST: () => this.chooseSetup(() => this.reopen()) });
+		}
 		addHandlers("/api/version", { GET: async () => Response.json({ version: await getVersion() }) });
 		addHandlers("/api/groma/status", {
 			GET: async (req) => {
@@ -573,7 +624,12 @@ export class BacklogServer {
 				);
 			}
 			for (const path of projectPagePaths) routes[base + path] = spaIndexHtml;
-			for (const [path, methods] of Object.entries(project.routes())) addHandlers(base + path, methods, project);
+			const projectRoutes = project.routes();
+			if (this.setup && !base) {
+				const initialize = projectRoutes["/api/init"].POST;
+				projectRoutes["/api/init"].POST = (req) => this.chooseSetup(() => initialize(req));
+			}
+			for (const [path, methods] of Object.entries(projectRoutes)) addHandlers(base + path, methods, project);
 			if (workspaceTarget && base && project.id && entryById.get(project.id)?.isSuperproject) {
 				const scopeId = project.id;
 				addHandlers(
@@ -618,12 +674,7 @@ export class BacklogServer {
 		}
 		// Load config (migration is handled globally by CLI)
 		const config = await this.standaloneProject?.core.filesystem.loadConfig();
-		if (this.workspace) {
-			const { root, projects } = this.workspace;
-			if (resolveBacklogDirectory(root).configPath)
-				this.projects.set(".", new BrowserProject(root, ".", this.overviewWatch, root, this.mountedProject));
-			this.projects = await this.loadWorkspaceProjects(projects);
-		}
+		await this.mountWorkspace();
 
 		// Use config default port if no port specified
 		const finalPort = port ?? config?.defaultPort ?? 6420;
@@ -661,6 +712,7 @@ export class BacklogServer {
 
 		try {
 			this.loopbackOnly = isLoopbackBrowserHostname(address);
+			if (this.setup && !config && this.loopbackOnly) this.reopenPath = await lastOpenedRoot();
 			if (!this.loopbackOnly) {
 				console.warn(
 					pc.bold(

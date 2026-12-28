@@ -5,6 +5,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import type { TranslationKey } from "../i18n";
+import { rememberedTaskFilters, workspaceScope } from "../lib/view-preferences";
 import { projectPageBase } from "../lib/workspace";
 import type { WorkspaceProjectView } from "../lib/workspace-overview";
 import { ProjectMark } from "./ProjectMark";
@@ -162,7 +163,7 @@ function ScopedSuperprojectLinks({
 			</li>
 			<li>
 				<a
-					href={`${base}/tasks`}
+					href={`${base}/tasks${rememberedTaskFilters(workspaceScope(scopeId))}`}
 					aria-current={inScopeTasks ? "page" : undefined}
 					className={subRow + (inScopeTasks ? activeSubRow : "")}
 				>
@@ -364,7 +365,7 @@ export default function WorkspaceNavigation({ collapsed, children }: WorkspaceNa
 			</a>
 
 			<a
-				href="/tasks"
+				href={`/tasks${rememberedTaskFilters(workspaceScope())}`}
 				aria-current={inAllTasks ? "page" : undefined}
 				title={t("nav.allTasks")}
 				className={row + (inAllTasks ? activeRow : "")}

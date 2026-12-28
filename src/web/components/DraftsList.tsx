@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { getTaskCapabilities, type TaskCapabilities } from "../../core/task-lifecycle";
 import type { Task } from "../../types";
 import { sortTasks } from "../../utils/task-sorting.ts";
@@ -45,7 +46,8 @@ export default function DraftsList({
 	const { apiClient, canWrite } = useBrowserAccess();
 	const { t } = useI18n();
 	const openDraft = useOpenTask();
-	const [stateFilter, setStateFilter] = useState<"active" | "archived">("active");
+	const [params, setParams] = useSearchParams();
+	const stateFilter = params.get("archived") === "true" ? "archived" : "active";
 	// Null until the first read lands. A later read replaces the rows when it lands, so they stay on screen meanwhile.
 	const [drafts, setDrafts] = useState<Task[] | null>(null);
 	// A failed read replaces the rows with its message and Retry; a failed mutation keeps them and shows its message
@@ -177,7 +179,10 @@ export default function DraftsList({
 		setDrafts(null);
 		setReadError(null);
 		setMutationError(null);
-		setStateFilter(nextState);
+		const next = new URLSearchParams(params);
+		if (nextState === "archived") next.set("archived", "true");
+		else next.delete("archived");
+		setParams(next, { replace: true });
 	};
 
 	return (

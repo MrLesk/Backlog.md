@@ -1,3 +1,12 @@
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// CLI subprocesses must never read or replace the developer's last opened project.
+const stateHome = join(tmpdir(), `backlog-test-state-${crypto.randomUUID()}`);
+process.env.XDG_STATE_HOME = stateHome;
+process.on("exit", () => rmSync(stateHome, { recursive: true, force: true }));
+
 // Git identity is runner configuration, not part of individual test behavior.
 // Keeping it here avoids two subprocesses for every temporary repository.
 process.env.GIT_AUTHOR_NAME = "Test User";
