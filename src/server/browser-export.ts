@@ -1,7 +1,6 @@
 import { feature } from "bun:bundle";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import lockfile from "proper-lockfile";
 import type { Core } from "../core/backlog.ts";
 import { collectArchivedMilestoneKeys, milestoneKey } from "../core/milestones.ts";
 import { resolveTaskDocuments } from "../core/record-links.ts";
@@ -12,6 +11,7 @@ import type { BacklogConfig, Decision, Document, Milestone, Task } from "../type
 import { decisionIdKey } from "../utils/decision-id.ts";
 import { buildDependencyGraph } from "../utils/dependency-graph.ts";
 import { documentStoreKey } from "../utils/document-id.ts";
+import { withFileLock } from "../utils/file-lock.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import browserBundle from "../web/index.html";
@@ -220,12 +220,9 @@ export async function exportBrowserSite(
 	const snapshot = await loadBrowserSnapshot(core, version, sections);
 	const { html, assets } = await loadBrowserAssets();
 	await mkdir(directory, { recursive: true });
-	const release = await lockfile.lock(directory, { lockfilePath: resolve(directory, ".backlog-export.lock") });
-	try {
-		await writeBrowserSite(core.filesystem.backlogDir, directory, snapshot, html, assets);
-	} finally {
-		await release();
-	}
+	await withFileLock(resolve(directory, ".backlog-export.lock"), {}, () =>
+		writeBrowserSite(core.filesystem.backlogDir, directory, snapshot, html, assets),
+	);
 }
 
 async function writeBrowserSite(

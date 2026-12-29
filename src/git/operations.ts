@@ -3,8 +3,8 @@ import { lstat, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { $ } from "bun";
-import lockfile from "proper-lockfile";
 import type { BacklogConfig } from "../types/index.ts";
+import { withFileLock } from "../utils/file-lock.ts";
 import { buildGitHubFileUrl } from "../utils/github-file-url.ts";
 import { refreshOrigin } from "./refresh.ts";
 
@@ -203,16 +203,11 @@ export class GitOperations {
 		if (held?.root === root) return apply(held.gitDir);
 		const { stdout } = await this.execGit(["rev-parse", "--absolute-git-dir"], { cwd: root, readOnly: true });
 		const gitDir = stdout.trimEnd();
-		const release = await lockfile.lock(join(gitDir, "backlog-index"), {
-			realpath: false,
-			stale: 10_000,
-			retries: { retries: 400, minTimeout: 50, maxTimeout: 100, randomize: true, factor: 1 },
-		});
-		try {
-			return await this.lockedIndex.run({ root, gitDir }, apply, gitDir);
-		} finally {
-			await release();
-		}
+		return withFileLock(
+			join(gitDir, "backlog-index.lock"),
+			{ staleMs: 10_000, retries: 400, retryDelayMs: 50, maxRetryDelayMs: 100, randomizeRetry: true },
+			() => this.lockedIndex.run({ root, gitDir }, apply, gitDir),
+		);
 	}
 
 	private async updateIndex(args: string[], root = this.projectRoot): Promise<void> {

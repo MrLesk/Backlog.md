@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import lockfile from "proper-lockfile";
+import { isFileLockHeld } from "../utils/file-lock.ts";
 
 /** One time limit for locks and reads. The lock of a file move was left behind when it has this age. Nobody waits longer
  * for any lock, and a read stops trying again. */
@@ -118,7 +118,7 @@ async function directoryState(
 	const lock = moveLockPath(backlogDir);
 	const [heads, moving] = await Promise.all([
 		Promise.all(checkouts.map(checkoutVersion)),
-		lockfile.check(lock, { lockfilePath: lock, realpath: false, stale: MOVE_LOCK_STALE_MS }),
+		isFileLockHeld(lock, MOVE_LOCK_STALE_MS),
 	]);
 	if (moving || heads.includes(null)) return null;
 	const [indexes, versions] = await Promise.all([

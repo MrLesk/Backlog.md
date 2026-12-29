@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import lockfile from "proper-lockfile";
+import { acquireFileLock } from "../utils/file-lock.ts";
 
 export const REMOTE_INTERVAL_MS = 60_000;
 
@@ -39,10 +39,10 @@ export async function refreshOrigin(commonDir: string, force: boolean, fetch: ()
 	await mkdir(directory, { recursive: true });
 	let release: () => Promise<void>;
 	try {
-		release = await lockfile.lock(path, {
-			realpath: false,
-			stale: 15_000,
-			retries: force ? { retries: 110, factor: 1, minTimeout: 100, maxTimeout: 100 } : 0,
+		release = await acquireFileLock(`${path}.lock`, {
+			staleMs: 15_000,
+			retries: force ? 110 : 0,
+			retryDelayMs: 100,
 		});
 	} catch (error) {
 		if (!force && (error as NodeJS.ErrnoException).code === "ELOCKED") return;
