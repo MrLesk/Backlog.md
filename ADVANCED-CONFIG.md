@@ -6,8 +6,8 @@ For getting started and the interactive wizard overview, see [README.md](README.
 
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
-| View all configs | `backlog config list` |
-| Get specific config | `backlog config get defaultEditor` |
+| View all configs | `backlog config list` (or `--json`) |
+| Get specific config | `backlog config get defaultEditor` (or `statuses --json`) |
 | Set config value | `backlog config set defaultEditor "code --wait"` |
 | Enable auto-commit | `backlog config set autoCommit true` |
 | Bypass git hooks | `backlog config set bypassGitHooks true` |
