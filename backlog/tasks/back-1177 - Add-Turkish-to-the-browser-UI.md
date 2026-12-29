@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@victorioustr'
 created_date: '2026-12-29T12:22:16Z'
-updated_date: '2026-12-29T12:27:38Z'
+updated_date: '2026-12-29T12:46:45Z'
 field_updated_at:
   status: '2026-12-29T12:25:41.269Z'
-  content: '2026-12-29T12:25:41.269Z'
   assignee: '2026-12-29T12:27:38.891Z'
+  content: '2026-12-29T12:46:45.223Z'
 labels: []
 dependencies: []
 type: enhancement
@@ -41,6 +41,14 @@ Turkish speakers can use the browser UI in their own language.
 - [x] #2 bun run check . passes when formatting/linting touched
 - [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add `src/web/i18n/locales/tr.ts` with every `en.ts` key.
+2. Register `tr` in `src/web/i18n/index.ts` (locale list, dictionary, browser fallback).
+3. Add Turkish editor toolbar labels and list TR in the README.
+<!-- SECTION:PLAN:END -->
 
 ## Final Summary
 
