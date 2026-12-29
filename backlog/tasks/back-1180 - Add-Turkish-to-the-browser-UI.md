@@ -1,5 +1,5 @@
 ---
-id: BACK-1177
+id: BACK-1180
 title: Add Turkish to the browser UI
 status: Done
 assignee:
