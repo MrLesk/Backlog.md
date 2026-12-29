@@ -408,7 +408,7 @@ describe("CLI Integration", () => {
 	it("keeps a removed or edited block out of routine commands until the next init", async () => {
 		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
 		const config = Bun.YAML.parse(await Bun.file(join(TEST_DIR, "backlog", "config.yml")).text());
-		expect(config).toMatchObject({ backlog_data_version: "v2.0.2" });
+		expect(config).toMatchObject({ backlog_data_version: "v2.2.0" });
 		const agents = join(TEST_DIR, "AGENTS.md");
 		const claude = join(TEST_DIR, "CLAUDE.md");
 		const rules = "# Team rules\n<!-- groma:start -->\nProject map\n<!-- groma:end -->\n";

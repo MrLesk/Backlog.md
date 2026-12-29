@@ -385,7 +385,10 @@ describe("worktree task refresh", () => {
 			await sibling.updateTaskFromInput("2", { description: "Sibling text" }, false);
 			expect((await main.getTask("2"))?.description).toBe("Sibling text");
 			const content = (await readFile(path, "utf8")).replace("status: To Do", "status: Done");
-			await writeFile(path, `${content}\n## Acceptance Criteria\n- [ ] #1 Local check\n`);
+			await writeFile(
+				path,
+				`${content}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 Local check\n<!-- AC:END -->\n`,
+			);
 			return true;
 		};
 		const prompts: string[] = [];

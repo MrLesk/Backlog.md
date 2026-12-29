@@ -217,6 +217,12 @@ import {
 	getTaskLoadingMessage,
 	taskFolders,
 } from "./task-loader.ts";
+import {
+	applyUnmarkedTaskSectionRepair,
+	previewUnmarkedTaskSectionRepair,
+	type UnmarkedSectionRepairPlan,
+	type UnmarkedSectionRepairResult,
+} from "./unmarked-section-repair.ts";
 import { isV1UpgradeComplete } from "./upgrade-v1.ts";
 import { recordEnteredBoard, recordMovedToDrafts, statusBefore } from "./workflow-history.ts";
 
@@ -1091,6 +1097,18 @@ export class Core {
 		const result = await applyDuplicateContentIdRepair(this, expectedFingerprint);
 		if (this.contentStore) {
 			await this.contentStore.refreshContentRecords();
+		}
+		return result;
+	}
+
+	async previewUnmarkedTaskSectionRepair(): Promise<UnmarkedSectionRepairPlan> {
+		return await previewUnmarkedTaskSectionRepair(this.fs);
+	}
+
+	async repairUnmarkedTaskSections(plan: UnmarkedSectionRepairPlan): Promise<UnmarkedSectionRepairResult> {
+		const result = await applyUnmarkedTaskSectionRepair(this.fs, plan);
+		if (this.contentStore) {
+			await this.contentStore.refreshTasks();
 		}
 		return result;
 	}

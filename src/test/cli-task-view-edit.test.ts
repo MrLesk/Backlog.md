@@ -813,5 +813,40 @@ describe("CLI Integration", () => {
 			expect(updatedTask?.dependencies).toEqual(["task-1"]);
 			expect(updatedTask?.rawContent).toBe("Testing YAML preservation");
 		});
+
+		it("preserves a fenced ## Description example when appending notes (#1466)", async () => {
+			const core = new Core(TEST_DIR);
+			const taskPath = join(core.filesystem.tasksDir, "task-9 - Fenced.md");
+			const original = [
+				"---",
+				"id: TASK-9",
+				"title: Fenced",
+				"status: To Do",
+				"---",
+				"",
+				"## Description",
+				"",
+				"<!-- SECTION:DESCRIPTION:BEGIN -->",
+				"d",
+				"<!-- SECTION:DESCRIPTION:END -->",
+				"",
+				"## Template",
+				"",
+				"```md",
+				"## Description",
+				"",
+				"Text of the example",
+				"```",
+				"",
+			].join("\n");
+			await Bun.write(taskPath, original);
+
+			const result = await $`bun ${CLI_PATH} task edit TASK-9 --append-notes n`.cwd(TEST_DIR).quiet();
+			expect(result.exitCode).toBe(0);
+
+			const updated = await Bun.file(taskPath).text();
+			expect(updated).toContain("## Template\n\n```md\n## Description\n\nText of the example\n```");
+			expect(updated).toContain("<!-- SECTION:NOTES:BEGIN -->\nn\n<!-- SECTION:NOTES:END -->");
+		});
 	});
 });
