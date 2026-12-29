@@ -274,6 +274,10 @@ Each successful JSON response is one pretty-printed JSON document followed by a 
 | `search [query] --json` | `{ "schemaVersion": 3, "kind": "search", "results": [...] }` |
 | `statistics --json` | `{ "schemaVersion": 3, "kind": "statistics", ... }` |
 | `workspace list --json` | `{ "schemaVersion": 3, "kind": "workspace-list", "projects": [...] }` |
+| `config get <key> --json` | `{ "schemaVersion": 3, "kind": "config-value", "key": "...", "value": ... }` |
+| `config list --json` | `{ "schemaVersion": 3, "kind": "config-list", "config": {...} }` |
+
+`config get <key> --json` and `config list --json` preserve native JSON types (arrays, numbers, booleans, and `null` when unset) and expose only CLI-visible settings (omitting `browserHostname` and `onStatusChange`). For an unset `defaultEditor`, `config get defaultEditor --json` exits 0 with `"value": null`, while plain text continues to print `defaultEditor is not set` and exit 1.
 
 Milestone lists include `id`, `title`, and `dueDate` (`YYYY-MM-DD` or `null`). Current milestones also include `total`, `doneCount`, `progress`, and `isCompleted`. The last configured status counts as done. Progress is the percentage of tasks done, rounded to the nearest integer. A milestone with no tasks has zero progress. A milestone is complete only when it has at least one task and all its tasks are done.
 
@@ -323,16 +327,11 @@ Backlog.md 1.x printed `schemaVersion: 1` from `task list`, `task view`, `task <
 
 Their envelopes and all other fields are unchanged.
 
-### Replacing legacy sections without markers
+### Section markers and unmarked headings
 
-Replacing or clearing an old description, plan, notes, or final summary can be refused when it has no section markers
-and contains another `##` heading. That heading might belong to the section or start a separate section, so Backlog.md
-leaves the file unchanged instead of guessing. Unchanged content and appends remain supported and keep an ambiguous
-section unmarked, so a later replacement still requires a person to choose its boundary.
+Task and draft structured sections (`Description`, `Implementation Plan`, `Implementation Notes`, `Final Summary`) and checklists (`Acceptance Criteria`, `Definition of Done`) are managed only when wrapped in their explicit `BEGIN`/`END` markers. Unmarked headings anywhere in a task body, including inside code fences, are treated as ordinary Markdown and left untouched by edits.
 
-Agents must stop and ask the user to repair the boundary; they must not edit task or draft files directly. A person
-can add the markers named in the error around the intended body. For example, to replace notes while preserving a
-separate Verification section:
+Upgrading to data version `v2.2.0` wraps unambiguous unmarked task and draft sections automatically. Use `backlog doctor` to spot any remaining unmarked sections; `backlog doctor --fix` wraps unambiguous ones and reports ambiguous ones (such as an unmarked section followed by an unrecognized `##` heading) for manual review. For example, to mark notes while preserving a separate Verification section:
 
 ```markdown
 ## Implementation Notes
@@ -347,8 +346,7 @@ Evidence to keep
 ```
 
 Put the end marker after any headings that belong to the notes, or before a heading that starts a separate section.
-Keep all existing content while adding the markers, then retry the edit. The other marker IDs are `DESCRIPTION`,
-`PLAN`, and `FINAL_SUMMARY`.
+Keep all existing content while adding the markers. The other marker IDs are `DESCRIPTION`, `PLAN`, `FINAL_SUMMARY`, `AC`, and `DOD`.
 
 ### Multi-line input (description/plan/notes/comments/final summary)
 
@@ -642,7 +640,7 @@ The four section flags replace content; an empty value clears that section and o
 
 | Action      | Example                                                                                      |
 |-------------|----------------------------------------------------------------------------------------------|
-| Diagnose duplicate IDs & defects | `backlog doctor` (includes completed and archived records; add `--fix` to repair duplicate IDs) |
+| Diagnose duplicate IDs & defects | `backlog doctor` (includes completed and archived records; add `--fix` to repair duplicate IDs and unmarked task/draft sections) |
 | Cleanup done tasks | `backlog cleanup` (move old finished tasks to Completed, `backlog/completed/`; asks for an age, so its input and its output must both be an interactive terminal) |
 
 Full help: `backlog --help`

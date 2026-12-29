@@ -191,28 +191,6 @@ export function serializeDocument(document: Document, originalContent = ""): str
 	return stringifyFrontmatter(document.rawContent, frontmatter, originalContent);
 }
 
-export function updateTaskAcceptanceCriteria(content: string, criteria: string[]): string {
-	// Normalize to LF while computing, preserve original EOL at return
-	const useCRLF = /\r\n/.test(content);
-	const src = content.replace(/\r\n/g, "\n");
-	// Find if there's already an Acceptance Criteria section
-	const criteriaRegex = /## Acceptance Criteria\s*\n([\s\S]*?)(?=\n## |$)/i;
-	const match = src.match(criteriaRegex);
-
-	const newCriteria = criteria.map((criterion) => `- [ ] ${criterion}`).join("\n");
-	const newSection = `## Acceptance Criteria\n\n${newCriteria}`;
-
-	let out: string | undefined;
-	if (match) {
-		// Replace existing section
-		out = src.replace(criteriaRegex, newSection);
-	} else {
-		// Add new section at the end
-		out = `${src}\n\n${newSection}`;
-	}
-	return useCRLF ? out.replace(/\n/g, "\r\n") : out;
-}
-
 export function updateTaskImplementationPlan(content: string, plan: string): string {
 	const sections = getStructuredSections(content);
 	return updateStructuredSections(content, {

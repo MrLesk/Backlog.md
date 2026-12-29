@@ -17,7 +17,9 @@ backlog doctor
 
 **After the upgrade, run `backlog init` in the same folder.** Keep the current project name and skip advanced settings. If you don’t use Git, choose **Continue without Git** when prompted. Backlog will ask before adding missing agent instructions. You can say no.
 
-Backlog records the last data upgrade as `backlog_data_version: v2.0.2` in your project configuration. This value changes only when the data needs another upgrade. Editing or removing agent instructions won’t repeat the migration.
+Backlog records the last data upgrade as `backlog_data_version: v2.2.0` in your project configuration. This value changes only when the data needs another upgrade. Editing or removing agent instructions won’t repeat the migration.
+
+Upgrading to `v2.2.0` also wraps unambiguous unmarked task and draft sections (`Description`, `Implementation Plan`, `Implementation Notes`, `Final Summary`, `Acceptance Criteria`, `Definition of Done`) in explicit `BEGIN`/`END` markers. Ambiguous sections (for example, an unmarked section followed by an unrecognized `##` heading) stay untouched and are reported by `backlog doctor`. Unmarked headings outside markers are treated as ordinary Markdown, not managed sections.
 
 ## Breaking change for MCP users
 

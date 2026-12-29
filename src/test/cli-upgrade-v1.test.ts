@@ -63,7 +63,7 @@ describe("Backlog 1.x first use", () => {
 
 		const upgradedConfig = await read("backlog/config.yml");
 		expect(upgradedConfig).toContain("custom: keep");
-		expect(Bun.YAML.parse(upgradedConfig)).toMatchObject({ backlog_data_version: "v2.0.2" });
+		expect(Bun.YAML.parse(upgradedConfig)).toMatchObject({ backlog_data_version: "v2.2.0" });
 		expect(await read("AGENTS.md")).toContain(currentVersion);
 
 		await cli("task", "edit", "1", "--remove-label", "Storefront");
@@ -83,7 +83,7 @@ describe("Backlog 1.x first use", () => {
 
 			await cli("task", "list", "--json");
 			const updated = await read("backlog/config.yml");
-			expect(Bun.YAML.parse(updated)).toMatchObject({ backlog_data_version: "v2.0.2" });
+			expect(Bun.YAML.parse(updated)).toMatchObject({ backlog_data_version: "v2.2.0" });
 			if (version) expect(await read(archived)).toBe(finished);
 			expect(await read("CLAUDE.md")).toContain(currentVersion);
 			expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
@@ -160,7 +160,7 @@ Keep our rules.
 		expect(deletion.stderr.toString()).toContain("--force");
 		expect(await read(".backlog/completed/task-2 - Shipped.md")).toBe(finished);
 		expect(await read(".backlog/archive/tasks/task-3 - Parked.md")).toBe(parked);
-		expect(Bun.YAML.parse(await read("backlog.config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
+		expect(Bun.YAML.parse(await read("backlog.config.yml"))).toMatchObject({ backlog_data_version: "v2.2.0" });
 		expect(await read("AGENTS.md")).toBe(custom);
 		await cli("init", "Receipts", "--defaults", "--no-git");
 		expect(await read("AGENTS.md")).toStartWith(custom);
@@ -187,7 +187,7 @@ Keep our rules.
 		await Bun.write(file(broken), "---\nid: doc-2\ntitle: Fixed\ntags: [receipt]\n---\n");
 		const docs = await cli("doc", "list", "--labels", "receipt", "--json");
 		expect(docs.json().documents).toMatchObject([{ id: "doc-2", labels: ["receipt"] }]);
-		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.2.0" });
 		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 	});
 
@@ -230,7 +230,7 @@ Keep our rules.
 		await unlink(file(broken));
 		const completed = await cli("task", "list", "--completed", "--json");
 		expect(completed.json().tasks).toMatchObject([{ id: "TASK-2" }, { id: "TASK-3" }]);
-		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.2.0" });
 	});
 
 	it("keeps explicitly configured offline mounts alongside a legacy category", async () => {
@@ -305,7 +305,7 @@ Keep our rules.
 		expect(await read("AGENTS.md")).toContain(currentVersion);
 		expect(await read(doc)).toContain("labels:");
 		await cli("--project", ".", "config", "set", "defaultPort", "7001");
-		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.2.0" });
 		const archived = "backlog/archive/tasks/task-2 - Shipped.md";
 		await Bun.write(file(archived), finished);
 		await cli("--project", ".", "task", "list");
@@ -321,13 +321,12 @@ Keep our rules.
 		step: "taskFilesForRecordMove" | "listStoredDocuments" | "checkoutGuard",
 		change: () => Promise<unknown>,
 	) {
-		// Only `listStoredDocuments` has a parameter: the list that it fills with unreadable documents.
-		const original: (this: FileSystem, unreadable?: string[]) => Promise<unknown> = FileSystem.prototype[step];
+		const original = FileSystem.prototype[step] as (this: FileSystem, arg?: unknown) => Promise<unknown>;
 		const spy = spyOn(FileSystem.prototype, step).mockImplementationOnce(async function (
 			this: FileSystem,
-			unreadable?: string[],
+			arg?: unknown,
 		) {
-			const result = await original.call(this, unreadable);
+			const result = await original.call(this, arg);
 			// The change needs a new folder time, and some file systems store times in steps of several milliseconds.
 			await Bun.sleep(20);
 			await change();
@@ -370,7 +369,7 @@ Keep our rules.
 			await upgradeDuring(listing, () => rename(file(from), file(to)));
 			expect(await read(to)).toContain("labels:\n  - Storefront\n");
 			expect(await read(to)).not.toMatch(/project:|tags:/);
-			expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
+			expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.2.0" });
 		});
 	}
 
@@ -493,5 +492,56 @@ Keep our rules.
 		const upgrade = upgradeDuring("taskFilesForRecordMove", () => unlink(file("shared.md")));
 		await expect(upgrade).rejects.toThrow(`Cannot upgrade ${link}: ENOENT`);
 		expect(await read("backlog/config.yml")).toBe(config);
+	});
+
+	it("migrates unambiguous unmarked task sections on v2.0.2 -> v2.2.0 and leaves ambiguous ones with a doctor notice", async () => {
+		await Bun.write(file("backlog/config.yml"), `${config}backlog_data_version: "v2.0.2"\n`);
+		const cleanTask = "backlog/tasks/task-1 - Clean.md";
+		const completedTask = "backlog/completed/task-2 - Done.md";
+		const ambigTask = "backlog/tasks/task-3 - Ambig.md";
+		const cleanContent = [
+			"---",
+			"id: TASK-1",
+			"title: Clean",
+			"status: Open",
+			"---",
+			"",
+			"## Description",
+			"",
+			"Body text",
+			"",
+			"```md",
+			"## Description",
+			"",
+			"Example",
+			"```",
+			"",
+			"## Acceptance Criteria",
+			"",
+			"- [ ] Check me",
+			"",
+		].join("\n");
+		const completedContent = "---\nid: TASK-2\ntitle: Done\nstatus: Released\n---\n\n## Description\n\nShipped.\n";
+		const ambigContent =
+			"---\nid: TASK-3\ntitle: Ambig\nstatus: Open\n---\n\n## Description\n\nIntro\n\n## Custom\n\nDetails\n";
+		await Bun.write(file(cleanTask), cleanContent);
+		await Bun.write(file(completedTask), completedContent);
+		await Bun.write(file(ambigTask), ambigContent);
+
+		const result = await cli("task", "list", "--json");
+		expect(result.exitCode).toBe(0);
+		expect(result.stderr.toString()).toContain("ambiguous unmarked sections");
+		expect(result.stderr.toString()).toContain("backlog doctor");
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.2.0" });
+
+		const cleanAfter = await read(cleanTask);
+		expect(cleanAfter).toContain(
+			"<!-- SECTION:DESCRIPTION:BEGIN -->\nBody text\n\n```md\n## Description\n\nExample\n```\n<!-- SECTION:DESCRIPTION:END -->",
+		);
+		expect(cleanAfter).toContain("<!-- AC:BEGIN -->\n- [ ] #1 Check me\n<!-- AC:END -->");
+		expect(await read(completedTask)).toContain(
+			"<!-- SECTION:DESCRIPTION:BEGIN -->\nShipped.\n<!-- SECTION:DESCRIPTION:END -->",
+		);
+		expect(await read(ambigTask)).toBe(ambigContent);
 	});
 });

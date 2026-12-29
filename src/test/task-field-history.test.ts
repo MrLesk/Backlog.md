@@ -87,7 +87,12 @@ ${body}
 		path = archived;
 		await commit(1, "To Do");
 		await $`git branch local-archive`.cwd(dir).quiet();
-		await commit(2, "To Do", [], "## Description\n\nBranch text");
+		await commit(
+			2,
+			"To Do",
+			[],
+			"## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nBranch text\n<!-- SECTION:DESCRIPTION:END -->",
+		);
 		await $`git switch local-archive`.cwd(dir).quiet();
 
 		expect(await core.getTask("1")).toMatchObject({ description: "Branch text", source: "archived" });
@@ -95,8 +100,18 @@ ${body}
 	});
 
 	it("resolves body changes for list rows without parsing details until a search needs them", async () => {
-		await commit(1, "To Do", [], "## Description\n\nObsolete");
-		await commit(2, "To Do", [], "## Description\n\nZanzibar\n\n## Acceptance Criteria\n\n- [x] #1 Reviewed");
+		await commit(
+			1,
+			"To Do",
+			[],
+			"## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nObsolete\n<!-- SECTION:DESCRIPTION:END -->",
+		);
+		await commit(
+			2,
+			"To Do",
+			[],
+			"## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nZanzibar\n<!-- SECTION:DESCRIPTION:END -->\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [x] #1 Reviewed\n<!-- AC:END -->",
+		);
 		await $`git switch main`.cwd(dir).quiet();
 		await commit(3, "In Progress");
 
@@ -128,10 +143,20 @@ ${body}
 			);
 		};
 		await writeLibrary("Original");
-		await commit(1, "To Do", [], "## Description\n\nOriginal text");
+		await commit(
+			1,
+			"To Do",
+			[],
+			"## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nOriginal text\n<!-- SECTION:DESCRIPTION:END -->",
+		);
 		await $`git switch -c update`.cwd(dir).quiet();
 		await writeLibrary("Updated");
-		await commit(2, "To Do", [], "## Description\n\nUpdated text");
+		await commit(
+			2,
+			"To Do",
+			[],
+			"## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nUpdated text\n<!-- SECTION:DESCRIPTION:END -->",
+		);
 		await $`git switch main`.cwd(dir).quiet();
 		expect(await Bun.file(path).text()).toContain("\r\n");
 		expect([
@@ -140,7 +165,12 @@ ${body}
 			(await core.getDecision("9"))?.title,
 		]).toEqual(["Updated text", "Updated guide", "Updated rule"]);
 		await $`git merge --squash update`.cwd(dir).quiet();
-		await commit(3, "To Do", [], "## Description\n\nUpdated text");
+		await commit(
+			3,
+			"To Do",
+			[],
+			"## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nUpdated text\n<!-- SECTION:DESCRIPTION:END -->",
+		);
 		await $`git switch update`.cwd(dir).quiet();
 		// The newer commit on main has the same text as the files here, so they can still be edited.
 		expect(await Bun.file(join(core.fs.docsDir, "guide.md")).text()).toContain("\r\n");

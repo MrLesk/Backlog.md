@@ -100,12 +100,15 @@ subtasks: ["task-1.1", "task-1.2"]
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Fix the login bug that prevents users from signing in.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Login form validates correctly
-- [ ] Error messages are displayed properly`;
+<!-- AC:BEGIN -->
+- [ ] #1 Login form validates correctly
+- [ ] #2 Error messages are displayed properly
+<!-- AC:END -->`;
 
 			const task = parseTask(content);
 
@@ -225,10 +228,11 @@ title: "Test with mixed criteria"
 ---
 
 ## Acceptance Criteria
-
-- [ ] Todo item
-- [x] Done item
-- [ ] Another todo`;
+<!-- AC:BEGIN -->
+- [ ] #1 Todo item
+- [x] #2 Done item
+- [ ] #3 Another todo
+<!-- AC:END -->`;
 
 			const task = parseTask(content);
 
@@ -237,6 +241,28 @@ title: "Test with mixed criteria"
 				"Done item",
 				"Another todo",
 			]);
+		});
+
+		it("leaves unmarked task headings out of managed sections", () => {
+			const content = `---
+id: task-unmarked
+title: "Unmarked headings"
+---
+
+## Description
+
+Unmarked description text.
+
+## Acceptance Criteria
+
+- [ ] Unmarked criterion`;
+
+			const task = parseTask(content);
+
+			expect(task.description).toBe("");
+			expect(task.acceptanceCriteriaItems).toEqual([]);
+			expect(task.rawContent).toContain("## Description");
+			expect(task.rawContent).toContain("- [ ] Unmarked criterion");
 		});
 
 		it("should parse unquoted assignee names starting with @", () => {

@@ -21,7 +21,7 @@ function makeTask(id: string, title: string): Task {
 		createdDate: "2026-01-01",
 		labels: [],
 		dependencies: [],
-		rawContent: `## Description\n\n${title} content with TASK-1 reference.`,
+		rawContent: `## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n${title} content with TASK-1 reference.\n<!-- SECTION:DESCRIPTION:END -->`,
 	};
 }
 
@@ -786,5 +786,127 @@ describe("document and decision identity", () => {
 			expect(output).toContain("backlog doctor");
 		}
 		expect(await Bun.file(alphaPath).text()).toBe(alphaBefore);
+	});
+
+	it("reports and repairs unambiguous unmarked task sections while leaving ambiguous ones for review", async () => {
+		const cleanTaskPath = join(core.filesystem.tasksDir, "task-10 - Legacy.md");
+		const ambigTaskPath = join(core.filesystem.tasksDir, "task-11 - Ambiguous.md");
+		const cleanContent = [
+			"---",
+			"id: TASK-10",
+			"title: Legacy",
+			"status: To Do",
+			"---",
+			"",
+			"## Description",
+			"",
+			"Legacy body",
+			"",
+			"```md",
+			"## Description",
+			"",
+			"Fenced example",
+			"```",
+			"",
+			"## Acceptance Criteria",
+			"",
+			"- [ ] First criterion",
+			"- [x] Second criterion",
+			"",
+		].join("\n");
+		const ambigContent = [
+			"---",
+			"id: TASK-11",
+			"title: Ambiguous",
+			"status: To Do",
+			"---",
+			"",
+			"## Description",
+			"",
+			"Intro text",
+			"",
+			"## Overview",
+			"",
+			"Custom subheading",
+			"",
+		].join("\n");
+		await Bun.write(cleanTaskPath, cleanContent);
+		await Bun.write(ambigTaskPath, ambigContent);
+
+		const preview = await $`bun ${cliPath} doctor`.cwd(testDir).quiet().nothrow();
+		const previewOut = `${preview.stdout}${preview.stderr}`;
+		expect(preview.exitCode).toBe(1);
+		expect(previewOut).toContain("Unmarked task or draft sections (repairable):");
+		expect(previewOut).toContain("backlog/tasks/task-10 - Legacy.md: Description, Acceptance Criteria");
+		expect(previewOut).toContain("Ambiguous unmarked task or draft sections (manual review required):");
+		expect(previewOut).toContain("backlog/tasks/task-11 - Ambiguous.md");
+		expect(previewOut).toContain('followed by unrecognized heading "## Overview"');
+
+		const fixed = await $`bun ${cliPath} doctor --fix --yes`.cwd(testDir).quiet().nothrow();
+		const fixedOut = `${fixed.stdout}${fixed.stderr}`;
+		expect(fixed.exitCode).toBe(1);
+		expect(fixedOut).toContain("Added section markers to 1 task or draft");
+		expect(fixedOut).toContain("Ambiguous unmarked section findings still require manual review.");
+
+		const repairedText = await Bun.file(cleanTaskPath).text();
+		expect(repairedText).toContain(
+			"<!-- SECTION:DESCRIPTION:BEGIN -->\nLegacy body\n\n```md\n## Description\n\nFenced example\n```\n<!-- SECTION:DESCRIPTION:END -->",
+		);
+		expect(repairedText).toContain(
+			"<!-- AC:BEGIN -->\n- [ ] #1 First criterion\n- [x] #2 Second criterion\n<!-- AC:END -->",
+		);
+		expect(await Bun.file(ambigTaskPath).text()).toBe(ambigContent);
+
+		await unlink(ambigTaskPath);
+		await Bun.write(
+			join(core.filesystem.tasksDir, "task-12 - Fenced.md"),
+			[
+				"---",
+				"id: TASK-12",
+				"title: Fenced",
+				"status: To Do",
+				"---",
+				"",
+				"## Description",
+				"",
+				"<!-- SECTION:DESCRIPTION:BEGIN -->",
+				"Real description",
+				"<!-- SECTION:DESCRIPTION:END -->",
+				"",
+				"## Template",
+				"",
+				"```md",
+				"## Description",
+				"",
+				"Fenced example",
+				"```",
+				"",
+			].join("\n"),
+		);
+		const healthy = await $`bun ${cliPath} doctor`.cwd(testDir).quiet().nothrow();
+		expect(healthy.exitCode).toBe(0);
+		expect(healthy.stdout.toString()).toContain(
+			"No duplicate IDs, self-referential dependencies, or dependency cycles found.",
+		);
+	});
+
+	it("refreshes the unmarked section plan after repairing duplicate task IDs in the same --fix run", async () => {
+		const alphaPath = join(core.filesystem.tasksDir, "task-1 - Alpha.md");
+		const betaPath = join(core.filesystem.tasksDir, "task-01 - Beta.md");
+		await Bun.write(alphaPath, "---\nid: TASK-1\ntitle: Alpha\nstatus: To Do\n---\n\n## Description\n\nAlpha body\n");
+		await Bun.write(betaPath, "---\nid: TASK-01\ntitle: Beta\nstatus: To Do\n---\n\n## Description\n\nBeta body\n");
+
+		const fixed = await $`bun ${cliPath} doctor --fix --yes`.cwd(testDir).quiet().nothrow();
+		const output = `${fixed.stdout}${fixed.stderr}`;
+		expect(fixed.exitCode).toBe(0);
+		expect(output).toContain("Repaired 1 duplicate task");
+		expect(output).toContain("Added section markers to 2 task or draft files");
+
+		const alphaAfter = await Bun.file(alphaPath).text();
+		expect(alphaAfter).toContain("<!-- SECTION:DESCRIPTION:BEGIN -->\nAlpha body\n<!-- SECTION:DESCRIPTION:END -->");
+		const renamedPath = join(core.filesystem.tasksDir, "task-2 - Beta.md");
+		expect(await Bun.file(renamedPath).text()).toContain(
+			"<!-- SECTION:DESCRIPTION:BEGIN -->\nBeta body\n<!-- SECTION:DESCRIPTION:END -->",
+		);
 	});
 });

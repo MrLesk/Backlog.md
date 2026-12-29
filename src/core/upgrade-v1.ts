@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { BACKLOG_DATA_VERSION } from "../constants/index.ts";
 import { patchConfigValues } from "../file-system/config-serialization.ts";
 import { CheckoutChangedError, FileSystem } from "../file-system/operations.ts";
@@ -8,6 +8,7 @@ import { readStableDirectories } from "../file-system/stable-read.ts";
 import { markdownHeader } from "../markdown/document-file.ts";
 import { patchFrontmatter } from "../markdown/frontmatter.ts";
 import { parseMarkdown } from "../markdown/parser.ts";
+import { planUnmarkedTaskSectionMigration } from "../markdown/structured-sections.ts";
 import type { BacklogConfig } from "../types/index.ts";
 import { documentIdKey } from "../utils/document-id.ts";
 import { canonicalTaskId, extractDraftIdFromFilename, extractTaskIdFromFilename } from "../utils/task-path.ts";
@@ -230,37 +231,84 @@ export function isV1UpgradeComplete(config: BacklogConfig | null): boolean {
 	return dataVersionAtLeast(config?.dataVersion, "v2.0.0");
 }
 
+export function isMarkerUpgradeComplete(config: BacklogConfig | null): boolean {
+	return dataVersionAtLeast(config?.dataVersion, "v2.2.0");
+}
+
 export function isProjectDataCurrent(config: BacklogConfig | null | undefined): boolean {
 	return dataVersionAtLeast(config?.dataVersion, BACKLOG_DATA_VERSION);
+}
+
+function mergeMarkerMigrations(fs: FileSystem, records: TaskRecord[], changes: RecordChange[]): string[] {
+	const changesByPath = new Map(changes.map((change) => [change.path, change]));
+	const blockedFiles: string[] = [];
+	for (const record of records) {
+		const body = record.before.slice(record.header.length);
+		const markerPlan = planUnmarkedTaskSectionMigration(body);
+		if (markerPlan.blockedCount > 0) {
+			blockedFiles.push(relative(fs.rootDir, record.path).split(sep).join("/"));
+		}
+		if (markerPlan.rewrittenBody === undefined) continue;
+		const existing = changesByPath.get(record.path);
+		if (existing) {
+			const headerAfter = markdownHeader(existing.after);
+			existing.after = headerAfter + markerPlan.rewrittenBody;
+			continue;
+		}
+		const id = requireId(record);
+		const change: RecordChange = {
+			kind: record.draft ? "draft" : "task",
+			id,
+			path: record.path,
+			before: record.before,
+			after: record.header + markerPlan.rewrittenBody,
+		};
+		changes.push(change);
+		changesByPath.set(record.path, change);
+	}
+	return blockedFiles;
 }
 
 /** Reads all records and plans what to change in them and in the config. `pending` says what a person must repair
  * before the upgrade can finish. `quiet` is false when files changed during the read, so a record can be missing. */
 async function planV1Upgrade(fs: FileSystem, configPath: string, configText: string, mode: UpgradeMode) {
 	const config = fs.parseConfig(configText, "1.x");
-	if (isV1UpgradeComplete(config)) return { changes: [], settings: undefined, pending: undefined, quiet: true };
-	const { tasks, documents, unreadable, quiet } = await readProjectRecords(fs);
-	// Plan after the read. During the read, a task that moves from `archive/tasks` to `completed` looks like a conflict.
-	const { completedPaths, duplicateIds, filenameConflicts } = planCompletedMoves(fs, config, tasks);
-	const { changes, settings } = planTasks(fs, config, tasks, completedPaths);
-	changes.push(...planDocuments(documents));
-
-	// Without `--project .`, doctor asks for a project while the config lists old categories or workspace projects.
-	const doctor = "Run 'backlog --project . doctor' there to check";
-	const repairs: string[] = [];
-	if (unreadable.length) repairs.push(`${doctor} unreadable documents: ${unreadable.join(", ") || fs.docsDir}.`);
-	if (duplicateIds.length) repairs.push(`${doctor} duplicate task IDs: ${duplicateIds.join(", ")}.`);
-	if (filenameConflicts.length) {
-		// `doctor` does not find these conflicts, so the warning names the files.
-		repairs.push(`Check these tasks with conflicting filenames or IDs: ${filenameConflicts.join(", ")}.`);
+	const v1Done = isV1UpgradeComplete(config);
+	const markerDone = isMarkerUpgradeComplete(config);
+	if (v1Done && markerDone) {
+		return { changes: [], settings: undefined, pending: undefined, unmarkedNoticeFiles: [] as string[], quiet: true };
 	}
+
+	const { tasks, documents, unreadable, quiet } = await readProjectRecords(fs);
+	const changes: RecordChange[] = [];
+	let settings: ReturnType<typeof categorySettings>;
+	const repairs: string[] = [];
+
+	if (!v1Done) {
+		// Plan after the read. During the read, a task that moves from `archive/tasks` to `completed` looks like a conflict.
+		const { completedPaths, duplicateIds, filenameConflicts } = planCompletedMoves(fs, config, tasks);
+		const planned = planTasks(fs, config, tasks, completedPaths);
+		changes.push(...planned.changes, ...planDocuments(documents));
+		settings = planned.settings;
+
+		// Without `--project .`, doctor asks for a project while the config lists old categories or workspace projects.
+		const doctor = "Run 'backlog --project . doctor' there to check";
+		if (unreadable.length) repairs.push(`${doctor} unreadable documents: ${unreadable.join(", ") || fs.docsDir}.`);
+		if (duplicateIds.length) repairs.push(`${doctor} duplicate task IDs: ${duplicateIds.join(", ")}.`);
+		if (filenameConflicts.length) {
+			// `doctor` does not find these conflicts, so the warning names the files.
+			repairs.push(`Check these tasks with conflicting filenames or IDs: ${filenameConflicts.join(", ")}.`);
+		}
+	}
+
+	const unmarkedNoticeFiles = markerDone ? [] : mergeMarkerMigrations(fs, tasks, changes);
 	const pending = repairs.length ? `Cannot finish the 2.0 upgrade in ${fs.rootDir}. ${repairs.join(" ")}` : undefined;
 	// Init saves the config as upgraded, so it cannot leave a repair for the next command.
 	if (pending && mode === "init") throw new Error(pending);
 	if ((await readFile(configPath, "utf8")) !== configText) {
 		throw new Error(`${configPath} changed during upgrade. Run the command again.`);
 	}
-	return { changes, settings, pending, quiet };
+	return { changes, settings, pending, unmarkedNoticeFiles, quiet };
 }
 
 /** Run before choosing project or workspace behavior. Record completion last so a failed run can resume. */
@@ -278,7 +326,9 @@ export async function upgradeV1Project(root: string, mode: UpgradeMode = "startu
 
 		let configText = source;
 		let records = 0;
+		const unmarkedNoticeFiles = new Set<string>();
 		let plan = await planV1Upgrade(fs, configPath, configText, mode);
+		for (const file of plan.unmarkedNoticeFiles) unmarkedNoticeFiles.add(file);
 		// Another program can move a record while this one writes. Read and plan again until nothing is left to change.
 		// Init always records the completion, so its last read must be quiet too.
 		for (let round = 1; plan.changes.length || (mode === "init" && !plan.quiet); round++) {
@@ -295,6 +345,7 @@ export async function upgradeV1Project(root: string, mode: UpgradeMode = "startu
 			}
 			records += await writeChanges(fs, plan.changes);
 			plan = await planV1Upgrade(fs, configPath, configText, mode);
+			for (const file of plan.unmarkedNoticeFiles) unmarkedNoticeFiles.add(file);
 		}
 
 		// Leave incomplete upgrades eligible for retry. Init records the version when it saves the config.
@@ -305,6 +356,10 @@ export async function upgradeV1Project(root: string, mode: UpgradeMode = "startu
 			await fs.writeRecordIfUnchanged(configPath, configText, completed, "The project configuration");
 			configText = completed;
 		}
-		return { records, changedConfig: configText !== source, pending: plan.pending };
+		const unmarkedNotice =
+			unmarkedNoticeFiles.size > 0
+				? `Left ${unmarkedNoticeFiles.size} ${unmarkedNoticeFiles.size === 1 ? "file" : "files"} with ambiguous unmarked sections untouched in ${fs.rootDir}. Run 'backlog doctor' to inspect them.`
+				: undefined;
+		return { records, changedConfig: configText !== source, pending: plan.pending, unmarkedNotice };
 	});
 }

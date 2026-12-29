@@ -623,6 +623,8 @@ describe("CLI JSON output", () => {
 			["decision", "list", "--help"],
 			["draft", "list", "--help"],
 			["milestone", "list", "--help"],
+			["config", "get", "--help"],
+			["config", "list", "--help"],
 		]) {
 			const result = await runCli(args);
 			expect(result.exitCode).toBe(0);

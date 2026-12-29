@@ -1,7 +1,7 @@
 import { DEFAULT_BROWSER_HOSTNAME } from "../utils/browser-host.ts";
 
 /** Bump only when project data needs a migration. CLI and instruction releases are independent. */
-export const BACKLOG_DATA_VERSION = "v2.0.2";
+export const BACKLOG_DATA_VERSION = "v2.2.0";
 
 /**
  * Default directory structure for backlog projects

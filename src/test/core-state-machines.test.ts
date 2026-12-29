@@ -4,6 +4,7 @@ import {
 	applyCliConfigSet,
 	applyFilesystemOnlyCascade,
 	CONFIG_SCHEMA,
+	configReadValues,
 	formatConfigGetValue,
 } from "../core/config-schema.ts";
 import { attachMutationState, readMutationDemotionCause, readMutationState } from "../core/mutation-state.ts";
@@ -80,10 +81,7 @@ describe("Declarative config schema", () => {
 		expect(clearPadding.ok).toBe(true);
 		if (clearPadding.ok) {
 			expect(clearPadding.next.zeroPaddedIds).toBeUndefined();
-			expect(formatConfigGetValue(clearPadding.next, "zeroPaddedIds")).toEqual({
-				ok: true,
-				output: "(disabled)",
-			});
+			expect(formatConfigGetValue(configReadValues(clearPadding.next), "zeroPaddedIds")).toBe("(disabled)");
 		}
 	});
 });
