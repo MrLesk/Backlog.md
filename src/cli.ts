@@ -55,8 +55,10 @@ import {
 } from "./core/backlog.ts";
 import {
 	applyCliConfigSet,
+	CONFIG_AVAILABLE_KEYS,
 	CONFIG_GET_KEYS,
 	CONFIG_SET_KEYS,
+	configReadValues,
 	formatConfigGetValue,
 	formatConfigListLines,
 } from "./core/config-schema.ts";
@@ -100,6 +102,8 @@ import { isConfigValueError } from "./file-system/operations.ts";
 import { readWorkspaceProjects } from "./file-system/workspace.ts";
 import { formatDecisionPlainText } from "./formatters/decision-plain-text.ts";
 import {
+	configListJson,
+	configValueJson,
 	decisionListJson,
 	decisionSearchJson,
 	decisionViewJson,
@@ -5433,10 +5437,11 @@ const configCmd = addHelpSchema(program.command("config"), {
 
 addHelpSchema(configCmd.command("get <key>"), {
 	arguments: [{ name: "key", description: `Configuration key to print (${choiceType(CONFIG_GET_KEYS)})` }],
-	examples: ["backlog config get defaultEditor", "backlog config get types"],
+	examples: ["backlog config get defaultEditor", "backlog config get types", "backlog config get statuses --json"],
 })
 	.description("get a configuration value")
-	.action(async (key: string) => {
+	.option("--json", "print versioned machine-readable JSON output")
+	.action(async (name: string, options: { json?: boolean }) => {
 		try {
 			const cwd = await requireProjectOrSuperprojectRoot();
 			const core = new Core(cwd);
@@ -5447,15 +5452,24 @@ addHelpSchema(configCmd.command("get <key>"), {
 				process.exit(1);
 			}
 
-			const milestoneIds =
-				key === "milestones" ? (await core.filesystem.listMilestones()).map((milestone) => milestone.id) : undefined;
-			const result = formatConfigGetValue(config, key, { milestoneIds });
-			if (!result.ok) {
-				if (result.stdoutMessage) console.log(result.stdoutMessage);
-				for (const line of result.errorLines) console.error(line);
+			const key = CONFIG_GET_KEYS.find((candidate) => candidate === name);
+			if (!key) {
+				console.error(`Unknown config key: ${name}`);
+				console.error(CONFIG_AVAILABLE_KEYS);
 				process.exit(1);
 			}
-			console.log(result.output);
+			const milestoneIds =
+				key === "milestones" ? (await core.filesystem.listMilestones()).map((milestone) => milestone.id) : undefined;
+			const values = configReadValues(config, milestoneIds);
+			if (options.json) {
+				printJson(configValueJson(key, values[key]));
+				return;
+			}
+			if (key === "defaultEditor" && !values.defaultEditor) {
+				console.log("defaultEditor is not set");
+				process.exit(1);
+			}
+			console.log(formatConfigGetValue(values, key));
 		} catch (err) {
 			reportCommandFailure("Failed to get config value", err);
 		}
@@ -5514,10 +5528,11 @@ addHelpSchema(configCmd.command("set <key> <value>"), {
 	});
 
 addHelpSchema(configCmd.command("list"), {
-	examples: ["backlog config list"],
+	examples: ["backlog config list", "backlog config list --json"],
 })
 	.description("list all configuration values")
-	.action(async () => {
+	.option("--json", "print versioned machine-readable JSON output")
+	.action(async (options: { json?: boolean }) => {
 		try {
 			const cwd = await requireProjectOrSuperprojectRoot();
 			const core = new Core(cwd);
@@ -5528,12 +5543,12 @@ addHelpSchema(configCmd.command("list"), {
 				process.exit(1);
 			}
 
-			const milestones = await core.filesystem.listMilestones();
-			for (const line of formatConfigListLines(config, {
-				milestoneIds: milestones.map((milestone) => milestone.id),
-			})) {
-				console.log(line);
+			const milestoneIds = (await core.filesystem.listMilestones()).map((milestone) => milestone.id);
+			if (options.json) {
+				printJson(configListJson(configReadValues(config, milestoneIds)));
+				return;
 			}
+			for (const line of formatConfigListLines(config, milestoneIds)) console.log(line);
 		} catch (err) {
 			reportCommandFailure("Failed to list config values", err);
 		}

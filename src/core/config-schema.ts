@@ -1,7 +1,7 @@
 import { DEFAULT_INIT_CONFIG } from "../constants/index.ts";
 import type { BacklogConfig } from "../types/index.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
-import { getPriorityOptions } from "../utils/priority-config.ts";
+import { getPriorityLabels } from "../utils/priority-config.ts";
 import { getTaskTypeValues } from "../utils/task-type-config.ts";
 
 export type ConfigMutabilityTier = "browser-safe" | "cli-only" | "init-only" | "managed";
@@ -151,114 +151,61 @@ export function applyFilesystemOnlyCascade<
 	};
 }
 
-export type ConfigGetResult =
-	| { ok: true; output: string }
-	| { ok: false; reason: "unset" | "unknown"; errorLines: string[]; stdoutMessage?: string };
-
-export function formatConfigGetValue(
-	config: BacklogConfig,
-	key: string,
-	options: { milestoneIds?: string[] } = {},
-): ConfigGetResult {
-	switch (key) {
-		case "defaultEditor":
-			return config.defaultEditor
-				? { ok: true, output: config.defaultEditor }
-				: { ok: false, reason: "unset", errorLines: [], stdoutMessage: "defaultEditor is not set" };
-		case "projectName":
-			return { ok: true, output: config.projectName };
-		case "defaultAssignee":
-			return { ok: true, output: config.defaultAssignee?.join(", ") || "" };
-		case "defaultStatus":
-			return { ok: true, output: config.defaultStatus || "" };
-		case "statuses":
-			return { ok: true, output: config.statuses.join(", ") };
-		case "decisionStatuses":
-			return { ok: true, output: getDecisionStatusValues(config).join(", ") };
-		case "labels":
-			return { ok: true, output: config.labels.join(", ") };
-		case "priorities":
-			return {
-				ok: true,
-				output: getPriorityOptions(config)
-					.map((priority) => priority.label)
-					.join(", "),
-			};
-		case "types":
-			return { ok: true, output: getTaskTypeValues(config).join(", ") };
-		case "milestones":
-			return { ok: true, output: (options.milestoneIds ?? []).join(", ") };
-		case "definitionOfDone":
-			return { ok: true, output: config.definitionOfDone?.join(", ") || "" };
-		case "dateFormat":
-			return { ok: true, output: config.dateFormat };
-		case "maxColumnWidth":
-			return { ok: true, output: config.maxColumnWidth?.toString() || "" };
-		case "defaultPort":
-			return { ok: true, output: config.defaultPort?.toString() || "" };
-		case "autoOpenBrowser":
-			return { ok: true, output: config.autoOpenBrowser?.toString() || "" };
-		case "hideEmptyColumns":
-			return { ok: true, output: config.hideEmptyColumns?.toString() || "false" };
-		case "remoteOperations":
-			return { ok: true, output: config.remoteOperations?.toString() || "" };
-		case "autoCommit":
-			return { ok: true, output: config.autoCommit?.toString() || "" };
-		case "filesystemOnly":
-			return { ok: true, output: config.filesystemOnly?.toString() || "false" };
-		case "bypassGitHooks":
-			return { ok: true, output: config.bypassGitHooks?.toString() || "" };
-		case "zeroPaddedIds":
-			return { ok: true, output: config.zeroPaddedIds?.toString() || "(disabled)" };
-		case "autoAssignDocumentIds":
-			return { ok: true, output: String(config.autoAssignDocumentIds ?? false) };
-		case "checkActiveBranches":
-			return { ok: true, output: config.checkActiveBranches?.toString() || "true" };
-		case "activeBranchDays":
-			return { ok: true, output: String(config.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays) };
-		default:
-			return {
-				ok: false,
-				reason: "unknown",
-				errorLines: [`Unknown config key: ${key}`, CONFIG_AVAILABLE_KEYS],
-			};
-	}
+/** Only expose the settings printed by the CLI. Keep the order of the plain list. */
+export function configReadValues(config: BacklogConfig, milestoneIds: string[] = []) {
+	return {
+		projectName: config.projectName,
+		defaultEditor: config.defaultEditor || null,
+		defaultAssignee: config.defaultAssignee ?? [],
+		defaultStatus: config.defaultStatus || null,
+		statuses: config.statuses,
+		decisionStatuses: getDecisionStatusValues(config),
+		labels: config.labels,
+		priorities: getPriorityLabels(config),
+		types: getTaskTypeValues(config),
+		milestones: milestoneIds,
+		definitionOfDone: config.definitionOfDone ?? [],
+		dateFormat: config.dateFormat,
+		maxColumnWidth: config.maxColumnWidth ?? null,
+		autoOpenBrowser: config.autoOpenBrowser ?? null,
+		hideEmptyColumns: config.hideEmptyColumns ?? false,
+		defaultPort: config.defaultPort ?? null,
+		remoteOperations: config.remoteOperations ?? null,
+		autoCommit: config.autoCommit ?? null,
+		filesystemOnly: config.filesystemOnly ?? false,
+		bypassGitHooks: config.bypassGitHooks ?? null,
+		zeroPaddedIds: config.zeroPaddedIds ?? null,
+		taskPrefix: config.prefixes?.task || "task",
+		autoAssignDocumentIds: config.autoAssignDocumentIds ?? false,
+		checkActiveBranches: config.checkActiveBranches ?? true,
+		activeBranchDays: config.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays,
+	} satisfies Record<ConfigGetKey | "taskPrefix", string | string[] | number | boolean | null>;
 }
 
-export function formatConfigListLines(config: BacklogConfig, options: { milestoneIds?: string[] } = {}): string[] {
-	const priorities = getPriorityOptions(config)
-		.map((priority) => priority.label)
-		.join(", ");
-	const milestones = (options.milestoneIds ?? []).join(", ");
+export type ConfigReadValues = ReturnType<typeof configReadValues>;
 
-	return [
-		"Configuration:",
-		`  projectName: ${config.projectName}`,
-		`  defaultEditor: ${config.defaultEditor || "(not set)"}`,
-		`  defaultAssignee: [${(config.defaultAssignee ?? []).join(", ")}]`,
-		`  defaultStatus: ${config.defaultStatus || "(not set)"}`,
-		`  statuses: [${config.statuses.join(", ")}]`,
-		`  decisionStatuses: [${getDecisionStatusValues(config).join(", ")}]`,
-		`  labels: [${config.labels.join(", ")}]`,
-		`  priorities: [${priorities}]`,
-		`  types: [${getTaskTypeValues(config).join(", ")}]`,
-		`  milestones: [${milestones}]`,
-		`  definitionOfDone: [${(config.definitionOfDone ?? []).join(", ")}]`,
-		`  dateFormat: ${config.dateFormat}`,
-		`  maxColumnWidth: ${config.maxColumnWidth || "(not set)"}`,
-		`  autoOpenBrowser: ${config.autoOpenBrowser ?? "(not set)"}`,
-		`  hideEmptyColumns: ${config.hideEmptyColumns ?? "(not set)"}`,
-		`  defaultPort: ${config.defaultPort ?? "(not set)"}`,
-		`  remoteOperations: ${config.remoteOperations ?? "(not set)"}`,
-		`  autoCommit: ${config.autoCommit ?? "(not set)"}`,
-		`  filesystemOnly: ${config.filesystemOnly ?? "false"}`,
-		`  bypassGitHooks: ${config.bypassGitHooks ?? "(not set)"}`,
-		`  zeroPaddedIds: ${config.zeroPaddedIds ?? "(disabled)"}`,
-		`  taskPrefix: ${config.prefixes?.task || "task"} (read-only)`,
-		`  autoAssignDocumentIds: ${config.autoAssignDocumentIds ?? false}`,
-		`  checkActiveBranches: ${config.checkActiveBranches ?? "true"}`,
-		`  activeBranchDays: ${config.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays}`,
-	];
+export function formatConfigGetValue(values: ConfigReadValues, key: ConfigGetKey): string {
+	const value = values[key];
+	if (key === "zeroPaddedIds" && value === null) return "(disabled)";
+	return Array.isArray(value) ? value.join(", ") : String(value ?? "");
+}
+
+export function formatConfigListLines(config: BacklogConfig, milestoneIds: string[]): string[] {
+	const values = configReadValues(config, milestoneIds);
+	const display = {
+		...values,
+		maxColumnWidth: values.maxColumnWidth || null,
+		hideEmptyColumns: config.hideEmptyColumns,
+		zeroPaddedIds: values.zeroPaddedIds ?? "(disabled)",
+		taskPrefix: `${values.taskPrefix} (read-only)`,
+	};
+
+	const lines = ["Configuration:"];
+	for (const [key, value] of Object.entries(display)) {
+		const text = Array.isArray(value) ? `[${value.join(", ")}]` : (value ?? "(not set)");
+		lines.push(`  ${key}: ${text}`);
+	}
+	return lines;
 }
 
 function parseCliBoolean(value: string): boolean | null {

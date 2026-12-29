@@ -274,6 +274,10 @@ Each successful JSON response is one pretty-printed JSON document followed by a 
 | `search [query] --json` | `{ "schemaVersion": 3, "kind": "search", "results": [...] }` |
 | `statistics --json` | `{ "schemaVersion": 3, "kind": "statistics", ... }` |
 | `workspace list --json` | `{ "schemaVersion": 3, "kind": "workspace-list", "projects": [...] }` |
+| `config get <key> --json` | `{ "schemaVersion": 3, "kind": "config-value", "key": "...", "value": ... }` |
+| `config list --json` | `{ "schemaVersion": 3, "kind": "config-list", "config": {...} }` |
+
+`config get <key> --json` and `config list --json` preserve native JSON types (arrays, numbers, booleans, and `null` when unset) and expose only CLI-visible settings (omitting `browserHostname` and `onStatusChange`). For an unset `defaultEditor`, `config get defaultEditor --json` exits 0 with `"value": null`, while plain text continues to print `defaultEditor is not set` and exit 1.
 
 Milestone lists include `id`, `title`, and `dueDate` (`YYYY-MM-DD` or `null`). Current milestones also include `total`, `doneCount`, `progress`, and `isCompleted`. The last configured status counts as done. Progress is the percentage of tasks done, rounded to the nearest integer. A milestone with no tasks has zero progress. A milestone is complete only when it has at least one task and all its tasks are done.
 

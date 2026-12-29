@@ -1,4 +1,5 @@
 import { isAbsolute, join, relative } from "node:path";
+import type { ConfigGetKey, ConfigReadValues } from "../core/config-schema.ts";
 import type { ArchivedMilestoneRow, LinkedMilestoneRow, MilestoneRow } from "../core/milestone-progress.ts";
 import type { RankedTaskGroup, StatisticsSection, StatisticsSnapshot } from "../core/statistics.ts";
 import {
@@ -394,6 +395,14 @@ export function toWorkspaceEntryJson<ProjectEntry extends object>(
 	entry: ProjectEntry,
 ): WorkspaceProjectJson & ProjectEntry {
 	return { project: scope.subproject, treePath: scope.treePath, projectName: scope.projectName, ...entry };
+}
+
+export function configValueJson(key: ConfigGetKey, value: ConfigReadValues[ConfigGetKey]) {
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "config-value" as const, key, value };
+}
+
+export function configListJson(config: ConfigReadValues) {
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "config-list" as const, config };
 }
 
 /*

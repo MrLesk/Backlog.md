@@ -397,6 +397,61 @@ describe("Config commands", () => {
 		expect(portOutput.trim()).toBe("7001");
 	});
 
+	it("returns typed CLI settings for config get and list --json", async () => {
+		await core.createMilestone("Release 1");
+		const config = await core.filesystem.loadConfig();
+		if (!config) throw new Error("Expected the config");
+		await core.filesystem.saveConfig({
+			...config,
+			defaultEditor: undefined,
+			statuses: ["To Do", "Review, then ship", "Done"],
+			autoOpenBrowser: false,
+			activeBranchDays: 0,
+			zeroPaddedIds: undefined,
+			onStatusChange: "echo changed",
+		});
+
+		const result = await $`bun ${CLI_PATH} config get statuses --json`.cwd(TEST_DIR).json();
+		expect(result).toEqual({
+			schemaVersion: 3,
+			kind: "config-value",
+			key: "statuses",
+			value: ["To Do", "Review, then ship", "Done"],
+		});
+		const unsetEditorJson = await $`bun ${CLI_PATH} config get defaultEditor --json`.cwd(TEST_DIR).nothrow().quiet();
+		expect(unsetEditorJson.exitCode).toBe(0);
+		expect(unsetEditorJson.json()).toEqual({
+			schemaVersion: 3,
+			kind: "config-value",
+			key: "defaultEditor",
+			value: null,
+		});
+		const unsetEditorPlain = await $`bun ${CLI_PATH} config get defaultEditor`.cwd(TEST_DIR).nothrow().quiet();
+		expect(unsetEditorPlain.exitCode).toBe(1);
+		expect(unsetEditorPlain.stdout.toString().trim()).toBe("defaultEditor is not set");
+
+		const list = await $`bun ${CLI_PATH} config list --json`.cwd(TEST_DIR).json();
+		expect(list).toMatchObject({
+			schemaVersion: 3,
+			kind: "config-list",
+			config: {
+				defaultEditor: null,
+				statuses: result.value,
+				autoOpenBrowser: false,
+				activeBranchDays: 0,
+				zeroPaddedIds: null,
+				taskPrefix: "task",
+				milestones: ["m-0"],
+			},
+		});
+		expect(list.config).not.toHaveProperty("onStatusChange");
+
+		const plainList = await $`bun ${CLI_PATH} config list`.cwd(TEST_DIR).text();
+		expect(plainList).toContain("  defaultEditor: (not set)");
+		expect(plainList).toContain("  zeroPaddedIds: (disabled)");
+		expect(plainList).toContain("  taskPrefix: task (read-only)");
+	});
+
 	it("preserves a manually written hostname without advertising it in config output", async () => {
 		const path = core.filesystem.configFilePath;
 		await Bun.write(path, `${await Bun.file(path).text()}browser_hostname: "0.0.0.0"\n`);
@@ -404,6 +459,12 @@ describe("Config commands", () => {
 		core.filesystem.invalidateConfigCache();
 		expect((await core.filesystem.loadConfig())?.browserHostname).toBe("0.0.0.0");
 		expect(await $`bun ${CLI_PATH} config list`.cwd(TEST_DIR).text()).not.toContain("browserHostname");
+		const list = await $`bun ${CLI_PATH} config list --json`.cwd(TEST_DIR).json();
+		expect(list.config).not.toHaveProperty("browserHostname");
+		const get = await $`bun ${CLI_PATH} config get browserHostname --json`.cwd(TEST_DIR).nothrow().quiet();
+		expect(get.exitCode).toBe(1);
+		expect(get.stdout.toString()).toBe("");
+		expect(get.stderr.toString()).toContain("Unknown config key: browserHostname");
 	});
 
 	it("rejects malformed manually written hostnames and wrong YAML types", () => {
