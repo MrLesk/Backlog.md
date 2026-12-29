@@ -103,7 +103,14 @@ function restoreLineEndings(text: string, useCRLF: boolean): string {
 }
 
 const FENCE_OPENING_REGEX = /^(`{3,}|~{3,})(.*)$/;
+const SENTINEL_LINE_REGEX = /^<!-- (SECTION:[A-Z][A-Z0-9_]*|COMMENTS|COMMENT|AC|DOD):(BEGIN|END) -->[\t ]*$/;
 const SECTION_SENTINEL_LINE_REGEX = /^<!-- SECTION:[A-Z][A-Z0-9_]*:(BEGIN|END) -->$/;
+const ALL_KNOWN_SECTION_TITLES = new Set<string>([
+	...Array.from(KNOWN_SECTION_TITLES, (title) => title.toLowerCase()),
+	DEFINITION_OF_DONE_TITLE.toLowerCase(),
+	COMMENTS_TITLE.toLowerCase(),
+	"questions & answers",
+]);
 const LIST_ITEM_MARKER_REGEX = /^( *)([-+*]|\d{1,9}[.)])(?:[\t ]+|$)/;
 const HTML_BLOCK_TAG_NAMES =
 	"address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
@@ -265,34 +272,22 @@ function getEndMarker(key: MarkedSectionKey): string {
 	return `<!-- SECTION:${getConfig(key).markerId}:END -->`;
 }
 
-function buildSectionBlock(key: StructuredSectionKey, body: string, legacy = false): string {
+function buildSectionBlock(key: StructuredSectionKey, body: string): string {
 	const { title } = getConfig(key);
 	const begin = getBeginMarker(key);
 	const end = getEndMarker(key);
 	const normalized = collapseBlankLines(body.replace(/\r\n/g, "\n").replace(/\s+$/g, ""));
 	const content = normalized ? `${normalized}\n` : "";
-	if (legacy) return `## ${title}\n\n${normalized}`;
 	return `## ${title}\n\n${begin}\n${content}${end}`;
-}
-
-function structuredSectionLookahead(currentTitle: string): string {
-	const otherTitles = Array.from(KNOWN_SECTION_TITLES).filter(
-		(title) => title.toLowerCase() !== currentTitle.toLowerCase(),
-	);
-	if (otherTitles.length === 0) return "(?=\\n*$)";
-	const pattern = otherTitles.map((title) => escapeForRegex(title)).join("|");
-	return `(?=\\n+## (?:${pattern})(?:\\s|$)|\\n*$)`;
-}
-
-function sectionHeaderRegex(key: StructuredSectionKey): RegExp {
-	const { title } = getConfig(key);
-	return new RegExp(`(?:^|\\n)## ${escapeForRegex(title)}\\s*\\n([\\s\\S]*?)${structuredSectionLookahead(title)}`, "i");
 }
 
 function commentSections(content: string): RegExpExecArray[] {
 	if (!COMMENTS_BEGIN_PATTERN.test(content)) return [];
 	const questions = findTaskQuestionSection(content) ?? null;
-	const protectedRanges: TextRange[] = getStructuredSectionRanges(content, questions);
+	const protectedRanges: TextRange[] = [
+		...getStructuredSectionRanges(content),
+		...findTopLevelCodeFenceRanges(content),
+	];
 	if (questions) protectedRanges.push(questions);
 
 	const header = escapeForRegex(COMMENTS_SECTION_HEADER);
@@ -301,24 +296,13 @@ function commentSections(content: string): RegExpExecArray[] {
 	const pattern = new RegExp(`(\\n|^)${header}\\s*\\n${begin}\\s*\\n([\\s\\S]*?)${end}`, "gi");
 	const sections: RegExpExecArray[] = [];
 	for (let match = pattern.exec(content); match; match = pattern.exec(content)) {
-		const start = match.index;
-		const owner = protectedRanges.find((range) => start >= range.start && start < range.end);
+		const headingStart = match.index + (match[1]?.length ?? 0);
+		const owner = protectedRanges.find((range) => headingStart >= range.start && headingStart < range.end);
 		// An example opening can consume the real closing marker. Resume at the end of its owner.
 		if (owner) pattern.lastIndex = owner.end;
 		else sections.push(match);
 	}
 	return sections;
-}
-
-function commentsLegacyRegex(flags: string): RegExp {
-	return new RegExp(
-		`(\\n|^)${escapeForRegex(COMMENTS_SECTION_HEADER)}\\s*\\n(?!${escapeForRegex(COMMENTS_BEGIN_MARKER)})([\\s\\S]*?)(?=\\n+##\\s+|\\n*$)`,
-		flags,
-	);
-}
-
-function legacySectionRegex(title: string, flags: string): RegExp {
-	return new RegExp(`(\\n|^)## ${escapeForRegex(title)}\\s*\\n([\\s\\S]*?)${structuredSectionLookahead(title)}`, flags);
 }
 
 type SentinelKind = "BEGIN" | "END";
@@ -347,13 +331,109 @@ interface ChecklistSentinelResolution {
 	targetIssue?: "unexpected-end" | "repeated-begin" | "unclosed-begin";
 }
 
+function hasMatchingSentinelEnd(lines: string[], beginIndex: number, family: string): boolean {
+	let depth = 1;
+	for (let index = beginIndex + 1; index < lines.length; index += 1) {
+		const raw = lines[index] ?? "";
+		const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+		const match = SENTINEL_LINE_REGEX.exec(line);
+		if (!match || match[1] !== family) continue;
+		depth += match[2] === "BEGIN" ? 1 : -1;
+		if (depth === 0) return true;
+	}
+	return false;
+}
+
+/**
+ * Finds fenced code blocks outside balanced marked sections. Tracking stops at
+ * the matching END marker of an active marked section so an unterminated fence
+ * inside one section cannot leak into later sections.
+ */
+function findTopLevelCodeFenceRanges(content: string): TextRange[] {
+	const rawLines = content.split("\n");
+	const ranges: TextRange[] = [];
+	let fence: FenceSpec | undefined;
+	let fenceStart: number | undefined;
+	let htmlBlock: HtmlBlockState | undefined;
+	let activeSection: { family: string; depth: number } | undefined;
+	const containerColumns: number[] = [];
+	let offset = 0;
+
+	for (let index = 0; index < rawLines.length; index += 1) {
+		const raw = rawLines[index] ?? "";
+		const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+		const lineStart = offset;
+		const lineEnd = lineStart + line.length;
+		offset += raw.length + 1;
+
+		if (activeSection) {
+			const sentinel = SENTINEL_LINE_REGEX.exec(line);
+			if (sentinel && sentinel[1] === activeSection.family) {
+				activeSection.depth += sentinel[2] === "BEGIN" ? 1 : -1;
+				if (activeSection.depth === 0) activeSection = undefined;
+			}
+			continue;
+		}
+		if (fence) {
+			if (closesFence(line, fence, containerColumns)) {
+				ranges.push({ start: fenceStart ?? lineStart, end: lineEnd });
+				fence = undefined;
+				fenceStart = undefined;
+			}
+			continue;
+		}
+		const sentinel = SENTINEL_LINE_REGEX.exec(line);
+		if (sentinel) {
+			htmlBlock = undefined;
+			containerColumns.length = 0;
+			if (sentinel[2] === "BEGIN" && hasMatchingSentinelEnd(rawLines, index, String(sentinel[1]))) {
+				activeSection = { family: String(sentinel[1]), depth: 1 };
+			}
+			continue;
+		}
+		if (line === "") {
+			if (htmlBlock?.endsOnBlankLine) htmlBlock = undefined;
+			continue;
+		}
+		if (htmlBlock) {
+			if (htmlBlock.endRegex?.test(line)) htmlBlock = undefined;
+			continue;
+		}
+		updateListContainers(line, containerColumns);
+		const opened = matchFenceOpener(line, containerColumns);
+		if (opened) {
+			fence = opened;
+			fenceStart = lineStart;
+			continue;
+		}
+		htmlBlock = matchHtmlBlockStart(line, containerColumns);
+	}
+	if (fence !== undefined && fenceStart !== undefined) {
+		ranges.push({ start: fenceStart, end: content.length });
+	}
+	return ranges;
+}
+
+function maskRanges(content: string, ranges: TextRange[]): string {
+	if (ranges.length === 0) return content;
+	const parts: string[] = [];
+	let offset = 0;
+	for (const range of mergeRanges(ranges)) {
+		parts.push(content.slice(offset, range.start), content.slice(range.start, range.end).replace(/[^\r\n]/g, " "));
+		offset = range.end;
+	}
+	return parts.join("") + content.slice(offset);
+}
+
 function tokenizeKnownSentinels(content: string): SentinelToken[] {
-	// Anchored to whole lines: content that merely mentions a marker inline must
-	// never count as a structural sentinel (GitHub issue #932).
+	// Anchored to whole lines outside top-level fences: content that merely
+	// mentions a marker inline or inside a code example never acts as a sentinel.
+	const fenceRanges = findTopLevelCodeFenceRanges(content);
 	const markerRegex = /^<!-- (SECTION:[A-Z][A-Z0-9_]*|COMMENTS|COMMENT|AC|DOD):(BEGIN|END) -->[\t ]*$/gm;
 	const tokens: SentinelToken[] = [];
 	for (const match of content.matchAll(markerRegex)) {
 		const start = match.index ?? 0;
+		if (isIndexWithinRanges(start, fenceRanges)) continue;
 		tokens.push({
 			family: String(match[1]),
 			kind: match[2] as SentinelKind,
@@ -404,13 +484,7 @@ function resolveKnownSentinelRanges(tokens: SentinelToken[]): TextRange[] {
  * so the caller can splice the original source. Even an unfinished fence ends at its section marker. */
 function maskOtherManagedSections(content: string, family: string): string {
 	const tokens = tokenizeKnownSentinels(content).filter((token) => token.family !== family);
-	const parts: string[] = [];
-	let offset = 0;
-	for (const range of resolveKnownSentinelRanges(tokens)) {
-		parts.push(content.slice(offset, range.start), content.slice(range.start, range.end).replace(/[^\r\n]/g, " "));
-		offset = range.end;
-	}
-	return parts.join("") + content.slice(offset);
+	return maskRanges(content, resolveKnownSentinelRanges(tokens));
 }
 
 function resolveChecklistSentinels(
@@ -471,41 +545,25 @@ function findSectionEndIndex(content: string, title: string): number | undefined
 	if (normalizedTitle.toLowerCase() === DEFINITION_OF_DONE_TITLE.toLowerCase()) {
 		return findChecklistSectionRanges(content, DEFINITION_OF_DONE_DEFINITION)[0]?.end;
 	}
-	const sentinelRanges = resolveKnownSentinelRanges(tokenizeKnownSentinels(content));
 	if (normalizedTitle.toLowerCase() === COMMENTS_TITLE.toLowerCase()) {
 		const sentinelMatch = commentSections(content)[0];
-		if (sentinelMatch) {
-			return sentinelMatch.index + sentinelMatch[0].length;
-		}
-	} else {
-		const block = findSentinelBlockForTitle(content, normalizedTitle, sentinelRanges);
-		if (block) {
-			return block.end;
-		}
+		return sentinelMatch ? sentinelMatch.index + sentinelMatch[0].length : undefined;
 	}
-
-	const legacyRegex =
-		normalizedTitle.toLowerCase() === COMMENTS_TITLE.toLowerCase()
-			? commentsLegacyRegex("i")
-			: legacySectionRegex(normalizedTitle, "i");
-	const legacyMatch = findMatchOutsideRanges(legacyRegex, content, sentinelRanges);
-	if (legacyMatch) {
-		return legacyMatch.index + legacyMatch[0].length;
-	}
-	return undefined;
+	return findSentinelBlockForTitle(content, normalizedTitle)?.end;
 }
 
-function findSentinelBlockForTitle(
-	content: string,
-	normalizedTitle: string,
-	maskedRanges: TextRange[],
-): SentinelBlock | undefined {
+function findOtherFamilySentinelRanges(content: string, family: string): TextRange[] {
+	return resolveKnownSentinelRanges(tokenizeKnownSentinels(content).filter((token) => token.family !== family));
+}
+
+function findSentinelBlockForTitle(content: string, normalizedTitle: string): SentinelBlock | undefined {
 	const keyEntry = Object.entries(SECTION_CONFIG).find(
 		([, config]) => config.title.toLowerCase() === normalizedTitle.toLowerCase(),
 	);
 	if (!keyEntry) return undefined;
 	const key = keyEntry[0] as StructuredSectionKey;
-	return findSentinelBlocks(content, key).find((candidate) => !isIndexWithinRanges(candidate.start, maskedRanges));
+	const otherRanges = findOtherFamilySentinelRanges(content, `SECTION:${getConfig(key).markerId}`);
+	return findSentinelBlocks(content, key).find((candidate) => !isIndexWithinRanges(candidate.start, otherRanges));
 }
 
 function findSectionStartIndex(content: string, title: string): number | undefined {
@@ -516,25 +574,10 @@ function findSectionStartIndex(content: string, title: string): number | undefin
 	if (normalizedTitle.toLowerCase() === DEFINITION_OF_DONE_TITLE.toLowerCase()) {
 		return findChecklistSectionRanges(content, DEFINITION_OF_DONE_DEFINITION)[0]?.start;
 	}
-	const sentinelRanges = resolveKnownSentinelRanges(tokenizeKnownSentinels(content));
 	if (normalizedTitle.toLowerCase() === COMMENTS_TITLE.toLowerCase()) {
-		const sentinelMatch = commentSections(content)[0];
-		if (sentinelMatch) {
-			return sentinelMatch.index;
-		}
-	} else {
-		const block = findSentinelBlockForTitle(content, normalizedTitle, sentinelRanges);
-		if (block) {
-			return block.start;
-		}
+		return commentSections(content)[0]?.index;
 	}
-
-	const legacyRegex =
-		normalizedTitle.toLowerCase() === COMMENTS_TITLE.toLowerCase()
-			? commentsLegacyRegex("i")
-			: legacySectionRegex(normalizedTitle, "i");
-	const legacyMatch = findMatchOutsideRanges(legacyRegex, content, sentinelRanges);
-	return legacyMatch?.index;
+	return findSentinelBlockForTitle(content, normalizedTitle)?.start;
 }
 
 interface SentinelBlock {
@@ -592,15 +635,19 @@ function findSentinelBlocks(content: string, key: MarkedSectionKey): SentinelBlo
 	const heading = `## ${getConfig(key).title}`.toLowerCase();
 	const begin = getBeginMarker(key);
 	const end = getEndMarker(key);
-	const lines = content.split("\n");
+	const fenceRanges = findTopLevelCodeFenceRanges(content);
+	const lines = content.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+	const rawLengths = content.split("\n").map((line) => line.length);
 	let offset = 0;
-	const offsets = lines.map((line) => {
+	const offsets = rawLengths.map((length) => {
 		const start = offset;
-		offset += line.length + 1;
+		offset += length + 1;
 		return start;
 	});
 	const blocks: SentinelBlock[] = [];
 	for (let index = 0; index < lines.length; index += 1) {
+		const start = offsets[index] ?? 0;
+		if (isIndexWithinRanges(start, fenceRanges)) continue;
 		if ((lines[index] ?? "").trimEnd().toLowerCase() !== heading) continue;
 		let beginIndex = index + 1;
 		while (beginIndex < lines.length && (lines[beginIndex] ?? "").trim() === "") beginIndex += 1;
@@ -617,11 +664,13 @@ function findSentinelBlocks(content: string, key: MarkedSectionKey): SentinelBlo
 			endIndex += 1;
 		}
 		if (depth !== 0) continue;
+		const beginOffset = offsets[beginIndex] ?? 0;
+		const endOffset = offsets[endIndex] ?? content.length;
 		blocks.push({
-			start: offsets[index] ?? 0,
-			bodyStart: Math.min((offsets[beginIndex] ?? 0) + (lines[beginIndex] ?? "").length + 1, content.length),
-			bodyEnd: offsets[endIndex] ?? content.length,
-			end: (offsets[endIndex] ?? 0) + (lines[endIndex] ?? "").length,
+			start,
+			bodyStart: Math.min(beginOffset + (rawLengths[beginIndex] ?? 0) + 1, content.length),
+			bodyEnd: endOffset,
+			end: endOffset + (rawLengths[endIndex] ?? 0),
 		});
 		index = endIndex;
 	}
@@ -653,7 +702,6 @@ interface SectionRange {
 	key: StructuredSectionKey;
 	start: number;
 	end: number;
-	kind: "sentinel" | "legacy";
 }
 
 interface ChecklistSectionRange {
@@ -661,8 +709,6 @@ interface ChecklistSectionRange {
 	end: number;
 	body: string;
 	maskedRanges: TextRange[];
-	marked: boolean;
-	hasChecklistItems: boolean;
 }
 
 function rangesOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
@@ -673,54 +719,13 @@ function isIndexWithinRanges(index: number, ranges: Array<{ start: number; end: 
 	return ranges.some((range) => index >= range.start && index < range.end);
 }
 
-/** Legacy headings can consume text up to the next owned section. Keep the actual Q&A
- * block outside their input, while fenced examples and their following paragraphs stay together. */
-function* legacyMatches(
-	regex: RegExp,
-	content: string,
-	questions: SentinelBlock | null = findTaskQuestionSection(content) ?? null,
-): Generator<RegExpExecArray> {
-	const global = regex.global ? regex : new RegExp(regex.source, `${regex.flags}g`);
-	if (!questions) {
-		yield* content.matchAll(global);
-		return;
-	}
-	yield* content.slice(0, questions.start).matchAll(global);
-	for (const match of content.slice(questions.end).matchAll(global)) {
-		match.index += questions.end;
-		yield match;
-	}
-}
-
-function findMatchOutsideRanges(
-	regex: RegExp,
-	content: string,
-	ranges: Array<{ start: number; end: number }>,
-	questions: SentinelBlock | null = findTaskQuestionSection(content) ?? null,
-): RegExpExecArray | undefined {
-	for (const match of legacyMatches(regex, content, questions)) {
-		const index = match.index ?? 0;
-		if (!isIndexWithinRanges(index, ranges)) return match;
-	}
-	return undefined;
-}
-
-function getStructuredSectionRanges(
-	content: string,
-	questions: SentinelBlock | null = findTaskQuestionSection(content) ?? null,
-): SectionRange[] {
+function getStructuredSectionRanges(content: string): SectionRange[] {
 	const ranges: SectionRange[] = [];
 	for (const key of SECTION_INSERTION_ORDER) {
+		const otherRanges = findOtherFamilySentinelRanges(content, `SECTION:${getConfig(key).markerId}`);
 		for (const block of findSentinelBlocks(content, key)) {
-			ranges.push({ key, start: block.start, end: block.end, kind: "sentinel" });
-		}
-
-		const legacyRegex = legacySectionRegex(getConfig(key).title, "gi");
-		for (const match of legacyMatches(legacyRegex, content, questions)) {
-			const index = match.index ?? 0;
-			const end = index + match[0].length;
-			if (ranges.some((range) => rangesOverlap(range.start, range.end, index, end))) continue;
-			ranges.push({ key, start: index, end, kind: "legacy" });
+			if (isIndexWithinRanges(block.start, otherRanges)) continue;
+			ranges.push({ key, start: block.start, end: block.end });
 		}
 	}
 	return ranges;
@@ -752,21 +757,6 @@ function findChecklistHeaderStart(
 	return match.index + match[0].indexOf(match[1]);
 }
 
-function findTopLevelHeadings(content: string, sentinelRanges: TextRange[]) {
-	const headings: Array<{ start: number; bodyStart: number; title: string }> = [];
-	for (const match of content.matchAll(/^##[\t ]+(.+?)[\t ]*$/gm)) {
-		const start = match.index ?? 0;
-		if (isIndexWithinRanges(start, sentinelRanges)) continue;
-		const lineEnd = start + match[0].length;
-		headings.push({
-			start,
-			bodyStart: content[lineEnd] === "\n" ? lineEnd + 1 : lineEnd,
-			title: String(match[1] ?? "").trim(),
-		});
-	}
-	return headings;
-}
-
 function rangesRelativeToBody(ranges: TextRange[], bodyStart: number, bodyEnd: number): TextRange[] {
 	return ranges
 		.filter((range) => rangesOverlap(range.start, range.end, bodyStart, bodyEnd))
@@ -780,7 +770,6 @@ function findChecklistSectionRanges(
 	content: string,
 	definition: ChecklistSectionDefinition,
 	resolution = resolveChecklistSentinels(content, definition),
-	includeLegacyWithMarked = false,
 ): ChecklistSectionRange[] {
 	if (resolution.targetState === "ambiguous") return [];
 	const ranges: ChecklistSectionRange[] = [];
@@ -794,58 +783,20 @@ function findChecklistSectionRanges(
 		const bodyEnd = pair.endToken.start;
 		const body = content.slice(bodyStart, bodyEnd);
 		const maskedRanges = rangesRelativeToBody(resolution.foreignRanges, bodyStart, bodyEnd);
-		ranges.push({
-			start,
-			end: pair.end,
-			body,
-			maskedRanges,
-			marked: true,
-			hasChecklistItems: parseChecklistBody(body, true, maskedRanges).length > 0,
-		});
-	}
-
-	// Balanced markers with no attached section header (e.g. a stray pair in prose)
-	// must not hide legacy sections, or reads would miss criteria that writes still strip.
-	if (ranges.length > 0 && !includeLegacyWithMarked) {
-		return ranges.sort((left, right) => left.start - right.start);
-	}
-
-	const headings = findTopLevelHeadings(content, resolution.foreignRanges);
-	for (let index = 0; index < headings.length; index += 1) {
-		const heading = headings[index];
-		if (!heading || heading.title.toLowerCase() !== definition.title.toLowerCase()) continue;
-		const end = headings[index + 1]?.start ?? content.length;
-		if (ranges.some((range) => rangesOverlap(range.start, range.end, heading.start, end))) continue;
-		const body = content.slice(heading.bodyStart, end);
-		const maskedRanges = rangesRelativeToBody(resolution.foreignRanges, heading.bodyStart, end);
-		const hasChecklistItems = parseChecklistBody(body, false, maskedRanges).length > 0;
-		ranges.push({ start: heading.start, end, body, maskedRanges, marked: false, hasChecklistItems });
+		ranges.push({ start, end: pair.end, body, maskedRanges });
 	}
 
 	return ranges.sort((left, right) => left.start - right.start);
 }
 
-function stripSectionInstances(
-	content: string,
-	key: StructuredSectionKey,
-	nextBody: string,
-): { content: string; preserveLegacy: boolean } {
+function stripSectionInstances(content: string, key: StructuredSectionKey): string {
 	let stripped = content;
-	let preserveLegacy = false;
+	const otherRanges = findOtherFamilySentinelRanges(content, `SECTION:${getConfig(key).markerId}`);
 	for (const block of findSentinelBlocks(content, key).sort((left, right) => right.start - left.start)) {
+		if (isIndexWithinRanges(block.start, otherRanges)) continue;
 		stripped = `${stripped.slice(0, block.start)}${stripped.slice(block.end)}`;
 	}
-
-	const legacyRegex = legacySectionRegex(getConfig(key).title, "gi");
-	const protectedRanges = resolveKnownSentinelRanges(tokenizeKnownSentinels(stripped));
-	for (const match of Array.from(legacyMatches(legacyRegex, stripped)).reverse()) {
-		if (!isIndexWithinRanges(match.index + (match[1]?.length ?? 0), protectedRanges)) {
-			preserveLegacy = mustKeepLegacySection(key, match[2] ?? "", nextBody) || preserveLegacy;
-		}
-		stripped = `${stripped.slice(0, match.index)}\n${stripped.slice(match.index + match[0].length)}`;
-	}
-
-	return { content: collapseBlankLines(stripped).trimEnd(), preserveLegacy };
+	return collapseBlankLines(stripped).trimEnd();
 }
 
 function insertAfterSection(content: string, title: string, block: string): { inserted: boolean; content: string } {
@@ -899,36 +850,12 @@ export interface StructuredSectionValues {
 
 interface SectionValues extends StructuredSectionValues {}
 
-function mustKeepLegacySection(key: StructuredSectionKey, body: string, nextBody: string): boolean {
-	// CommonMark excludes these raw-text names from complete-tag HTML blocks.
-	// The parser accepts their self-closing forms, so mask the opening delimiter
-	// without changing offsets, lines, or any enclosing code/HTML block.
-	const markdown = body.replace(/^ {0,3}<(?:pre|script|style|textarea)\/>[\t ]*$/gim, (line) =>
-		line.replaceAll("<", "x"),
-	);
-	const heading = fromMarkdown(markdown).children.find((node) => node.type === "heading" && node.depth === 2);
-	if (!heading) return false;
-	// Retaining the body is safe, but must not turn an uncertain legacy boundary
-	// into generated markers that would authorize a later destructive edit.
-	if (collapseBlankLines(nextBody).startsWith(collapseBlankLines(body.trim()))) return true;
-	const headingText = body.slice(heading.position?.start.offset, heading.position?.end.offset).split("\n")[0];
-	const { title } = getConfig(key);
-	throw new Error(
-		`Cannot replace ${title} without section markers: "${headingText?.trimEnd()}" may be a separate section. ` +
-			`Ask the user to put ${getBeginMarker(key)} after "## ${title}" and ` +
-			`${getEndMarker(key)} after the intended body in the Markdown file, then retry.`,
-	);
-}
-
 export function updateStructuredSections(content: string, sections: SectionValues): string {
 	const { text: src, useCRLF } = normalizeToLF(content);
 
 	let working = src;
-	const legacySections = new Set<StructuredSectionKey>();
 	for (const key of SECTION_INSERTION_ORDER) {
-		const result = stripSectionInstances(working, key, (sections[key] ?? "").replace(/\r\n/g, "\n").trim());
-		working = result.content;
-		if (result.preserveLegacy) legacySections.add(key);
+		working = stripSectionInstances(working, key);
 	}
 	working = working.trim();
 
@@ -940,7 +867,7 @@ export function updateStructuredSections(content: string, sections: SectionValue
 	let tail = working;
 
 	if (plan) {
-		const planBlock = buildSectionBlock("implementationPlan", plan, legacySections.has("implementationPlan"));
+		const planBlock = buildSectionBlock("implementationPlan", plan);
 		let res = insertAfterSection(tail, DEFINITION_OF_DONE_TITLE, planBlock);
 		if (!res.inserted) {
 			res = insertAfterSection(tail, ACCEPTANCE_CRITERIA_TITLE, planBlock);
@@ -956,7 +883,7 @@ export function updateStructuredSections(content: string, sections: SectionValue
 	}
 
 	if (notes) {
-		const notesBlock = buildSectionBlock("implementationNotes", notes, legacySections.has("implementationNotes"));
+		const notesBlock = buildSectionBlock("implementationNotes", notes);
 		let res = insertAfterSection(tail, getConfig("implementationPlan").title, notesBlock);
 		if (!res.inserted) {
 			res = insertAfterSection(tail, DEFINITION_OF_DONE_TITLE, notesBlock);
@@ -978,7 +905,7 @@ export function updateStructuredSections(content: string, sections: SectionValue
 	}
 
 	if (finalSummary) {
-		const finalBlock = buildSectionBlock("finalSummary", finalSummary, legacySections.has("finalSummary"));
+		const finalBlock = buildSectionBlock("finalSummary", finalSummary);
 		let res = insertAfterSection(tail, COMMENTS_TITLE, finalBlock);
 		if (!res.inserted) {
 			res = insertAfterSection(tail, getConfig("implementationNotes").title, finalBlock);
@@ -1001,7 +928,7 @@ export function updateStructuredSections(content: string, sections: SectionValue
 
 	let output = tail;
 	if (description) {
-		const descriptionBlock = buildSectionBlock("description", description, legacySections.has("description"));
+		const descriptionBlock = buildSectionBlock("description", description);
 		output = insertAtStart(tail, descriptionBlock);
 	}
 
@@ -1014,15 +941,11 @@ export function getStructuredSections(
 	keys: readonly StructuredSectionKey[] = SECTION_INSERTION_ORDER,
 ): StructuredSectionValues {
 	const source = content.replace(/\r\n/g, "\n");
-	const questions = findTaskQuestionSection(source) ?? null;
-	const ranges = getStructuredSectionRanges(source, questions);
 	const values: StructuredSectionValues = {};
 	for (const key of keys) {
-		const others = ranges.filter((range) => range.key !== key);
+		const others = findOtherFamilySentinelRanges(source, `SECTION:${getConfig(key).markerId}`);
 		const block = findSentinelBlocks(source, key).find((candidate) => !isIndexWithinRanges(candidate.start, others));
-		const body = block
-			? source.slice(block.bodyStart, block.bodyEnd)
-			: findMatchOutsideRanges(sectionHeaderRegex(key), source, others, questions)?.[1];
+		const body = block ? source.slice(block.bodyStart, block.bodyEnd) : undefined;
 		values[key] = body?.trim() || undefined;
 	}
 	return values;
@@ -1032,10 +955,8 @@ function parseChecklist(content: string, definition: ChecklistSectionDefinition)
 	const src = content.replace(/\r\n/g, "\n");
 	const resolution = resolveChecklistSentinels(src, definition);
 	if (resolution.targetState === "ambiguous") return [];
-	const ranges = findChecklistSectionRanges(src, definition, resolution);
-	const range = ranges.find((candidate) => candidate.marked) ?? ranges.find((candidate) => !candidate.marked);
+	const range = findChecklistSectionRanges(src, definition, resolution)[0];
 	if (!range) return [];
-	if (!range.marked) return parseChecklistBody(range.body, false, range.maskedRanges);
 
 	const criteria: AcceptanceCriterion[] = [];
 	for (const match of range.body.matchAll(/^- \[([ x])\] #(\d+) (.+)$/gm)) {
@@ -1133,8 +1054,7 @@ function updateChecklistContent(
 	const { text: src, useCRLF } = normalizeToLF(content);
 	const resolution = resolveChecklistSentinels(src, definition);
 	assertUnambiguousChecklistSentinels(resolution, definition);
-	const existingRanges = findChecklistSectionRanges(src, definition, resolution, true);
-	const mutableRanges = existingRanges.filter((range) => range.marked || range.hasChecklistItems);
+	const mutableRanges = findChecklistSectionRanges(src, definition, resolution);
 	if (criteria.length === 0 && mutableRanges.length === 0) {
 		return content;
 	}
@@ -1189,18 +1109,46 @@ function updateChecklistContent(
 }
 
 function parseAllChecklistItems(content: string, definition: ChecklistSectionDefinition): AcceptanceCriterion[] {
-	const marked: AcceptanceCriterion[] = [];
-	const legacy: AcceptanceCriterion[] = [];
+	const items: AcceptanceCriterion[] = [];
 	const src = content.replace(/\r\n/g, "\n");
 	const resolution = resolveChecklistSentinels(src, definition);
 	if (resolution.targetState === "ambiguous") return [];
 	for (const range of findChecklistSectionRanges(src, definition, resolution)) {
-		const target = range.marked ? marked : legacy;
-		for (const item of parseChecklistBody(range.body, range.marked, range.maskedRanges)) {
-			target.push({ ...item, index: target.length + 1 });
+		for (const item of parseChecklistBody(range.body, true, range.maskedRanges)) {
+			items.push({ ...item, index: items.length + 1 });
 		}
 	}
-	return marked.length > 0 ? marked : legacy;
+	return items;
+}
+
+function findInvalidChecklistMarkInBody(body: string, definition: ChecklistSectionDefinition): string | undefined {
+	let fence: FenceSpec | undefined;
+	let htmlBlock: HtmlBlockState | undefined;
+	const containerColumns: number[] = [];
+
+	for (const line of body.split("\n")) {
+		if (fence) {
+			if (closesFence(line, fence, containerColumns)) fence = undefined;
+			continue;
+		}
+		if (htmlBlock) {
+			if (htmlBlock.endRegex?.test(line) || (htmlBlock.endsOnBlankLine && line.trim() === "")) {
+				htmlBlock = undefined;
+			}
+			continue;
+		}
+		updateListContainers(line, containerColumns);
+		fence = matchFenceOpener(line, containerColumns);
+		if (fence) continue;
+		htmlBlock = matchHtmlBlockStart(line, containerColumns);
+		if (htmlBlock) continue;
+
+		const match = /^- \[([^\]\r\n])\] (.+)$/.exec(line);
+		if (match && match[1] !== " " && match[1] !== "x") {
+			return `Invalid ${definition.title} checkbox mark in row "${line}". Use [ ] or [x].`;
+		}
+	}
+	return undefined;
 }
 
 export function assertValidChecklistMarks(content: string, family: "AC" | "DOD"): void {
@@ -1241,12 +1189,294 @@ export function assertValidChecklistMarks(content: string, family: "AC" | "DOD")
 	}
 }
 
-function migrateChecklistToStableFormat(content: string, definition: ChecklistSectionDefinition): string {
-	const { text: src } = normalizeToLF(content);
-	const resolution = resolveChecklistSentinels(src, definition);
-	if (resolution.targetState !== "none") return content;
-	const criteria = parseAllChecklistItems(src, definition);
-	return criteria.length > 0 ? updateChecklistContent(content, criteria, definition) : content;
+export type UnmarkedSectionKey = StructuredSectionKey | "acceptanceCriteria" | "definitionOfDone";
+
+export interface UnmarkedSectionFinding {
+	key: UnmarkedSectionKey;
+	title: string;
+	line: number;
+	repairable: boolean;
+	reason?: string;
+}
+
+export interface UnmarkedSectionPlan {
+	findings: UnmarkedSectionFinding[];
+	repairableCount: number;
+	blockedCount: number;
+	rewrittenBody?: string;
+}
+
+const MIGRATABLE_SECTION_DEFS: Record<
+	string,
+	| { kind: "structured"; key: StructuredSectionKey; title: string }
+	| {
+			kind: "checklist";
+			key: "acceptanceCriteria" | "definitionOfDone";
+			title: string;
+			definition: ChecklistSectionDefinition;
+	  }
+> = {
+	description: { kind: "structured", key: "description", title: SECTION_CONFIG.description.title },
+	"implementation plan": {
+		kind: "structured",
+		key: "implementationPlan",
+		title: SECTION_CONFIG.implementationPlan.title,
+	},
+	"implementation notes": {
+		kind: "structured",
+		key: "implementationNotes",
+		title: SECTION_CONFIG.implementationNotes.title,
+	},
+	"final summary": { kind: "structured", key: "finalSummary", title: SECTION_CONFIG.finalSummary.title },
+	"acceptance criteria": {
+		kind: "checklist",
+		key: "acceptanceCriteria",
+		title: ACCEPTANCE_CRITERIA_TITLE,
+		definition: ACCEPTANCE_CRITERIA_DEFINITION,
+	},
+	"definition of done": {
+		kind: "checklist",
+		key: "definitionOfDone",
+		title: DEFINITION_OF_DONE_TITLE,
+		definition: DEFINITION_OF_DONE_DEFINITION,
+	},
+};
+
+function collectMarkedBlockSpans(src: string): Array<{ key: string; start: number; end: number }> {
+	const blocks: Array<{ key: string; start: number; end: number }> = [];
+	for (const key of SECTION_INSERTION_ORDER) {
+		const others = findOtherFamilySentinelRanges(src, `SECTION:${getConfig(key).markerId}`);
+		for (const block of findSentinelBlocks(src, key)) {
+			if (!isIndexWithinRanges(block.start, others)) blocks.push({ key, start: block.start, end: block.end });
+		}
+	}
+	for (const range of findChecklistSectionRanges(src, ACCEPTANCE_CRITERIA_DEFINITION)) {
+		blocks.push({ key: "acceptanceCriteria", start: range.start, end: range.end });
+	}
+	for (const range of findChecklistSectionRanges(src, DEFINITION_OF_DONE_DEFINITION)) {
+		blocks.push({ key: "definitionOfDone", start: range.start, end: range.end });
+	}
+	for (const match of commentSections(src)) {
+		const start = match.index + (match[1]?.length ?? 0);
+		blocks.push({ key: "comments", start, end: match.index + match[0].length });
+	}
+	try {
+		const questions = findTaskQuestionSection(src);
+		if (questions) blocks.push({ key: "questions", start: questions.start, end: questions.end });
+	} catch {
+		// Malformed question markers are reported separately by task parsing.
+	}
+	return blocks;
+}
+
+function scanTopLevelH2Headings(
+	src: string,
+	markedBlocks: Array<{ key: string; start: number; end: number }>,
+): Array<{ start: number; end: number; title: string }> {
+	const headings: Array<{ start: number; end: number; title: string }> = [];
+	let offset = 0;
+	while (offset < src.length) {
+		// Mask self-closing raw-text HTML tags without shifting offsets so CommonMark matches task rules.
+		const slice = src
+			.slice(offset)
+			.replace(/^ {0,3}<(?:pre|script|style|textarea)\/>[\t ]*$/gim, (line) => line.replaceAll("<", "x"));
+		const heading = fromMarkdown(slice).children.find((node) => node.type === "heading" && node.depth === 2);
+		if (!heading?.position) break;
+		const start = offset + (heading.position.start.offset ?? 0);
+		const end = offset + (heading.position.end.offset ?? 0);
+		const insideBlock = markedBlocks.find((block) => start > block.start && start < block.end);
+		if (insideBlock) {
+			offset = insideBlock.end;
+			continue;
+		}
+		const title = src
+			.slice(start, end)
+			.replace(/^##[\t ]+/, "")
+			.trim();
+		headings.push({ start, end, title });
+		const owned = markedBlocks.find((block) => block.start === start);
+		offset = owned ? owned.end : end;
+	}
+	return headings;
+}
+
+function sectionTrailingSeparator(src: string, sectionEnd: number): string {
+	if (sectionEnd < src.length) return "\n\n";
+	return src.endsWith("\n") ? "\n" : "";
+}
+
+function evaluateUnmarkedSection(
+	src: string,
+	heading: { start: number; end: number; title: string },
+	nextHeading: { start: number; end: number; title: string } | undefined,
+	spec: (typeof MIGRATABLE_SECTION_DEFS)[string],
+	markedBlocks: Array<{ key: string; start: number; end: number }>,
+	markedKeys: Set<string>,
+	unmarkedCounts: Map<string, number>,
+): { finding: UnmarkedSectionFinding; edit?: { start: number; end: number; text: string } } {
+	const line = src.slice(0, heading.start).split("\n").length;
+	if (markedKeys.has(spec.key)) {
+		return {
+			finding: {
+				key: spec.key,
+				title: spec.title,
+				line,
+				repairable: false,
+				reason: `${spec.title} already has a marked section`,
+			},
+		};
+	}
+	if ((unmarkedCounts.get(spec.key) ?? 0) > 1) {
+		return {
+			finding: {
+				key: spec.key,
+				title: spec.title,
+				line,
+				repairable: false,
+				reason: `more than one unmarked ${spec.title} heading exists`,
+			},
+		};
+	}
+
+	const sectionEnd = nextHeading?.start ?? src.length;
+	const newlineIndex = src.indexOf("\n", heading.end);
+	const bodyStart = newlineIndex < 0 ? src.length : newlineIndex + 1;
+	const rawBody = src.slice(bodyStart, sectionEnd);
+	const suffix = sectionTrailingSeparator(src, sectionEnd);
+
+	if (spec.kind === "structured") {
+		const nextIsKnown =
+			nextHeading &&
+			(ALL_KNOWN_SECTION_TITLES.has(nextHeading.title.toLowerCase()) ||
+				markedBlocks.some((block) => block.start === nextHeading.start));
+		if (nextHeading && !nextIsKnown) {
+			return {
+				finding: {
+					key: spec.key,
+					title: spec.title,
+					line,
+					repairable: false,
+					reason:
+						`followed by unrecognized heading "## ${nextHeading.title}"; ` +
+						`wrap the intended body with ${getBeginMarker(spec.key)} and ${getEndMarker(spec.key)}`,
+				},
+			};
+		}
+		try {
+			assertSectionInputHasNoMarkerLines(rawBody, spec.key);
+		} catch (error) {
+			return {
+				finding: {
+					key: spec.key,
+					title: spec.title,
+					line,
+					repairable: false,
+					reason: error instanceof Error ? error.message : String(error),
+				},
+			};
+		}
+		return {
+			finding: { key: spec.key, title: spec.title, line, repairable: true },
+			edit: {
+				start: heading.start,
+				end: sectionEnd,
+				text: `${buildSectionBlock(spec.key, rawBody.replace(/^(?:[\t ]*\n)+/, ""))}${suffix}`,
+			},
+		};
+	}
+
+	const def = spec.definition;
+	for (const bodyLine of rawBody.split("\n")) {
+		const trimmed = bodyLine.trimEnd();
+		if (trimmed === def.beginMarker || trimmed === def.endMarker) {
+			return {
+				finding: {
+					key: spec.key,
+					title: spec.title,
+					line,
+					repairable: false,
+					reason: `${spec.title} contains a reserved marker line "${trimmed}"`,
+				},
+			};
+		}
+	}
+	const invalidMark = findInvalidChecklistMarkInBody(rawBody, def);
+	if (invalidMark) {
+		return { finding: { key: spec.key, title: spec.title, line, repairable: false, reason: invalidMark } };
+	}
+	const fenceRanges = findTopLevelCodeFenceRanges(rawBody);
+	const items = parseChecklistBody(rawBody, false, fenceRanges);
+	if (items.length === 0) {
+		return {
+			finding: {
+				key: spec.key,
+				title: spec.title,
+				line,
+				repairable: false,
+				reason: `${spec.title} contains no checklist items`,
+			},
+		};
+	}
+	const formatted = formatChecklistSection(items, def, rawBody, fenceRanges);
+	return {
+		finding: { key: spec.key, title: spec.title, line, repairable: true },
+		edit: { start: heading.start, end: sectionEnd, text: `${formatted}${suffix}` },
+	};
+}
+
+/**
+ * Inspects a task or draft Markdown body for top-level Backlog headings that lack
+ * explicit BEGIN/END markers. Fenced examples and custom headings stay untouched.
+ */
+export function planUnmarkedTaskSectionMigration(body: string): UnmarkedSectionPlan {
+	const { text: src, useCRLF } = normalizeToLF(body);
+	const markedBlocks = collectMarkedBlockSpans(src);
+	const markedKeys = new Set(markedBlocks.map((block) => block.key));
+	const headings = scanTopLevelH2Headings(src, markedBlocks);
+	const unmarkedCounts = new Map<string, number>();
+
+	for (const heading of headings) {
+		if (markedBlocks.some((block) => block.start === heading.start)) continue;
+		const spec = MIGRATABLE_SECTION_DEFS[heading.title.toLowerCase()];
+		if (!spec) continue;
+		unmarkedCounts.set(spec.key, (unmarkedCounts.get(spec.key) ?? 0) + 1);
+	}
+
+	const findings: UnmarkedSectionFinding[] = [];
+	const edits: Array<{ start: number; end: number; text: string }> = [];
+	for (let index = 0; index < headings.length; index += 1) {
+		const heading = headings[index];
+		if (!heading || markedBlocks.some((block) => block.start === heading.start)) continue;
+		const spec = MIGRATABLE_SECTION_DEFS[heading.title.toLowerCase()];
+		if (!spec) continue;
+		const evaluated = evaluateUnmarkedSection(
+			src,
+			heading,
+			headings[index + 1],
+			spec,
+			markedBlocks,
+			markedKeys,
+			unmarkedCounts,
+		);
+		findings.push(evaluated.finding);
+		if (evaluated.edit) edits.push(evaluated.edit);
+	}
+
+	let rewrittenBody: string | undefined;
+	if (edits.length > 0) {
+		let next = src;
+		for (const edit of edits.sort((left, right) => right.start - left.start)) {
+			next = `${next.slice(0, edit.start)}${edit.text}${next.slice(edit.end)}`;
+		}
+		rewrittenBody = restoreLineEndings(next, useCRLF);
+	}
+
+	return {
+		findings,
+		repairableCount: edits.length,
+		blockedCount: findings.length - edits.length,
+		...(rewrittenBody !== undefined && { rewrittenBody }),
+	};
 }
 
 function normalizeCommentMetadata(value: string | undefined): string | undefined {
@@ -1526,10 +1756,6 @@ export class AcceptanceCriteriaManager {
 		criterion.checked = checked;
 		return AcceptanceCriteriaManager.updateContent(content, criteria);
 	}
-
-	static migrateToStableFormat(content: string): string {
-		return migrateChecklistToStableFormat(content, ACCEPTANCE_CRITERIA_DEFINITION);
-	}
 }
 
 /* biome-ignore lint/complexity/noStaticOnlyClass: Utility methods grouped for clarity */
@@ -1584,10 +1810,6 @@ export class DefinitionOfDoneManager {
 		}
 		criterion.checked = checked;
 		return DefinitionOfDoneManager.updateContent(content, criteria);
-	}
-
-	static migrateToStableFormat(content: string): string {
-		return migrateChecklistToStableFormat(content, DEFINITION_OF_DONE_DEFINITION);
 	}
 }
 

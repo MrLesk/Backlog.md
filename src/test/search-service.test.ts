@@ -30,7 +30,8 @@ describe("SearchService", () => {
 		updatedDate: "2025-09-19 09:10",
 		labels: ["search"],
 		dependencies: [],
-		rawContent: "## Description\nImplements Fuse based service",
+		rawContent:
+			"## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nImplements Fuse based service\n<!-- SECTION:DESCRIPTION:END -->",
 		priority: "high",
 		modifiedFiles: ["src/core/search-service.ts", "src/utils/task-search.ts"],
 	};
@@ -99,7 +100,12 @@ describe("SearchService", () => {
 			},
 		});
 		const index = new SearchIndex({
-			tasks: [withBody({ ...baseTask, bodyDeferred: true }, "## Description\n\nZanzibar")],
+			tasks: [
+				withBody(
+					{ ...baseTask, bodyDeferred: true },
+					"## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nZanzibar\n<!-- SECTION:DESCRIPTION:END -->",
+				),
+			],
 			documents: [withBody(baseDoc, "Zanzibar")],
 			decisions: [withBody(baseDecision, "Zanzibar")],
 		});
@@ -289,7 +295,8 @@ describe("SearchService", () => {
 		await filesystem.saveTask({
 			...baseTask,
 			filePath,
-			rawContent: "## Description\nReindexed to new term",
+			rawContent:
+				"## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nReindexed to new term\n<!-- SECTION:DESCRIPTION:END -->",
 			title: "Centralized service updated",
 		});
 

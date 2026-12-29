@@ -286,7 +286,7 @@ describe("task workflow history", () => {
 		const legacy = join(core.fs.tasksDir, "task-1 - Legacy.md");
 		await Bun.write(
 			legacy,
-			"---\nid: TASK-1\ntitle: Legacy\nstatus: In Progress\nassignee: []\ncreated_date: '2025-01-02 03:04'\nlabels: []\ndependencies: []\n---\n\n## Acceptance Criteria\n- [ ] Old criterion\n",
+			"---\nid: TASK-1\ntitle: Legacy\nstatus: In Progress\nassignee: []\ncreated_date: '2025-01-02 03:04'\nlabels: []\ndependencies: []\n---\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 Old criterion\n<!-- AC:END -->\n",
 		);
 		const readable = formatUtcTimestamp(new Date(Date.now() - 60_000));
 		await Bun.write(

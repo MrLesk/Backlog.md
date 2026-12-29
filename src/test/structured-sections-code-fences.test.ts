@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { extractStructuredSection, updateStructuredSections } from "../markdown/structured-sections.ts";
+import {
+	extractStructuredSection,
+	planUnmarkedTaskSectionMigration,
+	updateStructuredSections,
+} from "../markdown/structured-sections.ts";
 
 function roundTripNotes(notes: string): string {
 	const content = updateStructuredSections("# Task\n\nInitial description", { implementationNotes: notes });
@@ -188,6 +192,151 @@ describe("structured sections blank-line normalization with code fences", () => 
 		);
 		expect(roundTripNotes(notes)).toBe(
 			["- item", "    <div>", "    ```", "", "    foo", "    </div>", "after", "", "more"].join("\n"),
+		);
+	});
+});
+
+describe("markers-only sections and fenced examples (#1466)", () => {
+	it("preserves fenced headings matching every managed section when editing notes", () => {
+		const fenced = [
+			"## Description",
+			"",
+			"<!-- SECTION:DESCRIPTION:BEGIN -->",
+			"d",
+			"<!-- SECTION:DESCRIPTION:END -->",
+			"",
+			"## Template",
+			"",
+			"```md",
+			"## Description",
+			"",
+			"Example description",
+			"",
+			"## Implementation Plan",
+			"",
+			"Example plan",
+			"",
+			"## Implementation Notes",
+			"",
+			"Example notes",
+			"",
+			"## Final Summary",
+			"",
+			"Example summary",
+			"```",
+		].join("\n");
+
+		const updated = updateStructuredSections(fenced, { description: "d", implementationNotes: "n" });
+		expect(updated).toContain("```md\n## Description\n\nExample description");
+		expect(updated).toContain("## Final Summary\n\nExample summary\n```");
+		expect(extractStructuredSection(updated, "description")).toBe("d");
+		expect(extractStructuredSection(updated, "implementationNotes")).toBe("n");
+		expect(extractStructuredSection(updated, "implementationPlan")).toBeUndefined();
+		expect(extractStructuredSection(updated, "finalSummary")).toBeUndefined();
+	});
+
+	it("preserves fenced sentinel markers for descriptions, checklists, and comments", () => {
+		const body = [
+			"## Description",
+			"",
+			"<!-- SECTION:DESCRIPTION:BEGIN -->",
+			"real description",
+			"<!-- SECTION:DESCRIPTION:END -->",
+			"",
+			"## Example",
+			"",
+			"````md",
+			"```md",
+			"## Description",
+			"",
+			"<!-- SECTION:DESCRIPTION:BEGIN -->",
+			"fake description",
+			"<!-- SECTION:DESCRIPTION:END -->",
+			"```",
+			"",
+			"## Acceptance Criteria",
+			"<!-- AC:BEGIN -->",
+			"- [ ] #1 fake criterion",
+			"<!-- AC:END -->",
+			"",
+			"## Comments",
+			"",
+			"<!-- COMMENTS:BEGIN -->",
+			"---",
+			"fake comment",
+			"---",
+			"<!-- COMMENTS:END -->",
+			"````",
+		].join("\n");
+
+		const updated = updateStructuredSections(body, {
+			description: "updated description",
+			implementationNotes: "added notes",
+		});
+		expect(updated).toContain(
+			"<!-- SECTION:DESCRIPTION:BEGIN -->\nupdated description\n<!-- SECTION:DESCRIPTION:END -->",
+		);
+		expect(updated).toContain("<!-- SECTION:DESCRIPTION:BEGIN -->\nfake description\n<!-- SECTION:DESCRIPTION:END -->");
+		expect(updated).toContain("- [ ] #1 fake criterion");
+		expect(updated).toContain("fake comment");
+		expect(extractStructuredSection(updated, "description")).toBe("updated description");
+		expect(extractStructuredSection(updated, "implementationNotes")).toBe("added notes");
+	});
+
+	it("leaves cross-section examples inside another marked section untouched on edit", () => {
+		const notesExample = [
+			"Example:",
+			"",
+			"## Description",
+			"",
+			"<!-- SECTION:DESCRIPTION:BEGIN -->",
+			"quoted description",
+			"<!-- SECTION:DESCRIPTION:END -->",
+		].join("\n");
+		const body = [
+			"## Description",
+			"",
+			"<!-- SECTION:DESCRIPTION:BEGIN -->",
+			"real description",
+			"<!-- SECTION:DESCRIPTION:END -->",
+			"",
+			"## Implementation Notes",
+			"",
+			"<!-- SECTION:NOTES:BEGIN -->",
+			notesExample,
+			"<!-- SECTION:NOTES:END -->",
+		].join("\n");
+
+		const updated = updateStructuredSections(body, {
+			description: "new description",
+			implementationNotes: notesExample,
+		});
+		expect(extractStructuredSection(updated, "description")).toBe("new description");
+		expect(extractStructuredSection(updated, "implementationNotes")).toBe(notesExample);
+	});
+
+	it("ignores tilde fences and respects html comments hiding fake fence openers in migration plans", () => {
+		const body = [
+			"<!--",
+			"~~~",
+			"-->",
+			"",
+			"## Description",
+			"",
+			"Real description",
+			"",
+			"~~~md",
+			"## Implementation Notes",
+			"",
+			"Fenced notes example",
+			"~~~",
+			"",
+		].join("\n");
+		const plan = planUnmarkedTaskSectionMigration(body);
+		expect(plan.repairableCount).toBe(1);
+		expect(plan.blockedCount).toBe(0);
+		expect(plan.rewrittenBody).toContain(
+			"<!-- SECTION:DESCRIPTION:BEGIN -->\nReal description\n\n~~~md\n## Implementation Notes\n\nFenced notes example\n~~~\n<!-- SECTION:DESCRIPTION:END -->",
 		);
 	});
 });
