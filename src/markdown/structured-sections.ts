@@ -354,6 +354,7 @@ function findTopLevelCodeFenceRanges(content: string): TextRange[] {
 	const ranges: TextRange[] = [];
 	let fence: FenceSpec | undefined;
 	let fenceStart: number | undefined;
+	let fenceMinIndent: number | undefined;
 	let htmlBlock: HtmlBlockState | undefined;
 	let activeSection: { family: string; depth: number } | undefined;
 	const containerColumns: number[] = [];
@@ -375,12 +376,20 @@ function findTopLevelCodeFenceRanges(content: string): TextRange[] {
 			continue;
 		}
 		if (fence) {
-			if (closesFence(line, fence, containerColumns)) {
-				ranges.push({ start: fenceStart ?? lineStart, end: lineEnd });
+			if (fenceMinIndent !== undefined && line.trim() !== "" && leadingSpaceCount(line) < fenceMinIndent) {
+				ranges.push({ start: fenceStart ?? lineStart, end: Math.max(fenceStart ?? 0, lineStart - 1) });
 				fence = undefined;
 				fenceStart = undefined;
+				fenceMinIndent = undefined;
+			} else {
+				if (closesFence(line, fence, containerColumns)) {
+					ranges.push({ start: fenceStart ?? lineStart, end: lineEnd });
+					fence = undefined;
+					fenceStart = undefined;
+					fenceMinIndent = undefined;
+				}
+				continue;
 			}
-			continue;
 		}
 		const sentinel = SENTINEL_LINE_REGEX.exec(line);
 		if (sentinel) {
@@ -402,8 +411,10 @@ function findTopLevelCodeFenceRanges(content: string): TextRange[] {
 		updateListContainers(line, containerColumns);
 		const opened = matchFenceOpener(line, containerColumns);
 		if (opened) {
+			const indent = leadingSpaceCount(line);
 			fence = opened;
 			fenceStart = lineStart;
+			fenceMinIndent = containerColumns.findLast((base) => indent >= base);
 			continue;
 		}
 		htmlBlock = matchHtmlBlockStart(line, containerColumns);
@@ -987,10 +998,9 @@ function composeChecklistBody(
 		for (const line of sourceLines) {
 			const lineStart = sourceOffset;
 			sourceOffset += line.length + 1;
-			const trimmed = line.trim();
 			const checkboxMatch = isIndexWithinRanges(lineStart, maskedRanges)
 				? null
-				: trimmed.match(/^- \[([ x])\] (?:#\d+ )?(.*)$/);
+				: line.trimEnd().match(/^- \[([ x])\] (?:#\d+ )?(.*)$/);
 			if (checkboxMatch) {
 				const criterion = queue.shift();
 				if (!criterion) {
@@ -1206,41 +1216,45 @@ export interface UnmarkedSectionPlan {
 	rewrittenBody?: string;
 }
 
-const MIGRATABLE_SECTION_DEFS: Record<
-	string,
+type MigratableSectionDef =
 	| { kind: "structured"; key: StructuredSectionKey; title: string }
 	| {
 			kind: "checklist";
 			key: "acceptanceCriteria" | "definitionOfDone";
 			title: string;
 			definition: ChecklistSectionDefinition;
-	  }
-> = {
-	description: { kind: "structured", key: "description", title: SECTION_CONFIG.description.title },
-	"implementation plan": {
-		kind: "structured",
-		key: "implementationPlan",
-		title: SECTION_CONFIG.implementationPlan.title,
-	},
-	"implementation notes": {
-		kind: "structured",
-		key: "implementationNotes",
-		title: SECTION_CONFIG.implementationNotes.title,
-	},
-	"final summary": { kind: "structured", key: "finalSummary", title: SECTION_CONFIG.finalSummary.title },
-	"acceptance criteria": {
-		kind: "checklist",
-		key: "acceptanceCriteria",
-		title: ACCEPTANCE_CRITERIA_TITLE,
-		definition: ACCEPTANCE_CRITERIA_DEFINITION,
-	},
-	"definition of done": {
-		kind: "checklist",
-		key: "definitionOfDone",
-		title: DEFINITION_OF_DONE_TITLE,
-		definition: DEFINITION_OF_DONE_DEFINITION,
-	},
-};
+	  };
+
+const MIGRATABLE_SECTION_DEFS = new Map<string, MigratableSectionDef>([
+	["description", { kind: "structured", key: "description", title: SECTION_CONFIG.description.title }],
+	[
+		"implementation plan",
+		{ kind: "structured", key: "implementationPlan", title: SECTION_CONFIG.implementationPlan.title },
+	],
+	[
+		"implementation notes",
+		{ kind: "structured", key: "implementationNotes", title: SECTION_CONFIG.implementationNotes.title },
+	],
+	["final summary", { kind: "structured", key: "finalSummary", title: SECTION_CONFIG.finalSummary.title }],
+	[
+		"acceptance criteria",
+		{
+			kind: "checklist",
+			key: "acceptanceCriteria",
+			title: ACCEPTANCE_CRITERIA_TITLE,
+			definition: ACCEPTANCE_CRITERIA_DEFINITION,
+		},
+	],
+	[
+		"definition of done",
+		{
+			kind: "checklist",
+			key: "definitionOfDone",
+			title: DEFINITION_OF_DONE_TITLE,
+			definition: DEFINITION_OF_DONE_DEFINITION,
+		},
+	],
+]);
 
 function collectMarkedBlockSpans(src: string): Array<{ key: string; start: number; end: number }> {
 	const blocks: Array<{ key: string; start: number; end: number }> = [];
@@ -1309,7 +1323,7 @@ function evaluateUnmarkedSection(
 	src: string,
 	heading: { start: number; end: number; title: string },
 	nextHeading: { start: number; end: number; title: string } | undefined,
-	spec: (typeof MIGRATABLE_SECTION_DEFS)[string],
+	spec: MigratableSectionDef,
 	markedBlocks: Array<{ key: string; start: number; end: number }>,
 	markedKeys: Set<string>,
 	unmarkedCounts: Map<string, number>,
@@ -1437,7 +1451,7 @@ export function planUnmarkedTaskSectionMigration(body: string): UnmarkedSectionP
 
 	for (const heading of headings) {
 		if (markedBlocks.some((block) => block.start === heading.start)) continue;
-		const spec = MIGRATABLE_SECTION_DEFS[heading.title.toLowerCase()];
+		const spec = MIGRATABLE_SECTION_DEFS.get(heading.title.toLowerCase());
 		if (!spec) continue;
 		unmarkedCounts.set(spec.key, (unmarkedCounts.get(spec.key) ?? 0) + 1);
 	}
@@ -1447,7 +1461,7 @@ export function planUnmarkedTaskSectionMigration(body: string): UnmarkedSectionP
 	for (let index = 0; index < headings.length; index += 1) {
 		const heading = headings[index];
 		if (!heading || markedBlocks.some((block) => block.start === heading.start)) continue;
-		const spec = MIGRATABLE_SECTION_DEFS[heading.title.toLowerCase()];
+		const spec = MIGRATABLE_SECTION_DEFS.get(heading.title.toLowerCase());
 		if (!spec) continue;
 		const evaluated = evaluateUnmarkedSection(
 			src,

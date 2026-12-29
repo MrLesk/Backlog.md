@@ -339,4 +339,58 @@ describe("markers-only sections and fenced examples (#1466)", () => {
 			"<!-- SECTION:DESCRIPTION:BEGIN -->\nReal description\n\n~~~md\n## Implementation Notes\n\nFenced notes example\n~~~\n<!-- SECTION:DESCRIPTION:END -->",
 		);
 	});
+
+	it("preserves indented sub-checkboxes when migrating unmarked checklists", () => {
+		const body = ["## Acceptance Criteria", "", "- [ ] Parent", "  - [ ] Child", "- [ ] Second", ""].join("\n");
+		const plan = planUnmarkedTaskSectionMigration(body);
+		expect(plan.repairableCount).toBe(1);
+		expect(plan.blockedCount).toBe(0);
+		expect(plan.rewrittenBody).toBe(
+			[
+				"## Acceptance Criteria",
+				"<!-- AC:BEGIN -->",
+				"- [ ] #1 Parent",
+				"  - [ ] Child",
+				"- [ ] #2 Second",
+				"<!-- AC:END -->",
+				"",
+			].join("\n"),
+		);
+	});
+
+	it("ignores custom headings matching Object.prototype properties during migration", () => {
+		const body = [
+			"## Constructor",
+			"",
+			"Custom section text",
+			"",
+			"## __proto__",
+			"",
+			"Another custom section",
+			"",
+		].join("\n");
+		const plan = planUnmarkedTaskSectionMigration(body);
+		expect(plan.findings).toEqual([]);
+		expect(plan.repairableCount).toBe(0);
+		expect(plan.blockedCount).toBe(0);
+		expect(plan.rewrittenBody).toBeUndefined();
+	});
+
+	it("ends an unclosed list-nested code fence when the enclosing list outdents", () => {
+		const body = [
+			"- item",
+			"  ```md",
+			"  unclosed inside list",
+			"",
+			"## Description",
+			"",
+			"<!-- SECTION:DESCRIPTION:BEGIN -->",
+			"Real description",
+			"<!-- SECTION:DESCRIPTION:END -->",
+		].join("\n");
+		expect(extractStructuredSection(body, "description")).toBe("Real description");
+		const updated = updateStructuredSections(body, { description: "Updated description" });
+		expect(extractStructuredSection(updated, "description")).toBe("Updated description");
+		expect(updated.match(/<!-- SECTION:DESCRIPTION:BEGIN -->/g)).toHaveLength(1);
+	});
 });

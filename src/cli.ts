@@ -5724,18 +5724,25 @@ addHelpSchema(program.command("doctor"), {
 				}
 				console.log("Verification passed: no duplicate document or decision IDs remain.");
 			}
+			let remainingBlockedUnmarked = blockedUnmarkedSections;
 			if (repairsUnmarkedSections) {
-				const result = await core.repairUnmarkedTaskSections(unmarkedSectionsPlan);
-				console.log(`\nAdded section markers to ${pluralizeFiles(result.repairedFiles.length, "task or draft")}.`);
-				for (const file of result.repairedFiles) {
-					const titles = file.findings
-						.filter((finding) => finding.repairable)
-						.map((finding) => finding.title)
-						.join(", ");
-					console.log(`  ${file.projectPath} (${titles})`);
+				const effectiveUnmarkedPlan = repairsTaskDuplicates
+					? await core.previewUnmarkedTaskSectionRepair()
+					: unmarkedSectionsPlan;
+				remainingBlockedUnmarked = effectiveUnmarkedPlan.blockedFiles.length > 0;
+				if (effectiveUnmarkedPlan.repairableFiles.length > 0) {
+					const result = await core.repairUnmarkedTaskSections(effectiveUnmarkedPlan);
+					console.log(`\nAdded section markers to ${pluralizeFiles(result.repairedFiles.length, "task or draft")}.`);
+					for (const file of result.repairedFiles) {
+						const titles = file.findings
+							.filter((finding) => finding.repairable)
+							.map((finding) => finding.title)
+							.join(", ");
+						console.log(`  ${file.projectPath} (${titles})`);
+					}
 				}
 			}
-			if (blockedUnmarkedSections) {
+			if (remainingBlockedUnmarked) {
 				console.log("Ambiguous unmarked section findings still require manual review.");
 				process.exitCode = 1;
 			}

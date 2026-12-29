@@ -889,4 +889,24 @@ describe("document and decision identity", () => {
 			"No duplicate IDs, self-referential dependencies, or dependency cycles found.",
 		);
 	});
+
+	it("refreshes the unmarked section plan after repairing duplicate task IDs in the same --fix run", async () => {
+		const alphaPath = join(core.filesystem.tasksDir, "task-1 - Alpha.md");
+		const betaPath = join(core.filesystem.tasksDir, "task-01 - Beta.md");
+		await Bun.write(alphaPath, "---\nid: TASK-1\ntitle: Alpha\nstatus: To Do\n---\n\n## Description\n\nAlpha body\n");
+		await Bun.write(betaPath, "---\nid: TASK-01\ntitle: Beta\nstatus: To Do\n---\n\n## Description\n\nBeta body\n");
+
+		const fixed = await $`bun ${cliPath} doctor --fix --yes`.cwd(testDir).quiet().nothrow();
+		const output = `${fixed.stdout}${fixed.stderr}`;
+		expect(fixed.exitCode).toBe(0);
+		expect(output).toContain("Repaired 1 duplicate task");
+		expect(output).toContain("Added section markers to 2 task or draft files");
+
+		const alphaAfter = await Bun.file(alphaPath).text();
+		expect(alphaAfter).toContain("<!-- SECTION:DESCRIPTION:BEGIN -->\nAlpha body\n<!-- SECTION:DESCRIPTION:END -->");
+		const renamedPath = join(core.filesystem.tasksDir, "task-2 - Beta.md");
+		expect(await Bun.file(renamedPath).text()).toContain(
+			"<!-- SECTION:DESCRIPTION:BEGIN -->\nBeta body\n<!-- SECTION:DESCRIPTION:END -->",
+		);
+	});
 });
