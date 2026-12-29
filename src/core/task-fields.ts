@@ -84,7 +84,9 @@ function comparableContent(task: Task): string {
 /**
  * The revision of a task or draft as a person sees it. The text, status, assignee and labels can come from different
  * branches (see `resolveTaskFields`), so the hash of one file cannot say whether the shown task has changed.
- * Its board position and its times are left out, because an edit of the text does not replace them.
+ * Its board position is left out, because an edit of the text does not replace it. Its per-field change markers
+ * (`fieldUpdatedAt`) are included so an intervening edit invalidates earlier revisions even when a later edit restores
+ * the previous value. Genuine no-op edits keep those markers and therefore preserve the revision.
  *
  * An edit compares this value with the one that a read printed, so both must get the same value for an unchanged task.
  * That is why `id` and `subtasks` are left out too: an ID can be written in several ways (TASK-1 and task-01), and a
@@ -92,7 +94,8 @@ function comparableContent(task: Task): string {
  */
 export function taskRevision(shown: Task): string {
 	const text = comparableContent({ ...taskWithDetails(shown), id: "", subtasks: undefined });
-	return getRevision(JSON.stringify([text, shown.status, shown.assignee, shown.labels]));
+	const times = TASK_FIELDS.map((field) => shown.fieldUpdatedAt?.[field] ?? "");
+	return getRevision(JSON.stringify([text, shown.status, shown.assignee, shown.labels, times]));
 }
 
 export function sameField(a: Task, b: Task, field: TaskField): boolean {
@@ -141,15 +144,9 @@ export function preserveManualChanges(local: Task, committed: Task): Task {
 	return times === local.fieldUpdatedAt ? local : { ...local, fieldUpdatedAt: times };
 }
 
-/** Stamps the fields a command changed and appends its workflow history entry; every save of an existing task goes through it. */
-export function recordFieldChanges(
-	previous: Task | null,
-	task: Task,
-	visible?: Task,
-	input?: TaskUpdateInput,
-): boolean {
+/** Advance `field_updated_at` for fields that changed or were explicitly written. Returns whether any field advanced. */
+export function stampFieldChanges(previous: Task | null, task: Task, visible?: Task, input?: TaskUpdateInput): boolean {
 	if (!previous) return true;
-	recordWorkflowChanges(previous, task, visible, input);
 	task.fieldUpdatedAt = previous.fieldUpdatedAt;
 	let changed = false;
 	for (const field of TASK_FIELDS) {
@@ -159,6 +156,18 @@ export function recordFieldChanges(
 		changed = true;
 	}
 	return changed;
+}
+
+/** Stamps the fields a command changed and appends its workflow history entry; every save of an existing task goes through it. */
+export function recordFieldChanges(
+	previous: Task | null,
+	task: Task,
+	visible?: Task,
+	input?: TaskUpdateInput,
+): boolean {
+	if (!previous) return true;
+	recordWorkflowChanges(previous, task, visible, input);
+	return stampFieldChanges(previous, task, visible, input);
 }
 
 type Candidate = TaskIdentityRecord & { task: Task };

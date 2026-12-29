@@ -3,10 +3,12 @@ import { mkdir, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { $ } from "bun";
 import { pickTaskForEditWizard } from "../commands/task-wizard.ts";
+import { taskRevision } from "../core/task-fields.ts";
 import { isTaskLockError } from "../file-system/operations.ts";
 import { Core } from "../index.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import type { Task } from "../types/index.ts";
+import { RecordChangedError } from "../utils/revision.ts";
 import { findDuplicateDraftFilenameGroups } from "../utils/task-path.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import {
@@ -1016,5 +1018,37 @@ describe("draft identity edge cases", () => {
 		]) {
 			expect(output).toContain(flag);
 		}
+	});
+
+	it("invalidates a draft revision after A -> B -> A edits while preserving it on no-op edits", async () => {
+		const core = new Core(TEST_DIR);
+		await $`bun ${CLI_PATH} draft create "Original draft" -l alpha`.cwd(TEST_DIR).quiet();
+		const draftPath = await core.filesystem.resolveDraftFilePath("DRAFT-1");
+		if (!draftPath) throw new Error("Missing draft file");
+		const reference = await core.filesystem.draftReferenceFromPath(draftPath);
+		const before = taskRevision(reference.task);
+
+		const noop = await core.updateDraftFromInput(
+			reference,
+			{ title: "Original draft", expectedRevision: before },
+			false,
+		);
+		expect(taskRevision(noop)).toBe(before);
+
+		const changed = await core.updateDraftFromInput(reference, { labels: ["beta"], expectedRevision: before }, false);
+		const restored = await core.updateDraftFromInput(
+			{ ...reference, filePath: changed.filePath ?? reference.filePath },
+			{ labels: ["alpha"], expectedRevision: taskRevision(changed) },
+			false,
+		);
+		expect(restored.labels).toEqual(["alpha"]);
+		expect(taskRevision(restored)).not.toBe(before);
+		await expect(
+			core.updateDraftFromInput(
+				{ ...reference, filePath: restored.filePath ?? reference.filePath },
+				{ description: "Stale draft edit", expectedRevision: before },
+				false,
+			),
+		).rejects.toThrow(RecordChangedError);
 	});
 });

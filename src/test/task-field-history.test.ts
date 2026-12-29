@@ -9,6 +9,7 @@ import { readProjectTaskList } from "../core/workspace.ts";
 import { parseTask } from "../markdown/parser.ts";
 import * as sections from "../markdown/structured-sections.ts";
 import type { WorkflowHistoryEntry } from "../types/index.ts";
+import { RecordChangedError } from "../utils/revision.ts";
 import { formatUtcTimestamp } from "../utils/utc-timestamp.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -770,5 +771,44 @@ ${body}
 		expect(times).toEqual([...times].sort((a, b) => a - b));
 		const saved = parseTask(await Bun.file(path).text()).workflowHistory;
 		expect(transitions(saved)).toEqual(["To Do -> In Progress", "Done -> In Progress"]);
+	});
+
+	it("invalidates a task revision after A -> B -> A status or content edits", async () => {
+		const initial = await core.getTask("1");
+		if (!initial) throw new Error("Missing task");
+		const before = taskRevision(initial);
+
+		const changed = await core.updateTaskFromInput("1", { status: "In Progress", expectedRevision: before }, false);
+		const restored = await core.updateTaskFromInput(
+			"1",
+			{ status: "To Do", expectedRevision: taskRevision(changed) },
+			false,
+		);
+		expect(restored.status).toBe("To Do");
+		await expect(
+			core.updateTaskFromInput("1", { implementationPlan: "Stale plan", expectedRevision: before }, false),
+		).rejects.toThrow(RecordChangedError);
+
+		const contentBase = taskRevision(restored);
+		const renamed = await core.updateTaskFromInput("1", { title: "Temporary", expectedRevision: contentBase }, false);
+		await core.updateTaskFromInput("1", { title: restored.title, expectedRevision: taskRevision(renamed) }, false);
+		await expect(
+			core.updateTaskFromInput("1", { description: "Stale body", expectedRevision: contentBase }, false),
+		).rejects.toThrow(RecordChangedError);
+	});
+
+	it("preserves a task revision across genuine no-op edits and board ordinal changes", async () => {
+		const initial = await core.getTask("1");
+		if (!initial) throw new Error("Missing task");
+		const before = taskRevision(initial);
+
+		const noop = await core.updateTaskFromInput("1", { status: initial.status, expectedRevision: before }, false);
+		expect(taskRevision(noop)).toBe(before);
+
+		const reordered = await core.updateTaskFromInput("1", { ordinal: 5000, expectedRevision: before }, false);
+		expect(taskRevision(reordered)).toBe(before);
+
+		const edited = await core.updateTaskFromInput("1", { labels: ["fresh"], expectedRevision: before }, false);
+		expect(edited.labels).toEqual(["fresh"]);
 	});
 });
