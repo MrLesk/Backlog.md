@@ -80,7 +80,7 @@ Use the flag when an edit replaces text that you read earlier: a description, pl
 
 - `task view`, `draft view` and `decision view` print the revision with the other metadata. `doc view --plain` prints it to stderr, because stdout is the exact file. In `--json` output, it is the `revision` field.
 - A successful edit prints the new revision, so the next edit needs no new read.
-- The revision of a task covers its text, status, assignees and labels as you see them, including changes from other branches. Its position on the board and the times of its changes do not count.
+- The revision of a task covers its text, status, assignees and labels as you see them, including changes from other branches, and their per-field change markers (`field_updated_at`). Its position on the board does not count. Intervening edits to protected fields invalidate earlier revisions even when a later edit restores the previous value; genuine no-op edits preserve the revision.
 - The edit forms in the browser use the same check. They show a notice when a newer version exists.
 
 ## Documentation

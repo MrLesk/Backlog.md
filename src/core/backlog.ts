@@ -206,6 +206,7 @@ import {
 	preserveManualChanges,
 	recordFieldChanges,
 	sameField,
+	stampFieldChanges,
 	TaskAssignmentConflict,
 	taskRevision,
 } from "./task-fields.ts";
@@ -3671,6 +3672,7 @@ export class Core {
 
 				// Without a snapshot, the check of the dependencies reads all branches itself. So every edit that names
 				// dependencies needs one, also when it only removes an entry.
+				const original = structuredClone(current.task);
 				const namesDependencies = input.dependencies?.length || input.addDependencies?.length;
 				const snapshot = namesDependencies
 					? await this.loadTasksWithStableBranchSnapshot({
@@ -3694,6 +3696,7 @@ export class Core {
 					return current.task;
 				}
 
+				stampFieldChanges(original, current.task, undefined, input);
 				const savedPath = await this.updateDraft(current.task, autoCommit);
 				const refreshed = await this.fs.draftReferenceFromPath(savedPath);
 				return refreshed.task;
@@ -6356,8 +6359,14 @@ export class Core {
 				// Validate the private copy by the same filename rules as the original.
 				const draft = await this.fs.draftReferenceFromPath(copy);
 				// Only a check: the file keeps the milestone as typed.
-				if (draft.task.milestone !== parseTask(before).milestone) await this.normalizeMilestone(draft.task.milestone);
-				const stamped = upsertTaskUpdatedDate(after, formatUtcTimestamp());
+				const previous = parseTask(before);
+				if (draft.task.milestone !== previous.milestone) await this.normalizeMilestone(draft.task.milestone);
+				stampFieldChanges(previous, draft.task);
+				const stamped = patchFrontmatter(
+					upsertTaskUpdatedDate(after, formatUtcTimestamp()),
+					{ field_updated_at: draft.task.fieldUpdatedAt },
+					{ keepEntryPositions: true },
+				);
 				saved = await this.fs.withDraftLock({ filePath, canonicalId: draft.canonicalId }, async () => {
 					await verifyCheckout();
 					await this.fs.writeRecordIfUnchanged(filePath, before, stamped, `Draft ${draft.canonicalId}`);
