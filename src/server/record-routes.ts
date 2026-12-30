@@ -175,7 +175,7 @@ export class BrowserRecords {
 	// Documentation handlers
 	private async handleDocumentFile(
 		req: Request,
-		action: "read" | "update" | "open-in-editor" | "adopt",
+		action: "read" | "update" | "toggle-checkbox" | "open-in-editor" | "adopt",
 	): Promise<Response> {
 		const path = new URL(req.url).searchParams.get("path") ?? "";
 		if (!isDocumentFileSelector(path)) {
@@ -186,6 +186,8 @@ export class BrowserRecords {
 				return this.handleGetDoc(path, "file");
 			case "update":
 				return this.handleUpdateDoc(req, path, "file");
+			case "toggle-checkbox":
+				return this.handleToggleDocCheckbox(req, path, "file");
 			case "open-in-editor":
 				return this.handleOpenInEditor({ kind: "document", id: path, selectorKind: "file" });
 			case "adopt":
@@ -334,6 +336,52 @@ export class BrowserRecords {
 			}
 			console.error("Error updating document:", error);
 			return Response.json({ error: "Failed to update document" }, { status: 500 });
+		}
+	}
+
+	private async handleToggleDocCheckbox(
+		req: Request,
+		docId: string,
+		selectorKind: DocumentSelectorKind = "managed",
+	): Promise<Response> {
+		try {
+			const core = await this.getCore();
+			const body = await req.json();
+			if (
+				!body ||
+				typeof body !== "object" ||
+				Array.isArray(body) ||
+				!Number.isInteger(body.index) ||
+				body.index < 0 ||
+				typeof body.checked !== "boolean" ||
+				(body.expectedRevision !== undefined && typeof body.expectedRevision !== "string")
+			) {
+				return Response.json({ error: "Provide a valid checkbox index and checked state." }, { status: 400 });
+			}
+			const document = await core.toggleDocumentMarkdownCheckbox(docId, {
+				index: body.index,
+				checked: body.checked,
+				expectedRevision: body.expectedRevision,
+				selectorKind,
+			});
+			this.onMutate?.();
+			return Response.json({ success: true, ...document });
+		} catch (error) {
+			if (error instanceof SyntaxError) {
+				return Response.json({ error: "Invalid request payload" }, { status: 400 });
+			}
+			if (error instanceof RecordChangedError) return recordChangedResponse(error);
+			if (isAmbiguousIdError(error) || isTaskLockError(error)) {
+				return Response.json({ error: error.message }, { status: 409 });
+			}
+			if (error instanceof RecordRefusedError) {
+				return Response.json({ error: error.message }, { status: 400 });
+			}
+			if (error instanceof DocumentNotFoundError) {
+				return Response.json({ error: error.message }, { status: 404 });
+			}
+			console.error("Error toggling document checkbox:", error);
+			return Response.json({ error: "Failed to update checkbox" }, { status: 500 });
 		}
 	}
 
@@ -506,6 +554,9 @@ export class BrowserRecords {
 			"/api/document-files/adopt": {
 				POST: (req: Request) => this.handleDocumentFile(req, "adopt"),
 			},
+			"/api/document-files/toggle-checkbox": {
+				POST: (req: Request) => this.handleDocumentFile(req, "toggle-checkbox"),
+			},
 			"/api/document-files/open-in-editor": {
 				POST: (req: Request) => this.handleDocumentFile(req, "open-in-editor"),
 			},
@@ -514,6 +565,10 @@ export class BrowserRecords {
 				PUT: async (req: Request & { params: { id: string } }) => await this.handleUpdateDoc(req, req.params.id),
 				DELETE: async (req: Request & { params: { id: string } }) =>
 					await this.handleContentRecordLifecycle("document", "delete", req.params.id),
+			},
+			"/api/docs/:id/toggle-checkbox": {
+				POST: async (req: Request & { params: { id: string } }) =>
+					await this.handleToggleDocCheckbox(req, req.params.id),
 			},
 			"/api/docs/:id/archive": {
 				POST: async (req: Request & { params: { id: string } }) =>

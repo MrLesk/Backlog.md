@@ -119,10 +119,18 @@ function Checklist({
 }
 
 /** Markdown as the page shows it, in the reading column's type and the shared colors. */
-function MarkdownText({ source, theme }: { source: string; theme: "light" | "dark" }) {
+function MarkdownText({
+  source,
+  theme,
+  onToggleCheckbox,
+}: {
+  source: string;
+  theme: "light" | "dark";
+  onToggleCheckbox?: (index: number, checked: boolean) => void;
+}) {
   return (
     <div className="task-markdown" data-color-mode={theme}>
-      <MermaidMarkdown source={source} theme={theme} />
+      <MermaidMarkdown source={source} theme={theme} onToggleCheckbox={onToggleCheckbox} />
     </div>
   );
 }
@@ -135,11 +143,12 @@ const sectionIcons = {
 };
 
 /** The description stays open. Other sections start collapsed when they are empty. */
-export function TaskTextSection({ field, value, onChange, isEditing }: {
+export function TaskTextSection({ field, value, onChange, isEditing, onToggleCheckbox }: {
   field: keyof typeof sectionIcons;
   value: string;
   onChange: (value: string) => void;
   isEditing: boolean;
+  onToggleCheckbox?: (index: number, checked: boolean) => void;
 }) {
   const { theme } = useTheme();
   const { t } = useI18n();
@@ -164,7 +173,7 @@ export function TaskTextSection({ field, value, onChange, isEditing }: {
           height={optional ? 144 : 180}
           placeholder={field === "finalSummary" ? t("taskDetails.finalSummaryPlaceholder") : undefined}
         />
-      ) : value ? <MarkdownText source={value} theme={theme} /> : <p className="text-sm text-ink-3">{t("taskDetails.noDescription")}</p>}
+      ) : value ? <MarkdownText source={value} theme={theme} onToggleCheckbox={onToggleCheckbox} /> : <p className="text-sm text-ink-3">{t("taskDetails.noDescription")}</p>}
     </TaskSection>
   );
 }

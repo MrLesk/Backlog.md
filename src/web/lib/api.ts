@@ -29,6 +29,7 @@ import {
 } from "../../core/task-detail.ts";
 import type { TaskReference } from "../../core/task-references.ts";
 import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
+import type { TaskMarkdownCheckboxField } from "../../markdown/task-list.ts";
 import type { GromaInstallResponse, GromaStatusResponse } from "../../types/groma.ts";
 import type {
 	BacklogConfig,
@@ -535,6 +536,17 @@ export class ApiClient {
 		return this.fetchJson<BrowserTaskDetail>(url, request);
 	}
 
+	async toggleTaskCheckbox(
+		id: string,
+		payload: { field: TaskMarkdownCheckboxField; index: number; checked: boolean; expectedRevision?: string },
+	): Promise<BrowserTaskDetail> {
+		return this.fetchJson<BrowserTaskDetail>(`${API_BASE}/tasks/${encodeURIComponent(id)}/toggle-checkbox`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+		});
+	}
+
 	async reorderTask(payload: ReorderTaskPayload): Promise<{ success: boolean; task: Task; changedTasks: Task[] }> {
 		return this.fetchJson<{ success: boolean; task: Task; changedTasks: Task[] }>(`${API_BASE}/tasks/reorder`, {
 			method: "POST",
@@ -737,6 +749,22 @@ export class ApiClient {
 		});
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to update document");
+		}
+		return response.json();
+	}
+
+	async toggleDocCheckbox(
+		selector: string,
+		payload: { index: number; checked: boolean; expectedRevision?: string },
+		kind: DocumentSelectorKind = "managed",
+	): Promise<Document> {
+		const response = await this.fetchLive(documentEndpoint(selector, kind, "/toggle-checkbox"), {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+		});
+		if (!response.ok) {
+			throw await toApiError(response, "Failed to update checkbox");
 		}
 		return response.json();
 	}

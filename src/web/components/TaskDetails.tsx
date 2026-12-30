@@ -11,6 +11,7 @@ import {
 } from "../../types";
 import { evaluateTaskGoverningDecisions } from "../../core/record-links";
 import { type TaskDetail, taskDependencyGraph } from "../../core/task-detail";
+import type { TaskMarkdownCheckboxField } from "../../markdown/task-list";
 import { getTaskCapabilities, isDraftTaskRecord } from "../../core/task-lifecycle";
 import { commentInputError } from "../../utils/task-comment";
 import { isExpandedCombobox } from "./Modal";
@@ -357,6 +358,58 @@ export default function TaskDetails({
     }
   };
 
+  const handleToggleMarkdownCheckbox = (field: TaskMarkdownCheckboxField, index: number, checked: boolean) => {
+    if (!task || demoting || isReadOnly || !canEditPreview || refreshing || newVersionAvailable) return;
+    const identity = recordIdentityRef.current;
+    const session = editSessionRef.current;
+    const owner = `${identity}\0${session}`;
+    setPendingUpdates(current => ({ identity: owner, count: current.identity === owner ? current.count + 1 : 1 }));
+    const result = updateQueueRef.current.then(async () => {
+      if (recordIdentityRef.current !== identity || editSessionRef.current !== session) {
+        throw new Error("The task editing session ended before this change could be saved.");
+      }
+      const updated = await apiClient.toggleTaskCheckbox(task.id, {
+        field,
+        index,
+        checked,
+        expectedRevision: formRevisionRef.current,
+      });
+      if (recordIdentityRef.current === identity && editSessionRef.current === session) {
+        formRevisionRef.current = updated.revision;
+        formBaselineRef.current = buildTaskDetailsFormState({
+          task: updated, isCreateMode: false, isDraftMode, availableStatuses,
+          defaultDefinitionOfDone, createModeAssignee,
+        });
+        if (modeRef.current !== "edit") {
+          if (field === "description") setDescription(updated.description ?? "");
+          else if (field === "implementationPlan") setPlan(updated.implementationPlan ?? "");
+          else if (field === "implementationNotes") setNotes(updated.implementationNotes ?? "");
+          else setFinalSummary(updated.finalSummary ?? "");
+        }
+        onTaskUpdated?.(updated);
+      }
+      return updated;
+    });
+    updateQueueRef.current = result.then(() => {}, () => {});
+    result
+      .then(async () => {
+        if (onSaved) await onSaved();
+      })
+      .catch((error) => {
+        if (recordIdentityRef.current !== identity || editSessionRef.current !== session) return;
+        if (isRecordChangedError(error)) setNewVersionAvailable(true);
+        else setError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        setPendingUpdates(current => current.identity === owner ? { identity: owner, count: current.count - 1 } : current);
+      });
+  };
+
+  const toggleMarkdownFor = (field: TaskMarkdownCheckboxField) =>
+    canEditPreview && !isEditing && !demoting && !isReadOnly
+      ? (index: number, checked: boolean) => handleToggleMarkdownCheckbox(field, index, checked)
+      : undefined;
+
   const baseline = formBaselineRef.current;
 
   const isDirty = useMemo(() => {
@@ -413,7 +466,7 @@ export default function TaskDetails({
       return;
     }
     // While a file is open the page has no Edit button, so E does not edit either.
-    if (mode !== "preview" || viewedFile || isEditableKeyboardTarget(e.target)) {
+    if (mode !== "preview" || viewedFile || hasPendingUpdates || refreshing || isEditableKeyboardTarget(e.target)) {
       return;
     }
     if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -716,6 +769,7 @@ export default function TaskDetails({
     const session = editSessionRef.current;
     const isCurrent = () => recordIdentityRef.current === identity && editSessionRef.current === session;
     const incomingAtStart = lastIncomingVersionRef.current;
+    const wasEditing = modeRef.current === "edit";
     setRefreshing(true);
     setError(null);
     try {
@@ -730,8 +784,10 @@ export default function TaskDetails({
         return;
       }
       resetForm(next, latest.revision);
-      modeRef.current = "edit";
-      setMode("edit");
+      if (wasEditing) {
+        modeRef.current = "edit";
+        setMode("edit");
+      }
       if (onSaved) await onSaved();
     } catch (err) {
       if (isCurrent()) setError(err instanceof Error ? err.message : String(err));
@@ -1198,6 +1254,7 @@ export default function TaskDetails({
         value={description}
         onChange={setDescription}
         isEditing={isEditing}
+        onToggleCheckbox={toggleMarkdownFor("description")}
       />
 
       {hasOpenQuestions && questionsBlock}
@@ -1263,8 +1320,20 @@ export default function TaskDetails({
         </TaskSection>
       )}
 
-      <TaskTextSection field="implementationPlan" value={plan} onChange={setPlan} isEditing={isEditing} />
-      <TaskTextSection field="implementationNotes" value={notes} onChange={setNotes} isEditing={isEditing} />
+      <TaskTextSection
+        field="implementationPlan"
+        value={plan}
+        onChange={setPlan}
+        isEditing={isEditing}
+        onToggleCheckbox={toggleMarkdownFor("implementationPlan")}
+      />
+      <TaskTextSection
+        field="implementationNotes"
+        value={notes}
+        onChange={setNotes}
+        isEditing={isEditing}
+        onToggleCheckbox={toggleMarkdownFor("implementationNotes")}
+      />
 
       {task && (
         <TaskComments
@@ -1290,6 +1359,7 @@ export default function TaskDetails({
         value={finalSummary}
         onChange={setFinalSummary}
         isEditing={isEditing}
+        onToggleCheckbox={toggleMarkdownFor("finalSummary")}
       />
     </fieldset>
   );
@@ -1334,7 +1404,7 @@ export default function TaskDetails({
     <Button
       variant="secondary"
       leadingIcon={<EditPencilIcon />}
-      disabled={demoting}
+      disabled={demoting || hasPendingUpdates || refreshing}
       onClick={() => setMode("edit")}
     >
       {t("common.edit")}
@@ -1380,7 +1450,7 @@ export default function TaskDetails({
         );
       })}
       {demoting && <p role="status" className="text-sm text-ink-2">{t("taskDetails.movingToDrafts")}</p>}
-      {newVersionAvailable && mode === "edit" && (
+      {newVersionAvailable && !isCreateMode && (
         <NewerVersionNotice
           message={t("taskDetails.newerVersion")}
           refreshing={refreshing}

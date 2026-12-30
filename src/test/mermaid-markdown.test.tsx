@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import type { Task } from "../types/index.ts";
+import { findMarkdownCheckboxes } from "../markdown/task-list.ts";
 import MermaidMarkdown from "../web/components/MermaidMarkdown.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
@@ -274,5 +275,45 @@ describe("MermaidMarkdown", () => {
 		const html = renderMarkdown("Tokens caféBACK-123 and BACK-123ä stay plain.");
 
 		expect(taskLinks(html)).toEqual([]);
+	});
+
+	it("keeps checkboxes disabled without onToggleCheckbox and enables indexed checkboxes with it", () => {
+		const source = [
+			"<!-- hidden - [ ] ignored -->",
+			"- [ ] First",
+			"  - [x] Nested",
+			"```md",
+			"- [ ] Code",
+			"```",
+			"- [ ] Last",
+		].join("\n");
+
+		const disabledPage = renderDocument(source);
+		const disabledInputs = Array.from(disabledPage.querySelectorAll('input[type="checkbox"]'));
+		expect(disabledInputs).toHaveLength(3);
+		expect(disabledInputs.every((input) => input.hasAttribute("disabled"))).toBe(true);
+
+		const interactiveHtml = renderToString(
+			<MemoryRouter>
+				<MermaidMarkdown source={source} onToggleCheckbox={() => {}} />
+			</MemoryRouter>,
+		);
+		const interactivePage = new JSDOM(interactiveHtml).window.document;
+		const enabledInputs = Array.from(interactivePage.querySelectorAll('input[type="checkbox"]'));
+		expect(enabledInputs).toHaveLength(3);
+		expect(enabledInputs.every((input) => !input.hasAttribute("disabled"))).toBe(true);
+		expect(enabledInputs.map((input) => input.getAttribute("data-checkbox-index"))).toEqual(["0", "1", "2"]);
+	});
+
+	it("indexes multiline task items in parity with findMarkdownCheckboxes", () => {
+		const source = "-\n  [ ] First\n- [ ] Second";
+		expect(findMarkdownCheckboxes(source)).toHaveLength(2);
+		const html = renderToString(
+			<MemoryRouter>
+				<MermaidMarkdown source={source} onToggleCheckbox={() => {}} />
+			</MemoryRouter>,
+		);
+		const inputs = Array.from(new JSDOM(html).window.document.querySelectorAll('input[type="checkbox"]'));
+		expect(inputs.map((input) => input.getAttribute("data-checkbox-index"))).toEqual(["0", "1"]);
 	});
 });

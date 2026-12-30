@@ -158,6 +158,26 @@ function DocumentSession({
 	const writing = useRef(false);
 	const mounted = useRef(false);
 	const latestRead = useRef(0);
+	const checkboxQueueRef = useRef<Promise<void>>(Promise.resolve());
+	const pendingCheckboxCountRef = useRef(0);
+	const queueEpochRef = useRef(0);
+	const latestRecordRevisionRef = useRef<string | undefined>(record?.revision);
+	latestRecordRevisionRef.current = record?.revision;
+	const checkboxRevisionRef = useRef<{ identity: string; revision: string | undefined }>({
+		identity,
+		revision: record?.revision,
+	});
+	useEffect(() => {
+		if (checkboxRevisionRef.current.identity !== identity) {
+			queueEpochRef.current++;
+			pendingCheckboxCountRef.current = 0;
+			checkboxRevisionRef.current = { identity, revision: record?.revision };
+			return;
+		}
+		if (pendingCheckboxCountRef.current === 0) {
+			checkboxRevisionRef.current = { identity, revision: record?.revision };
+		}
+	}, [identity, record?.revision]);
 	const [saveError, setSaveError] = useState("");
 	const [savedTitle, setSavedTitle] = useState("");
 	const editor = useOpenInEditor(identity);
@@ -200,6 +220,9 @@ function DocumentSession({
 				if (!matchesDocument(updated, identity, kind)) {
 					setReadError(new ApiError(documentNotFoundMessage(identity), 404));
 					return;
+				}
+				if (pendingCheckboxCountRef.current === 0) {
+					checkboxRevisionRef.current = { identity, revision: updated.revision };
 				}
 				onLoaded(updated);
 				setReady(true);
@@ -295,6 +318,49 @@ function DocumentSession({
 			writing.current = false;
 			if (mounted.current) setBusy(false);
 		}
+	}
+
+	function toggleCheckbox(index: number, checked: boolean) {
+		if (!writable || !record || editing || record.archived) return;
+		const epoch = queueEpochRef.current;
+		pendingCheckboxCountRef.current++;
+		const next = checkboxQueueRef.current
+			.then(async () => {
+				if (!mounted.current || epoch !== queueEpochRef.current || checkboxRevisionRef.current.identity !== identity) {
+					pendingCheckboxCountRef.current = Math.max(0, pendingCheckboxCountRef.current - 1);
+					return;
+				}
+				setSaveError("");
+				let updated: Document;
+				try {
+					updated = await apiClient.toggleDocCheckbox(
+						identity,
+						{ index, checked, expectedRevision: checkboxRevisionRef.current.revision },
+						kind,
+					);
+				} finally {
+					pendingCheckboxCountRef.current = Math.max(0, pendingCheckboxCountRef.current - 1);
+				}
+				if (mounted.current && epoch === queueEpochRef.current) {
+					checkboxRevisionRef.current = { identity, revision: updated.revision };
+					latestRead.current++;
+					onLoaded(updated);
+					setReadError(null);
+				}
+				await onRefreshData();
+			})
+			.catch((error) => {
+				if (!mounted.current || epoch !== queueEpochRef.current) return;
+				if (isRecordChangedError(error)) {
+					queueEpochRef.current++;
+					checkboxRevisionRef.current = { identity, revision: latestRecordRevisionRef.current };
+					setRetry((count) => count + 1);
+				} else if (pendingCheckboxCountRef.current === 0) {
+					checkboxRevisionRef.current = { identity, revision: latestRecordRevisionRef.current };
+				}
+				setSaveError(error instanceof Error ? error.message : String(error));
+			});
+		checkboxQueueRef.current = next;
 	}
 
 	function saveText() {
@@ -598,7 +664,12 @@ function DocumentSession({
 			) : (
 				<div className="record-markdown task-markdown" data-color-mode={theme} data-record-prose>
 					{content.trim() ? (
-						<MermaidMarkdown source={content} theme={theme} omitLeadingTitle={title} />
+						<MermaidMarkdown
+							source={content}
+							theme={theme}
+							omitLeadingTitle={title}
+							onToggleCheckbox={writable && record && !editing && !record.archived ? toggleCheckbox : undefined}
+						/>
 					) : (
 						<p className="text-ink-3">{t("docs.noContentYet")}</p>
 					)}

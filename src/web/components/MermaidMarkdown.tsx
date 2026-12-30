@@ -21,7 +21,31 @@ interface Props {
 	theme?: "light" | "dark";
 	omitLeadingTitle?: string;
 	sectionHeadings?: ReadonlyMap<number, string>;
+	/** Called with sequential checkbox index and next state. Omitting keeps checkboxes disabled. */
+	onToggleCheckbox?: (index: number, checked: boolean) => void;
 }
+
+type HastNode = {
+	tagName?: string;
+	properties?: Record<string, unknown>;
+	children?: HastNode[];
+};
+
+/** Tag rendered GFM task-list checkboxes with their sequential index so clicks stay independent of preview byte offsets. */
+function markTaskListCheckboxIndices() {
+	return (tree: HastNode) => {
+		let index = 0;
+		const visit = (node: HastNode) => {
+			if (node.tagName === "input" && node.properties?.type === "checkbox") {
+				node.properties.dataCheckboxIndex = index++;
+			}
+			for (const child of node.children ?? []) visit(child);
+		};
+		visit(tree);
+	};
+}
+
+const REHYPE_PLUGINS = [markTaskListCheckboxIndices];
 
 /**
  * Remark plugin that switches HTML syntax off in the Markdown parser, so tag-like text such
@@ -147,12 +171,21 @@ function MarkdownHeading({ node: _node, "data-record-title": repeatedTitle, ...p
 
 const MARKDOWN_COMPONENTS = { a: MarkdownLink, h1: MarkdownHeading };
 
-export default function MermaidMarkdown({ source, theme = "light", omitLeadingTitle, sectionHeadings }: Props) {
+export default function MermaidMarkdown({
+	source,
+	theme = "light",
+	omitLeadingTitle,
+	sectionHeadings,
+	onToggleCheckbox,
+}: Props) {
 	const ref = useRef<HTMLDivElement | null>(null);
 	const { canWrite, projectId, workspaceRecords } = useBrowserAccess();
 	const recordLinkIndices = useRecordLinkIndices();
 	// Combined sections already hid comments before measuring their heading offsets.
-	const preview = useMemo(() => sectionHeadings ? source : withoutProseComments(source), [source, sectionHeadings]);
+	const preview = useMemo(() => (sectionHeadings ? source : withoutProseComments(source)), [source, sectionHeadings]);
+	const latest = useRef({ onToggleCheckbox });
+	latest.current = { onToggleCheckbox };
+	const canToggle = onToggleCheckbox !== undefined;
 	const remarkPlugins = useMemo(() => {
 		const links = createTaskIdLinkPlugin(recordLinkIndices);
 		return [
@@ -162,6 +195,29 @@ export default function MermaidMarkdown({ source, theme = "light", omitLeadingTi
 			links,
 		];
 	}, [omitLeadingTitle, recordLinkIndices, sectionHeadings]);
+	const components = useMemo(() => {
+		if (!canToggle) return MARKDOWN_COMPONENTS;
+		function TaskListCheckbox({
+			node: _node,
+			"data-checkbox-index": rawIndex,
+			...props
+		}: ComponentProps<"input"> & { node?: unknown; "data-checkbox-index"?: number | string }) {
+			if (props.type !== "checkbox" || rawIndex === undefined) return <input {...props} />;
+			const index = Number(rawIndex);
+			if (!Number.isInteger(index) || index < 0) return <input {...props} />;
+			return (
+				<input
+					{...props}
+					data-checkbox-index={index}
+					checked={Boolean(props.checked)}
+					disabled={false}
+					className={props.className ? `${props.className} checkbox focus-ring cursor-pointer` : "checkbox focus-ring cursor-pointer"}
+					onChange={(event) => latest.current.onToggleCheckbox?.(index, event.target.checked)}
+				/>
+			);
+		}
+		return { ...MARKDOWN_COMPONENTS, input: TaskListCheckbox };
+	}, [canToggle]);
 
 	useEffect(() => {
 		if (!ref.current) return;
@@ -184,7 +240,8 @@ export default function MermaidMarkdown({ source, theme = "light", omitLeadingTi
 				source={preview}
 				urlTransform={canWrite ? (url, key) => liveLinkUrl(url, key, projectId, workspaceRecords) : publishedLinkUrl}
 				remarkPlugins={remarkPlugins}
-				components={MARKDOWN_COMPONENTS}
+				rehypePlugins={REHYPE_PLUGINS}
+				components={components}
 			/>
 		</div>
 	);

@@ -32,6 +32,7 @@ import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/wo
 import { WorkspaceWatch } from "../core/workspace-watch.ts";
 import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
+import { isTaskMarkdownCheckboxField } from "../markdown/task-list.ts";
 import type { SearchResult, Task } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
@@ -312,6 +313,9 @@ export class BrowserProject {
 			},
 			"/api/tasks/:id/promote-answer": {
 				POST: (req: Request & { params: { id: string } }) => this.handlePromoteTaskAnswer(req, req.params.id),
+			},
+			"/api/tasks/:id/toggle-checkbox": {
+				POST: (req: Request & { params: { id: string } }) => this.handleToggleTaskCheckbox(req, req.params.id),
 			},
 			"/api/tasks/:id/archive": {
 				POST: async (req: Request & { params: { id: string } }) => await this.handleArchiveTask(req.params.id),
@@ -679,6 +683,48 @@ export class BrowserProject {
 		const { task, ...report } = result;
 		if (report.newId) this.broadcastDataUpdated();
 		return Response.json({ ...(await this.taskDetail(task)), ...(report.newId ? { linkChanges: report } : {}) });
+	}
+
+	private async handleToggleTaskCheckbox(req: Request, taskId: string): Promise<Response> {
+		let body: unknown;
+		try {
+			body = await req.json();
+		} catch {
+			return Response.json({ error: "Invalid request payload" }, { status: 400 });
+		}
+		if (!body || typeof body !== "object" || Array.isArray(body)) {
+			return Response.json({ error: "Invalid request payload" }, { status: 400 });
+		}
+		const payload = body as Record<string, unknown>;
+		if (
+			!isTaskMarkdownCheckboxField(payload.field) ||
+			!Number.isInteger(payload.index) ||
+			(payload.index as number) < 0 ||
+			typeof payload.checked !== "boolean" ||
+			(payload.expectedRevision !== undefined && typeof payload.expectedRevision !== "string")
+		) {
+			return Response.json({ error: "Provide a valid field, checkbox index, and checked state." }, { status: 400 });
+		}
+		try {
+			const task = await this.core.toggleTaskMarkdownCheckbox(taskId, {
+				field: payload.field,
+				index: payload.index as number,
+				checked: payload.checked,
+				expectedRevision: payload.expectedRevision,
+			});
+			return Response.json(await this.taskDetail(task));
+		} catch (error) {
+			if (error instanceof RecordChangedError) return recordChangedResponse(error);
+			if (isAmbiguousIdError(error) || isAmbiguousTaskIdError(error) || isTaskLockError(error)) {
+				return Response.json({ error: error.message }, { status: 409 });
+			}
+			if (error instanceof RecordRefusedError) {
+				return Response.json({ error: error.message }, { status: 400 });
+			}
+			const message = formatErrorForWeb(error instanceof Error ? error.message : "Failed to update checkbox");
+			const status = /^(?:Task|Draft) not found:/i.test(message) ? 404 : 400;
+			return Response.json({ error: message }, { status });
+		}
 	}
 
 	private async handleArchiveTask(taskId: string): Promise<Response> {
