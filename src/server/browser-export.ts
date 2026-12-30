@@ -11,7 +11,7 @@ import type { BacklogConfig, Decision, Document, Milestone, Task } from "../type
 import { decisionIdKey } from "../utils/decision-id.ts";
 import { buildDependencyGraph } from "../utils/dependency-graph.ts";
 import { documentStoreKey } from "../utils/document-id.ts";
-import { withFileLock } from "../utils/file-lock.ts";
+import { assertActiveLocksHeld, withFileLock } from "../utils/file-lock.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import browserBundle from "../web/index.html";
@@ -246,6 +246,7 @@ async function writeBrowserSite(
 	const temporaryIndex = resolve(directory, `.backlog-index-${crypto.randomUUID()}.tmp`);
 	try {
 		await Bun.write(temporaryIndex, renderExportPage(html, snapshot, assets));
+		assertActiveLocksHeld();
 		await rename(temporaryIndex, indexPath);
 		await pruneAttachments();
 	} finally {

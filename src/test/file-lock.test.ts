@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, rmdir, utimes } from "node:fs/promises";
 import { join } from "node:path";
-import { acquireFileLock, isFileLockHeld, withFileLock, withOrderedLocks } from "../utils/file-lock.ts";
+import {
+	acquireFileLock,
+	assertActiveLocksHeld,
+	isFileLockHeld,
+	withFileLock,
+	withOrderedLocks,
+} from "../utils/file-lock.ts";
 import { createUniqueTestDir, safeCleanup } from "./test-utils.ts";
 
 describe("file-lock", () => {
@@ -130,5 +136,38 @@ console.log(JSON.stringify({ before, after: count() }));
 			}),
 		).rejects.toThrow("boom");
 		expect(events).toEqual(["acquire:x", "acquire:y", "boom", "release:y", "release:x"]);
+	});
+
+	it("fails fast from withFileLock and throws from assertActiveLocksHeld when a lock is compromised", async () => {
+		const outerLock = join(testDir, "outer.lock");
+		const innerLock = join(testDir, "inner.lock");
+		let finishPending: (() => void) | undefined;
+		const pending = new Promise<void>((resolve) => {
+			finishPending = resolve;
+		});
+		let guardedError: unknown;
+
+		const run = withFileLock(outerLock, { staleMs: 2_000 }, async () => {
+			assertActiveLocksHeld();
+			await withFileLock(innerLock, { staleMs: 2_000 }, async () => {
+				assertActiveLocksHeld();
+			});
+			await rmdir(outerLock);
+			await pending;
+			try {
+				assertActiveLocksHeld();
+			} catch (error) {
+				guardedError = error;
+				throw error;
+			}
+		});
+
+		const started = Date.now();
+		await expect(run).rejects.toMatchObject({ code: "ECOMPROMISED" });
+		expect(Date.now() - started).toBeLessThan(3_000);
+
+		finishPending?.();
+		await Bun.sleep(20);
+		expect(guardedError).toMatchObject({ code: "ECOMPROMISED" });
 	});
 });

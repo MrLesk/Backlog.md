@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { rmdirSync } from "node:fs";
 import { mkdir, rmdir, stat, utimes } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -25,10 +26,19 @@ interface ActiveLock {
 	released: boolean;
 	timer: ReturnType<typeof setTimeout> | null;
 	compromisedError: Error | null;
+	onLost?: (error: Error) => void;
 	onCompromised?: (error: Error) => void;
 }
 
 const activeLocks = new Map<string, ActiveLock>();
+const heldLocks = new AsyncLocalStorage<ActiveLock[]>();
+
+/** Throw ECOMPROMISED if any lock held by the current async flow was lost. */
+export function assertActiveLocksHeld(): void {
+	for (const entry of heldLocks.getStore() ?? []) {
+		if (entry.compromisedError) throw entry.compromisedError;
+	}
+}
 
 function codedError(message: string, code: "ELOCKED" | "ECOMPROMISED", cause?: unknown): Error {
 	const error = cause === undefined ? new Error(message) : new Error(message, { cause });
@@ -75,6 +85,7 @@ function markCompromised(entry: ActiveLock, error: Error): void {
 	}
 	entry.compromisedError = error;
 	untrackLock(entry);
+	entry.onLost?.(error);
 	entry.onCompromised?.(error);
 }
 
@@ -162,8 +173,10 @@ export async function isFileLockHeld(lockPath: string, staleMs = DEFAULT_FILE_LO
 	}
 }
 
-/** Acquire an exclusive directory lock without installing any global signal handlers. */
-export async function acquireFileLock(lockPath: string, options: FileLockOptions = {}): Promise<() => Promise<void>> {
+async function acquireFileLockInternal(
+	lockPath: string,
+	options: FileLockOptions = {},
+): Promise<{ entry: ActiveLock; release: () => Promise<void> }> {
 	const canonicalLockPath = resolve(lockPath);
 	const staleMs = clampStaleMs(options.staleMs);
 	const retries = Math.max(options.retries ?? 0, 0);
@@ -194,7 +207,7 @@ export async function acquireFileLock(lockPath: string, options: FileLockOptions
 			trackLock(entry);
 			scheduleHeartbeat(entry, staleMs);
 
-			return async () => {
+			const release = async () => {
 				if (entry.compromisedError) throw entry.compromisedError;
 				if (entry.released) return;
 				entry.released = true;
@@ -207,6 +220,7 @@ export async function acquireFileLock(lockPath: string, options: FileLockOptions
 					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 				});
 			};
+			return { entry, release };
 		}
 		if (attempt < retries) {
 			await Bun.sleep(retryDelay(options));
@@ -216,17 +230,30 @@ export async function acquireFileLock(lockPath: string, options: FileLockOptions
 	throw codedError(`Lock file is already held: ${canonicalLockPath}`, "ELOCKED");
 }
 
+/** Acquire an exclusive directory lock without installing any global signal handlers. */
+export async function acquireFileLock(lockPath: string, options: FileLockOptions = {}): Promise<() => Promise<void>> {
+	return (await acquireFileLockInternal(lockPath, options)).release;
+}
+
 export async function withFileLock<T>(lockPath: string, options: FileLockOptions, fn: () => Promise<T>): Promise<T> {
-	const release = await acquireFileLock(lockPath, options);
+	const { entry, release } = await acquireFileLockInternal(lockPath, options);
+	const compromised = new Promise<never>((_resolve, reject) => {
+		entry.onLost = reject;
+	});
+	const parent = heldLocks.getStore() ?? [];
+	const operation = heldLocks.run([...parent, entry], async () => await fn());
 	try {
-		const result = await fn();
+		const result = await Promise.race([operation, compromised]);
+		entry.onLost = undefined;
 		await release();
 		return result;
 	} catch (error) {
+		entry.onLost = undefined;
+		operation.catch(() => {});
 		try {
 			await release();
 		} catch {
-			// Preserve the original operation error if lock cleanup also fails.
+			// Preserve the original operation or compromise error if lock cleanup also fails.
 		}
 		throw error;
 	}

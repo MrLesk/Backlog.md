@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { acquireFileLock } from "../utils/file-lock.ts";
+import { assertActiveLocksHeld, withFileLock } from "../utils/file-lock.ts";
 
 export const REMOTE_INTERVAL_MS = 60_000;
 
@@ -37,32 +37,35 @@ export async function refreshOrigin(commonDir: string, force: boolean, fetch: ()
 	};
 	if (!force && recent(await previous())) return;
 	await mkdir(directory, { recursive: true });
-	let release: () => Promise<void>;
+	let entered = false;
 	try {
-		release = await acquireFileLock(`${path}.lock`, {
-			staleMs: 15_000,
-			retries: force ? 110 : 0,
-			retryDelayMs: 100,
-		});
+		await withFileLock(
+			`${path}.lock`,
+			{
+				staleMs: 15_000,
+				retries: force ? 110 : 0,
+				retryDelayMs: 100,
+			},
+			async () => {
+				entered = true;
+				const last = await previous();
+				if (force ? last && last.started >= requested && last.finished === last.success : recent(last)) return;
+				const started = Date.now();
+				let success = false;
+				try {
+					await fetch();
+					success = true;
+				} finally {
+					const finished = Date.now();
+					const update = { started, finished, success: success ? finished : (last?.success ?? 0) };
+					await writeFile(`${path}.tmp`, JSON.stringify(update));
+					assertActiveLocksHeld();
+					await rename(`${path}.tmp`, path);
+				}
+			},
+		);
 	} catch (error) {
-		if (!force && (error as NodeJS.ErrnoException).code === "ELOCKED") return;
+		if (!force && !entered && (error as NodeJS.ErrnoException).code === "ELOCKED") return;
 		throw error;
-	}
-	try {
-		const last = await previous();
-		if (force ? last && last.started >= requested && last.finished === last.success : recent(last)) return;
-		const started = Date.now();
-		let success = false;
-		try {
-			await fetch();
-			success = true;
-		} finally {
-			const finished = Date.now();
-			const update = { started, finished, success: success ? finished : (last?.success ?? 0) };
-			await writeFile(`${path}.tmp`, JSON.stringify(update));
-			await rename(`${path}.tmp`, path);
-		}
-	} finally {
-		await release();
 	}
 }

@@ -60,7 +60,7 @@ import {
 import { normalizeDueDate } from "../utils/due-date.ts";
 import type { DraftIdentityFindings } from "../utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError, RecordRefusedError } from "../utils/entity-id.ts";
-import { withFileLock, withOrderedLocks } from "../utils/file-lock.ts";
+import { assertActiveLocksHeld, withFileLock, withOrderedLocks } from "../utils/file-lock.ts";
 import { isWithin } from "../utils/path-within.ts";
 import {
 	buildGlobPattern,
@@ -1174,6 +1174,7 @@ export class FileSystem {
 				await file.close();
 			}
 			await verifyCheckout();
+			assertActiveLocksHeld();
 			if (!loadedFromPath || !source) {
 				// Claim a new name only after writing every byte. Never overwrite an existing file.
 				await link(temp, targetPath);
@@ -1186,6 +1187,7 @@ export class FileSystem {
 			await this.withRecordMove(async () => {
 				const status = await targetStatus(targetPath, loadedFromPath);
 				if (status === "taken") throw pathTakenError(targetPath);
+				assertActiveLocksHeld();
 				// A case-only rename can already point at the source on this filesystem.
 				if (status === "own") {
 					await rename(loadedFromPath, targetPath);
@@ -1193,6 +1195,7 @@ export class FileSystem {
 					await moveWithoutReplacing(loadedFromPath, targetPath);
 				}
 				try {
+					assertActiveLocksHeld();
 					await replaceRecordFile(temp, await realpath(targetPath));
 				} catch (error) {
 					if (status === "own") await rename(targetPath, loadedFromPath);
