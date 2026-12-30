@@ -6,7 +6,7 @@ import { Core } from "../core/backlog.ts";
 import { mapWorkspaceProjects } from "../file-system/workspace.ts";
 import { BranchWatch } from "../git/branch-watch.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
-import { watchStarterExited } from "../utils/cli-parent.ts";
+import { onTerminationSignals, SIGNAL_EXIT_CODES, watchStarterExited } from "../utils/cli-parent.ts";
 
 /**
  * Sizes and change times of what the read loads: the given files, and the entries of the given
@@ -108,14 +108,11 @@ export async function watchJson(
 		if (error.code === "EPIPE") stop();
 		else fail(error);
 	};
-	const onInterrupt = () => {
-		process.exitCode = 130;
+	const onSignal = (_signal: string, exitCode: number) => {
+		process.exitCode = exitCode;
 		stop();
 	};
-	const onTerminate = () => {
-		process.exitCode = 143;
-		stop();
-	};
+	const onTerminate = () => onSignal("SIGTERM", SIGNAL_EXIT_CODES.SIGTERM);
 
 	// Await each write, including slow pipes. There is only one write and one pending refresh,
 	// never a queue of snapshots. Aborting also releases a write blocked on an unread pipe.
@@ -133,8 +130,7 @@ export async function watchJson(
 			});
 		});
 
-	process.on("SIGINT", onInterrupt);
-	process.on("SIGTERM", onTerminate);
+	const disposeSignals = onTerminationSignals(onSignal);
 	output.on("error", onOutputError);
 	output.on("close", stop);
 	try {
@@ -193,8 +189,7 @@ export async function watchJson(
 	} finally {
 		if (timer) clearInterval(timer);
 		for (const watcher of watchers.values()) watcher.close();
-		process.off("SIGINT", onInterrupt);
-		process.off("SIGTERM", onTerminate);
+		disposeSignals();
 		output.off("close", stop);
 		// Destroyed streams can emit their final error before close. Keep the handler
 		// until then, including when cancellation interrupted a blocked write.

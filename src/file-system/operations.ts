@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import lockfile from "proper-lockfile";
 import { isMap, isScalar, parseDocument as parseYamlDocument } from "yaml";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "../constants/index.ts";
 import { moveWithoutReplacing } from "../core/archived-task-move.ts";
@@ -61,6 +60,7 @@ import {
 import { normalizeDueDate } from "../utils/due-date.ts";
 import type { DraftIdentityFindings } from "../utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError, RecordRefusedError } from "../utils/entity-id.ts";
+import { assertActiveLocksHeld, withFileLock, withOrderedLocks } from "../utils/file-lock.ts";
 import { isWithin } from "../utils/path-within.ts";
 import {
 	buildGlobPattern,
@@ -894,19 +894,20 @@ export class FileSystem {
 	async withSharedTaskLocks<T>(ids: string[], apply: (project: string) => Promise<T>): Promise<T> {
 		const { locksDir, project } = await this.getCreateLockTarget(this.backlogDir);
 		const keys = [...new Set(ids.map((id) => canonicalTaskId(id)))].sort();
-		const acquire = async (index: number): Promise<T> => {
-			const id = keys[index];
-			if (!id) return apply(project);
-			const key = createHash("sha256").update(id).digest("hex");
-			return this.withLockTarget(
-				undefined,
-				join(locksDir, `fields-${key}`),
-				{ staleMs: DEFAULT_CREATE_LOCK_STALE_MS, retries: 0, retryDelayMs: 0 },
-				(error) => this.toTaskLockError(error, id),
-				() => acquire(index + 1),
-			);
-		};
-		return acquire(0);
+		return withOrderedLocks(
+			keys,
+			(id, next) => {
+				const key = createHash("sha256").update(id).digest("hex");
+				return this.withLockTarget(
+					undefined,
+					join(locksDir, `fields-${key}`),
+					{ staleMs: DEFAULT_CREATE_LOCK_STALE_MS, retries: 0, retryDelayMs: 0 },
+					(error) => this.toTaskLockError(error, id),
+					next,
+				);
+			},
+			() => apply(project),
+		);
 	}
 
 	// Uses a maintained lockfile with stale-lock recovery.
@@ -952,12 +953,9 @@ export class FileSystem {
 	 * It fails fast instead of waiting: on contention the caller (human or agent) decides
 	 * whether to retry, and nothing is merged or overwritten behind their back.
 	 *
-	 * The lock target is the task file itself because proper-lockfile keys its in-process
-	 * lock registry by target path: a shared target with per-task lockfile paths would
-	 * clobber concurrent locks held by one process. Unlike the create lock, the lockfile
-	 * lives under this project's backlog directory rather than the shared git common dir:
-	 * an edit protects one file, so sibling worktrees editing their own copy of a task must
-	 * not fail each other.
+	 * Unlike the create lock, the lockfile lives under this project's backlog directory rather than
+	 * the shared git common dir: an edit protects one file, so sibling worktrees editing their own
+	 * copy of a task must not fail each other.
 	 */
 	async withTaskLock<T>(task: Pick<Task, "id" | "filePath">, fn: () => Promise<T>): Promise<T> {
 		const filePath = task.filePath?.trim();
@@ -1028,14 +1026,7 @@ export class FileSystem {
 		const uniqueTasks = Array.from(new Map(tasks.map((task) => [canonicalTaskId(task.id), task])).values()).sort(
 			(left, right) => left.id.localeCompare(right.id),
 		);
-
-		const acquire = async (index: number): Promise<T> => {
-			const task = uniqueTasks[index];
-			if (!task) return await fn();
-			return await this.withTaskLock(task, async () => await acquire(index + 1));
-		};
-
-		return await acquire(0);
+		return await withOrderedLocks(uniqueTasks, (task, next) => this.withTaskLock(task, next), fn);
 	}
 
 	/** Draft counterpart of {@link withTaskLocks}: every draft lock is held, in a stable order, before `fn` runs. */
@@ -1043,27 +1034,13 @@ export class FileSystem {
 		const ordered = Array.from(new Map(references.map((reference) => [reference.filePath, reference])).values()).sort(
 			(left, right) => left.canonicalId.localeCompare(right.canonicalId),
 		);
-
-		const acquire = async (index: number): Promise<T> => {
-			const reference = ordered[index];
-			if (!reference) return await fn();
-			return await this.withDraftLock(reference, async () => await acquire(index + 1));
-		};
-
-		return await acquire(0);
+		return await withOrderedLocks(ordered, (reference, next) => this.withDraftLock(reference, next), fn);
 	}
 
 	/** Decision counterpart of {@link withTaskLocks}: the lock of every decision ID is held, in a stable order, before `fn` runs. */
 	async withDecisionLocks<T>(decisionIds: string[], fn: () => Promise<T>): Promise<T> {
 		const ordered = Array.from(new Set(decisionIds.map((id) => decisionIdKey(id) ?? id))).sort();
-
-		const acquire = async (index: number): Promise<T> => {
-			const id = ordered[index];
-			if (!id) return await fn();
-			return await this.withContentRecordLock("decision", id, async () => await acquire(index + 1));
-		};
-
-		return await acquire(0);
+		return await withOrderedLocks(ordered, (id, next) => this.withContentRecordLock("decision", id, next), fn);
 	}
 
 	private async withLockTarget<T>(
@@ -1073,43 +1050,24 @@ export class FileSystem {
 		toError: (error: unknown) => Error,
 		fn: () => Promise<T>,
 	): Promise<T> {
-		await mkdir(dirname(lockDir), { recursive: true });
-
-		let release: (() => Promise<void>) | undefined;
+		let ran = false;
 		try {
-			// Without an existing target, proper-lockfile can use the per-ID lock directory itself as its registry key.
-			release = await lockfile.lock(existingTarget ?? lockDir, {
-				lockfilePath: lockDir,
-				realpath: existingTarget !== undefined,
-				stale: Math.max(settings.staleMs, 2_000),
-				retries: {
+			return await withFileLock(
+				lockDir,
+				{
+					requireTarget: existingTarget,
+					staleMs: settings.staleMs,
 					retries: settings.retries,
-					factor: 1,
-					minTimeout: settings.retryDelayMs,
-					maxTimeout: settings.retryDelayMs,
-					randomize: false,
+					retryDelayMs: settings.retryDelayMs,
 				},
-			});
+				async () => {
+					ran = true;
+					return await fn();
+				},
+			);
 		} catch (error) {
-			throw toError(error);
-		}
-
-		try {
-			const result = await fn();
-			try {
-				await release?.();
-			} catch (error) {
-				throw toError(error);
-			}
-			return result;
-		} catch (error) {
-			if (release) {
-				try {
-					await release();
-				} catch {
-					// Preserve the original operation error if lock cleanup also fails.
-				}
-			}
+			const code = (error as NodeJS.ErrnoException | undefined)?.code;
+			if (!ran || code === "ECOMPROMISED") throw toError(error);
 			throw error;
 		}
 	}
@@ -1216,6 +1174,7 @@ export class FileSystem {
 				await file.close();
 			}
 			await verifyCheckout();
+			assertActiveLocksHeld();
 			if (!loadedFromPath || !source) {
 				// Claim a new name only after writing every byte. Never overwrite an existing file.
 				await link(temp, targetPath);
@@ -1228,6 +1187,7 @@ export class FileSystem {
 			await this.withRecordMove(async () => {
 				const status = await targetStatus(targetPath, loadedFromPath);
 				if (status === "taken") throw pathTakenError(targetPath);
+				assertActiveLocksHeld();
 				// A case-only rename can already point at the source on this filesystem.
 				if (status === "own") {
 					await rename(loadedFromPath, targetPath);
@@ -1235,6 +1195,7 @@ export class FileSystem {
 					await moveWithoutReplacing(loadedFromPath, targetPath);
 				}
 				try {
+					assertActiveLocksHeld();
 					await replaceRecordFile(temp, await realpath(targetPath));
 				} catch (error) {
 					if (status === "own") await rename(targetPath, loadedFromPath);

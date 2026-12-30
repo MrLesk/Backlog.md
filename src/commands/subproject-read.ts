@@ -47,6 +47,7 @@ import {
 	formatSearchResultRow,
 	formatTaskListRow,
 } from "../formatters/list-row-plain-text.ts";
+import { exitIfTerminated } from "../utils/cli-parent.ts";
 import { formatDuplicateTaskIdWarning, formatUnreadableTaskFilesWarning } from "../utils/duplicate-detection.ts";
 import { formatListWindowFooter, type ListWindow, printListWindow, selectListWindow } from "../utils/list-window.ts";
 import type { ReadOutputMode } from "../utils/read-output-mode.ts";
@@ -112,7 +113,7 @@ async function watchWorkspaceTasks(
 			return formatWorkspaceTasksPlain(collected, listWindow);
 		},
 	);
-	if (process.exitCode === 130 || process.exitCode === 143) process.exit(process.exitCode);
+	exitIfTerminated();
 }
 
 /**

@@ -169,7 +169,7 @@ import { scrollableViewer } from "./ui/tui.ts";
 import { normalizeProjectBacklogDirectory } from "./utils/backlog-directory.ts";
 import { REMOTE_ACCESS_WARNING } from "./utils/browser-host.ts";
 import { CLEANUP_AGE_OPTIONS } from "./utils/cleanup-age.ts";
-import { onBrowserInterrupt, onLauncherExit } from "./utils/cli-parent.ts";
+import { exitIfTerminated, onLauncherExit, onTerminationSignals } from "./utils/cli-parent.ts";
 import { documentSelector } from "./utils/document-id.ts";
 import {
 	type ContentIdentityReport,
@@ -2608,7 +2608,7 @@ addListWindowOptions(taskListCommand)
 		// Bun can retain a native stdout write after stream destruction when the reader
 		// stops draining a pipe. Watch cleanup has finished; do not wait for that reader
 		// after an explicit termination request.
-		if (process.exitCode === 130 || process.exitCode === 143) process.exit(process.exitCode);
+		exitIfTerminated();
 	});
 
 function printTaskUpdate(label: string, previousId: string, result: TaskEditResult) {
@@ -5921,6 +5921,8 @@ const browserCmd = program
 	)
 	.addHelpText("after", `\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\n${"=".repeat(72)}\n`)
 	.action(async (options) => {
+		let disposeSignals: (() => void) | undefined;
+		let disposeLauncher: (() => void) | undefined;
 		try {
 			const cwd = await requireRuntimeCwd();
 			const context = await findBacklogContext(cwd);
@@ -5985,6 +5987,7 @@ const browserCmd = program
 			const shutdown = async (signal?: string) => {
 				if (shuttingDown) return;
 				shuttingDown = true;
+				disposeLauncher?.();
 				const reason = signal ? `Received ${signal}` : "Launcher exited";
 				console.log(`\n${reason}. Shutting down server...`);
 				try {
@@ -5996,14 +5999,13 @@ const browserCmd = program
 				}
 			};
 
-			onBrowserInterrupt(() => void shutdown("SIGINT"));
-			process.on("SIGTERM", () => void shutdown("SIGTERM"));
-			process.on("SIGQUIT", () => void shutdown("SIGQUIT"));
-			process.on("SIGHUP", () => void shutdown("SIGHUP"));
-			onLauncherExit(() => void shutdown());
+			disposeSignals = onTerminationSignals((signal) => void shutdown(signal), { allowSecondInterrupt: true });
+			disposeLauncher = onLauncherExit(() => void shutdown());
 
 			if (!shuttingDown) await server.start(port, options.open !== false, host);
 		} catch (err) {
+			disposeSignals?.();
+			disposeLauncher?.();
 			reportCommandFailure("Failed to start browser interface", err);
 		}
 	});
