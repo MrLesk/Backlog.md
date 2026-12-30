@@ -1,1 +1,1 @@
-globalThis.dispatchEvent(new CustomEvent("groma:published-version", { detail: 1798667141546 }));
+globalThis.dispatchEvent(new CustomEvent("groma:published-version", { detail: 1798667336743 }));
