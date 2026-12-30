@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import type { Task } from "../types/index.ts";
+import { findMarkdownCheckboxes } from "../markdown/task-list.ts";
 import MermaidMarkdown from "../web/components/MermaidMarkdown.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
@@ -302,5 +303,17 @@ describe("MermaidMarkdown", () => {
 		expect(enabledInputs).toHaveLength(3);
 		expect(enabledInputs.every((input) => !input.hasAttribute("disabled"))).toBe(true);
 		expect(enabledInputs.map((input) => input.getAttribute("data-checkbox-index"))).toEqual(["0", "1", "2"]);
+	});
+
+	it("indexes multiline task items in parity with findMarkdownCheckboxes", () => {
+		const source = "-\n  [ ] First\n- [ ] Second";
+		expect(findMarkdownCheckboxes(source)).toHaveLength(2);
+		const html = renderToString(
+			<MemoryRouter>
+				<MermaidMarkdown source={source} onToggleCheckbox={() => {}} />
+			</MemoryRouter>,
+		);
+		const inputs = Array.from(new JSDOM(html).window.document.querySelectorAll('input[type="checkbox"]'));
+		expect(inputs.map((input) => input.getAttribute("data-checkbox-index"))).toEqual(["0", "1"]);
 	});
 });

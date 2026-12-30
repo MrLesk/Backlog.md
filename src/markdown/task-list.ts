@@ -17,8 +17,8 @@ export interface MarkdownCheckboxItem {
 	markOffset: number;
 }
 
-/** A list marker (`-`, `*`, `+`, `1.` or `1)`), spacing, and GFM task-list box with the mark captured. */
-const TASK_LIST_ITEM_START = /^(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\](?=[ \t\r\n]|$)/;
+/** GFM task-list box at the start of a list item's first paragraph, requiring trailing whitespace and content. */
+const TASK_BOX_START = /^\[([ xX])\][ \t\r\n]+(?=\S)/;
 
 export function isTaskMarkdownCheckboxField(value: unknown): value is TaskMarkdownCheckboxField {
 	return typeof value === "string" && (TASK_MARKDOWN_FIELDS as readonly string[]).includes(value);
@@ -30,25 +30,37 @@ export function findMarkdownCheckboxes(source: string): MarkdownCheckboxItem[] {
 	const tree = fromMarkdown(text, { extensions: [literalHtml] });
 	const items: MarkdownCheckboxItem[] = [];
 
-	function visit(node: { type: string; position?: { start?: { offset?: number } }; children?: unknown[] }) {
+	function visit(node: {
+		type: string;
+		position?: { start?: { offset?: number }; end?: { offset?: number } };
+		children?: unknown[];
+	}) {
 		if (node.type === "code" || node.type === "inlineCode") return;
 		if (node.type === "listItem") {
-			const offset = node.position?.start?.offset;
-			const firstChild = node.children?.[0] as { type?: string } | undefined;
-			if (offset !== undefined && firstChild?.type === "paragraph") {
-				const match = TASK_LIST_ITEM_START.exec(text.slice(offset));
+			const firstChild = node.children?.[0] as
+				| { type?: string; position?: { start?: { offset?: number }; end?: { offset?: number } } }
+				| undefined;
+			const startOffset = firstChild?.position?.start?.offset;
+			const endOffset = firstChild?.position?.end?.offset;
+			if (firstChild?.type === "paragraph" && startOffset !== undefined && endOffset !== undefined) {
+				const match = TASK_BOX_START.exec(text.slice(startOffset, endOffset));
 				if (match) {
-					const visibleMarkOffset = offset + match[0].length - 2;
 					items.push({
 						index: items.length,
 						checked: match[1] !== " ",
-						markOffset: mapOffset(visibleMarkOffset),
+						markOffset: mapOffset(startOffset + 1),
 					});
 				}
 			}
 		}
 		for (const child of node.children ?? []) {
-			visit(child as { type: string; position?: { start?: { offset?: number } }; children?: unknown[] });
+			visit(
+				child as {
+					type: string;
+					position?: { start?: { offset?: number }; end?: { offset?: number } };
+					children?: unknown[];
+				},
+			);
 		}
 	}
 

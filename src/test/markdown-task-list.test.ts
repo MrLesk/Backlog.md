@@ -46,6 +46,26 @@ describe("markdown task-list checkbox toggling", () => {
 		expect(toggledFinal.source).toContain("- [ ] Inside HTML comment\r\n");
 	});
 
+	it("matches multiline task items and ignores non-GFM forms", () => {
+		const source = [
+			"-",
+			"  [ ] First multiline",
+			"- [ ] Second",
+			"1.",
+			"   [X] Ordered multiline",
+			"> -",
+			">   [ ] Quoted multiline",
+			"- [x]",
+			"- [x] ",
+			"- [ ]item",
+			"- \\[ ] escaped",
+		].join("\n");
+
+		expect(findMarkdownCheckboxes(source).map((item) => item.checked)).toEqual([false, false, true, false]);
+		const toggled = toggleMarkdownCheckbox(source, 0, true);
+		expect(toggled.source).toContain("  [x] First multiline\n- [ ] Second");
+	});
+
 	it("rejects out-of-range and negative indices", () => {
 		expect(() => toggleMarkdownCheckbox("- [ ] Only one", -1, true)).toThrow(RecordRefusedError);
 		expect(() => toggleMarkdownCheckbox("- [ ] Only one", 1, true)).toThrow(RecordRefusedError);

@@ -380,10 +380,12 @@ export default function TaskDetails({
           task: updated, isCreateMode: false, isDraftMode, availableStatuses,
           defaultDefinitionOfDone, createModeAssignee,
         });
-        if (field === "description") setDescription(updated.description ?? "");
-        else if (field === "implementationPlan") setPlan(updated.implementationPlan ?? "");
-        else if (field === "implementationNotes") setNotes(updated.implementationNotes ?? "");
-        else setFinalSummary(updated.finalSummary ?? "");
+        if (modeRef.current !== "edit") {
+          if (field === "description") setDescription(updated.description ?? "");
+          else if (field === "implementationPlan") setPlan(updated.implementationPlan ?? "");
+          else if (field === "implementationNotes") setNotes(updated.implementationNotes ?? "");
+          else setFinalSummary(updated.finalSummary ?? "");
+        }
         onTaskUpdated?.(updated);
       }
       return updated;
@@ -464,7 +466,7 @@ export default function TaskDetails({
       return;
     }
     // While a file is open the page has no Edit button, so E does not edit either.
-    if (mode !== "preview" || viewedFile || isEditableKeyboardTarget(e.target)) {
+    if (mode !== "preview" || viewedFile || hasPendingUpdates || isEditableKeyboardTarget(e.target)) {
       return;
     }
     if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -767,6 +769,7 @@ export default function TaskDetails({
     const session = editSessionRef.current;
     const isCurrent = () => recordIdentityRef.current === identity && editSessionRef.current === session;
     const incomingAtStart = lastIncomingVersionRef.current;
+    const wasEditing = modeRef.current === "edit";
     setRefreshing(true);
     setError(null);
     try {
@@ -781,8 +784,10 @@ export default function TaskDetails({
         return;
       }
       resetForm(next, latest.revision);
-      modeRef.current = "edit";
-      setMode("edit");
+      if (wasEditing) {
+        modeRef.current = "edit";
+        setMode("edit");
+      }
       if (onSaved) await onSaved();
     } catch (err) {
       if (isCurrent()) setError(err instanceof Error ? err.message : String(err));
@@ -1399,7 +1404,7 @@ export default function TaskDetails({
     <Button
       variant="secondary"
       leadingIcon={<EditPencilIcon />}
-      disabled={demoting}
+      disabled={demoting || hasPendingUpdates}
       onClick={() => setMode("edit")}
     >
       {t("common.edit")}
@@ -1445,7 +1450,7 @@ export default function TaskDetails({
         );
       })}
       {demoting && <p role="status" className="text-sm text-ink-2">{t("taskDetails.movingToDrafts")}</p>}
-      {newVersionAvailable && mode === "edit" && (
+      {newVersionAvailable && !isCreateMode && (
         <NewerVersionNotice
           message={t("taskDetails.newerVersion")}
           refreshing={refreshing}
