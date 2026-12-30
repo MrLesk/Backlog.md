@@ -172,8 +172,7 @@ function DocumentSession({
 			checkboxRevisionRef.current = { identity, revision: record?.revision };
 			return;
 		}
-		if (record?.revision !== checkboxRevisionRef.current.revision) {
-			if (pendingCheckboxCountRef.current > 0) queueEpochRef.current++;
+		if (pendingCheckboxCountRef.current === 0) {
 			checkboxRevisionRef.current = { identity, revision: record?.revision };
 		}
 	}, [identity, record?.revision]);
@@ -323,14 +322,20 @@ function DocumentSession({
 		const next = checkboxQueueRef.current
 			.then(async () => {
 				if (!mounted.current || epoch !== queueEpochRef.current || checkboxRevisionRef.current.identity !== identity) {
+					pendingCheckboxCountRef.current = Math.max(0, pendingCheckboxCountRef.current - 1);
 					return;
 				}
 				setSaveError("");
-				const updated = await apiClient.toggleDocCheckbox(
-					identity,
-					{ index, checked, expectedRevision: checkboxRevisionRef.current.revision },
-					kind,
-				);
+				let updated: Document;
+				try {
+					updated = await apiClient.toggleDocCheckbox(
+						identity,
+						{ index, checked, expectedRevision: checkboxRevisionRef.current.revision },
+						kind,
+					);
+				} finally {
+					pendingCheckboxCountRef.current = Math.max(0, pendingCheckboxCountRef.current - 1);
+				}
 				if (mounted.current && epoch === queueEpochRef.current) {
 					checkboxRevisionRef.current = { identity, revision: updated.revision };
 					latestRead.current++;
@@ -346,9 +351,6 @@ function DocumentSession({
 					setRetry((count) => count + 1);
 				}
 				setSaveError(error instanceof Error ? error.message : String(error));
-			})
-			.finally(() => {
-				pendingCheckboxCountRef.current = Math.max(0, pendingCheckboxCountRef.current - 1);
 			});
 		checkboxQueueRef.current = next;
 	}
