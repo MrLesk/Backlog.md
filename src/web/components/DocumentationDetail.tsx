@@ -161,6 +161,8 @@ function DocumentSession({
 	const checkboxQueueRef = useRef<Promise<void>>(Promise.resolve());
 	const pendingCheckboxCountRef = useRef(0);
 	const queueEpochRef = useRef(0);
+	const latestRecordRevisionRef = useRef<string | undefined>(record?.revision);
+	latestRecordRevisionRef.current = record?.revision;
 	const checkboxRevisionRef = useRef<{ identity: string; revision: string | undefined }>({
 		identity,
 		revision: record?.revision,
@@ -218,6 +220,9 @@ function DocumentSession({
 				if (!matchesDocument(updated, identity, kind)) {
 					setReadError(new ApiError(documentNotFoundMessage(identity), 404));
 					return;
+				}
+				if (pendingCheckboxCountRef.current === 0) {
+					checkboxRevisionRef.current = { identity, revision: updated.revision };
 				}
 				onLoaded(updated);
 				setReady(true);
@@ -348,7 +353,10 @@ function DocumentSession({
 				if (!mounted.current || epoch !== queueEpochRef.current) return;
 				if (isRecordChangedError(error)) {
 					queueEpochRef.current++;
+					checkboxRevisionRef.current = { identity, revision: latestRecordRevisionRef.current };
 					setRetry((count) => count + 1);
+				} else if (pendingCheckboxCountRef.current === 0) {
+					checkboxRevisionRef.current = { identity, revision: latestRecordRevisionRef.current };
 				}
 				setSaveError(error instanceof Error ? error.message : String(error));
 			});
