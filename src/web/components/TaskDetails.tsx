@@ -359,7 +359,7 @@ export default function TaskDetails({
   };
 
   const handleToggleMarkdownCheckbox = (field: TaskMarkdownCheckboxField, index: number, checked: boolean) => {
-    if (!task || demoting || isReadOnly || !canEditPreview) return;
+    if (!task || demoting || isReadOnly || !canEditPreview || refreshing || newVersionAvailable) return;
     const identity = recordIdentityRef.current;
     const session = editSessionRef.current;
     const owner = `${identity}\0${session}`;
@@ -466,7 +466,7 @@ export default function TaskDetails({
       return;
     }
     // While a file is open the page has no Edit button, so E does not edit either.
-    if (mode !== "preview" || viewedFile || hasPendingUpdates || isEditableKeyboardTarget(e.target)) {
+    if (mode !== "preview" || viewedFile || hasPendingUpdates || refreshing || isEditableKeyboardTarget(e.target)) {
       return;
     }
     if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1404,7 +1404,7 @@ export default function TaskDetails({
     <Button
       variant="secondary"
       leadingIcon={<EditPencilIcon />}
-      disabled={demoting || hasPendingUpdates}
+      disabled={demoting || hasPendingUpdates || refreshing}
       onClick={() => setMode("edit")}
     >
       {t("common.edit")}

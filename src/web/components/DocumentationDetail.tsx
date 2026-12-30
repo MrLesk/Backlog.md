@@ -159,15 +159,23 @@ function DocumentSession({
 	const mounted = useRef(false);
 	const latestRead = useRef(0);
 	const checkboxQueueRef = useRef<Promise<void>>(Promise.resolve());
-	const revisionRef = useRef<{ identity: string; revision: string | undefined }>({
+	const pendingCheckboxCountRef = useRef(0);
+	const queueEpochRef = useRef(0);
+	const checkboxRevisionRef = useRef<{ identity: string; revision: string | undefined }>({
 		identity,
 		revision: record?.revision,
 	});
-	if (revisionRef.current.identity !== identity) {
-		revisionRef.current = { identity, revision: record?.revision };
-	}
 	useEffect(() => {
-		revisionRef.current = { identity, revision: record?.revision };
+		if (checkboxRevisionRef.current.identity !== identity) {
+			queueEpochRef.current++;
+			pendingCheckboxCountRef.current = 0;
+			checkboxRevisionRef.current = { identity, revision: record?.revision };
+			return;
+		}
+		if (record?.revision !== checkboxRevisionRef.current.revision) {
+			if (pendingCheckboxCountRef.current > 0) queueEpochRef.current++;
+			checkboxRevisionRef.current = { identity, revision: record?.revision };
+		}
 	}, [identity, record?.revision]);
 	const [saveError, setSaveError] = useState("");
 	const [savedTitle, setSavedTitle] = useState("");
@@ -310,27 +318,39 @@ function DocumentSession({
 
 	function toggleCheckbox(index: number, checked: boolean) {
 		if (!writable || !record || editing || record.archived) return;
-		const next = checkboxQueueRef.current.then(async () => {
-			if (!mounted.current) return;
-			setSaveError("");
-			const updated = await apiClient.toggleDocCheckbox(
-				identity,
-				{ index, checked, expectedRevision: revisionRef.current.revision },
-				kind,
-			);
-			if (mounted.current) {
-				latestRead.current++;
-				revisionRef.current = { identity, revision: updated.revision };
-				onLoaded(updated);
-				setReadError(null);
-			}
-			await onRefreshData();
-		});
-		checkboxQueueRef.current = next.catch((error) => {
-			if (!mounted.current) return;
-			setSaveError(error instanceof Error ? error.message : String(error));
-			if (isRecordChangedError(error)) setRetry((count) => count + 1);
-		});
+		const epoch = queueEpochRef.current;
+		pendingCheckboxCountRef.current++;
+		const next = checkboxQueueRef.current
+			.then(async () => {
+				if (!mounted.current || epoch !== queueEpochRef.current || checkboxRevisionRef.current.identity !== identity) {
+					return;
+				}
+				setSaveError("");
+				const updated = await apiClient.toggleDocCheckbox(
+					identity,
+					{ index, checked, expectedRevision: checkboxRevisionRef.current.revision },
+					kind,
+				);
+				if (mounted.current && epoch === queueEpochRef.current) {
+					checkboxRevisionRef.current = { identity, revision: updated.revision };
+					latestRead.current++;
+					onLoaded(updated);
+					setReadError(null);
+				}
+				await onRefreshData();
+			})
+			.catch((error) => {
+				if (!mounted.current || epoch !== queueEpochRef.current) return;
+				if (isRecordChangedError(error)) {
+					queueEpochRef.current++;
+					setRetry((count) => count + 1);
+				}
+				setSaveError(error instanceof Error ? error.message : String(error));
+			})
+			.finally(() => {
+				pendingCheckboxCountRef.current = Math.max(0, pendingCheckboxCountRef.current - 1);
+			});
+		checkboxQueueRef.current = next;
 	}
 
 	function saveText() {
