@@ -41,6 +41,7 @@ Route the CLI and TUI experiences through the new content store/search service. 
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented comprehensive CLI & TUI search integration:
 
 
@@ -74,3 +75,4 @@ Implemented comprehensive CLI & TUI search integration:
 - All TypeScript compilation checks pass (bunx tsc --noEmit)
 - Biome formatting and linting pass (bun run check .)
 - Tests cover search service integration
+<!-- SECTION:NOTES:END -->

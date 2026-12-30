@@ -14,6 +14,7 @@ parent_task_id: task-100
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Create interactive Kanban board using React and shadcn/ui. This will be the main view for users to visualize and manage their tasks in a familiar Kanban-style interface.
 
 ## Component Design
@@ -95,11 +96,13 @@ Each task card will display:
 - ARIA labels for screen readers
 - Focus management during interactions
 - High contrast mode support
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Board displays tasks grouped by status
-- [x] Drag and drop functionality works
-- [x] Tasks show title ID and assignee
-- [x] Board is responsive on mobile
-- [x] Loading and error states handled
+<!-- AC:BEGIN -->
+- [x] #1 Board displays tasks grouped by status
+- [x] #2 Drag and drop functionality works
+- [x] #3 Tasks show title ID and assignee
+- [x] #4 Board is responsive on mobile
+- [x] #5 Loading and error states handled
+<!-- AC:END -->

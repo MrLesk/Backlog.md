@@ -11,15 +11,23 @@ dependencies: []
 ---
 
 ## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement interactive checkbox-style selection for agents during 'backlog init'. Users should select one or multiple agents using space or enter, similar to modern CLI tools.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Interactive checkbox UI replaces current agent selection
-- [x] Users can select one or multiple agents using space and confirm with enter
-- [x] Works consistently across Node and Bun runtimes
-- [x] Task committed to repository
+<!-- AC:BEGIN -->
+- [x] #1 Interactive checkbox UI replaces current agent selection
+- [x] #2 Users can select one or multiple agents using space and confirm with enter
+- [x] #3 Works consistently across Node and Bun runtimes
+- [x] #4 Task committed to repository
+<!-- AC:END -->
 
 ## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
 - Added `prompts` dependency for interactive CLI prompts.
 - Replaced numeric input with `multiselect` checkbox prompt in `src/cli.ts`.
 - Supports selecting multiple agent instruction files with space/enter.
+<!-- SECTION:NOTES:END -->

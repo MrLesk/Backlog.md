@@ -12,6 +12,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Background
 
 Current `backlog task edit <id> --notes` replaces the entire Implementation Notes section. In practice, we often want to append notes incrementally (e.g., while progressing a task or after each significant change), without overwriting the prior notes.
@@ -46,6 +47,7 @@ Non-goals
 
 - No change to web UI in this task.
 - Do not auto-annotate with timestamps or authors; keep content literal and agent-controlled.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -62,15 +64,17 @@ Non-goals
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add --append-notes to task edit (append, not replace)
 2. Implement append logic: detect/insert Implementation Notes after Plan, else AC, else Description, else end; normalize with exactly one blank line between chunks
 3. Support multiple --append-notes flags per call; append in given order; preserve literal newlines; keep --notes existing create/edit behavior as replace/set
 4. Add tests: existing notes, no notes, with Plan present, multi-line content, multiple appends (via edit)
 5. Update README + Agent Guidelines with examples and newline guidance
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented append behavior for Implementation Notes via `task edit --append-notes` (append-only).
 
 - Preserves literal newlines; normalizes a single blank line between appended chunks
@@ -83,3 +87,4 @@ Added comprehensive tests for: existing notes append, create-when-missing (with 
 Updated README and Agent Guidelines with examples and newline handling guidance.
 
 Validation: bun test (all green), bunx tsc --noEmit, and bun run check . passed.
+<!-- SECTION:NOTES:END -->

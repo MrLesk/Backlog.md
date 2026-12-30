@@ -13,15 +13,20 @@ parent_task_id: task-41
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Render the Kanban board using bblessed widgets with optional vertical layout.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Columns and tasks rendered with bblessed layouts
-- [x] Support horizontal and vertical modes
-- [x] Works on Node and Bun
+<!-- AC:BEGIN -->
+- [x] #1 Columns and tasks rendered with bblessed layouts
+- [x] #2 Support horizontal and vertical modes
+- [x] #3 Works on Node and Bun
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented Kanban board rendering using blessed's scrollable viewer:
 
 ### Key Changes:
@@ -47,3 +52,4 @@ Implemented Kanban board rendering using blessed's scrollable viewer:
 - Modified the board view command handler to check for the `--tui` option
 - Supports all existing board options (--vertical, --layout)
 - Falls back to direct console output when blessed is unavailable or `--tui` is not specified
+<!-- SECTION:NOTES:END -->

@@ -12,7 +12,9 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Fix board export and TUI grouping to treat statuses case-insensitively (merge "To Do"/"To do"), ensure tasks like task-228 appear under the correct column, and validate/normalize status on create/edit. Includes tests.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -24,4 +26,6 @@ Fix board export and TUI grouping to treat statuses case-insensitively (merge "T
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented case-insensitive grouping for board export and TUI; added status normalization + validation in CLI create/edit; added tests; verified full suite passes.
+<!-- SECTION:NOTES:END -->

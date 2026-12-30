@@ -13,6 +13,7 @@ parent_task_id: task-7
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Improve the Kanban board command so it checks all branches on the `origin`
 remote for task updates before rendering the board. Use `git fetch` to get the
 latest references and then iterate through each branch to collect task files
@@ -26,15 +27,18 @@ multiple branches. In that case always display the last status found in the
 iteration order and respect the status sequence defined in `config.yml`.
 All frontmatter fields should also come from the task file that provided the
 chosen status.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] `backlog board view` fetches and scans every branch under `origin` for task files.
-- [x] The displayed status for each task reflects the most recent entry across all branches.
-- [x] Status columns follow the configured order and fall back to the last seen status on conflicts, copying the full frontmatter from the task that provided the displayed status.
+<!-- AC:BEGIN -->
+- [x] #1 `backlog board view` fetches and scans every branch under `origin` for task files.
+- [x] #2 The displayed status for each task reflects the most recent entry across all branches.
+- [x] #3 Status columns follow the configured order and fall back to the last seen status on conflicts, copying the full frontmatter from the task that provided the displayed status.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Added remote task status detection to the CLI kanban board view. Key technical details:
 
 **Git Operations Enhanced:**
@@ -59,4 +63,4 @@ Added remote task status detection to the CLI kanban board view. Key technical d
 **Testing:**
 - Comprehensive test in `src/test/cli.test.ts` verifies remote status merging with bare git repositories
 - Test creates a feature branch with updated task status and verifies main branch picks up the advanced status
-
+<!-- SECTION:NOTES:END -->

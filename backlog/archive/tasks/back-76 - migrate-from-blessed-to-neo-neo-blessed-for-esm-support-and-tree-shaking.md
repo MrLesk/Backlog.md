@@ -16,6 +16,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Migrate the project from the legacy `blessed` library to `neo-neo-blessed`, a modern ESM-based fork that provides:
 - Pure ESM modules instead of CommonJS
 - Better tree shaking capabilities for smaller bundle sizes
@@ -33,18 +34,20 @@ The migration involves:
 **Resources:**
 - GitHub: https://github.com/eirikb/neo-neo-blessed
 - NPM: https://www.npmjs.com/package/neo-neo-blessed
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Replace `blessed` with `neo-neo-blessed` in package.json
-- [ ] Update all import statements to use ESM syntax
-- [ ] All TUI components (board view, task viewer, etc.) work correctly
-- [ ] Bundle size is reduced through proper tree shaking
-- [ ] Build process uses ESM throughout (no CJS workarounds)
-- [ ] CI/CD pipelines are simplified and all tests pass
-- [ ] Binary releases work correctly on all platforms
-- [ ] No regression in TUI functionality or performance
-- [ ] Documentation updated to reflect the migration
+<!-- AC:BEGIN -->
+- [ ] #1 Replace `blessed` with `neo-neo-blessed` in package.json
+- [ ] #2 Update all import statements to use ESM syntax
+- [ ] #3 All TUI components (board view, task viewer, etc.) work correctly
+- [ ] #4 Bundle size is reduced through proper tree shaking
+- [ ] #5 Build process uses ESM throughout (no CJS workarounds)
+- [ ] #6 CI/CD pipelines are simplified and all tests pass
+- [ ] #7 Binary releases work correctly on all platforms
+- [ ] #8 No regression in TUI functionality or performance
+- [ ] #9 Documentation updated to reflect the migration
+<!-- AC:END -->
 
 ## Technical Considerations
 

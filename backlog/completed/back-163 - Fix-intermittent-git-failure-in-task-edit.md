@@ -12,17 +12,21 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The `backlog task edit` command intermittently fails with a `git status` error, even when the task file is successfully modified. This is caused by an unsafe git commit operation that doesn't properly stage the file before committing. The fix is to ensure that only the specified file is staged and committed, preventing other repository changes from interfering with the operation.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] The `backlog task edit` command should not fail intermittently.
-- [x] The `backlog task edit` command should only stage and commit the modified task file.
-- [x] The `backlog task edit` command should not commit any other staged or unstaged changes in the repository.
-- [x] The fix should be covered by tests.
+<!-- AC:BEGIN -->
+- [x] #1 The `backlog task edit` command should not fail intermittently.
+- [x] #2 The `backlog task edit` command should only stage and commit the modified task file.
+- [x] #3 The `backlog task edit` command should not commit any other staged or unstaged changes in the repository.
+- [x] #4 The fix should be covered by tests.
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Analyze current git commit implementation in Core.updateTask()
 2. Identify specific failure points in GitOperations.addAndCommitTaskFile()
 3. Implement safer git staging that only targets the specific task file
@@ -30,9 +34,11 @@ The `backlog task edit` command intermittently fails with a `git status` error, 
 5. Improve error handling and reporting for git operations
 6. Add unit tests to verify isolated file staging behavior
 7. Add integration tests to simulate failure scenarios
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented git isolation fix with the following improvements:
 
 **Approach Taken:**
@@ -56,3 +62,4 @@ Successfully implemented git isolation fix with the following improvements:
 **Modified Files:**
 - src/git/operations.ts - Enhanced addAndCommitTaskFile with isolation and retry logic
 - src/test/git-isolation.test.ts - Added tests to verify new git operations methods
+<!-- SECTION:NOTES:END -->

@@ -14,26 +14,32 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The task view command (backlog task <id>) is not displaying all task information. It currently only shows Description and Acceptance Criteria sections, but is missing metadata (status, assignee, labels, dates) and the Implementation Plan section if present.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Task view displays all metadata (status, assignee, labels, created/updated dates)
-- [x] Implementation Plan section is shown if present
-- [x] Implementation Notes section is shown if present
-- [x] All sections maintain proper formatting
-- [x] Plain mode (--plain) also includes all information
-- [x] Interactive (non-plain) mode shows the same complete information as plain mode
+<!-- AC:BEGIN -->
+- [x] #1 Task view displays all metadata (status, assignee, labels, created/updated dates)
+- [x] #2 Implementation Plan section is shown if present
+- [x] #3 Implementation Notes section is shown if present
+- [x] #4 All sections maintain proper formatting
+- [x] #5 Plain mode (--plain) also includes all information
+- [x] #6 Interactive (non-plain) mode shows the same complete information as plain mode
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Update the `formatTaskPlainText` function to properly display all task metadata
 2. Extract and display Implementation Plan and Implementation Notes sections from content
 3. Update the interactive view (`viewTaskEnhanced`) to show these sections
 4. Ensure both plain and interactive modes show consistent information
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Approach
 Fixed the task view command to display complete task information in both plain and interactive modes.
 
@@ -58,3 +64,4 @@ Fixed the task view command to display complete task information in both plain a
 - Both Implementation Plan and Implementation Notes sections are displayed when present
 - Interactive mode shows the same complete information as plain mode
 - All tests pass and code adheres to project formatting standards
+<!-- SECTION:NOTES:END -->

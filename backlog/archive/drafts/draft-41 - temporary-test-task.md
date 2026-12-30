@@ -10,4 +10,6 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 test description
+<!-- SECTION:DESCRIPTION:END -->

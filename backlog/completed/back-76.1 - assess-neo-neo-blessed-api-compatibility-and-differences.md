@@ -15,6 +15,7 @@ parent_task_id: task-76
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Conduct a thorough assessment of neo-neo-blessed to understand its API compatibility with the current blessed implementation and identify any breaking changes or differences that need to be addressed during migration.
 
 This research phase will:
@@ -23,17 +24,19 @@ This research phase will:
 - Document any breaking changes or API differences
 - Assess the impact on existing functionality
 - Create a migration plan based on findings
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Review neo-neo-blessed documentation and source code
-- [x] Create a comprehensive list of all blessed API calls used in the project
-- [x] Document any API differences between blessed and neo-neo-blessed
-- [x] Identify potential breaking changes that will require code modifications
-- [x] Test basic neo-neo-blessed functionality in a minimal example
-- [x] Create a migration checklist of required changes
-- [x] Document any features that may need alternative implementations
-- [x] Assess impact on binary packaging and distribution
+<!-- AC:BEGIN -->
+- [x] #1 Review neo-neo-blessed documentation and source code
+- [x] #2 Create a comprehensive list of all blessed API calls used in the project
+- [x] #3 Document any API differences between blessed and neo-neo-blessed
+- [x] #4 Identify potential breaking changes that will require code modifications
+- [x] #5 Test basic neo-neo-blessed functionality in a minimal example
+- [x] #6 Create a migration checklist of required changes
+- [x] #7 Document any features that may need alternative implementations
+- [x] #8 Assess impact on binary packaging and distribution
+<!-- AC:END -->
 
 ## Assessment Report
 

@@ -14,7 +14,9 @@ parent_task_id: task-215
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add tests for rendering, navigation, and task moves; ensure no crashes and smooth behavior for large data sets.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -30,8 +32,12 @@ Add tests for rendering, navigation, and task moves; ensure no crashes and smoot
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add core helper to check Unsequenced eligibility; reuse in TUI\n2. Add tests: eligibility, computeSequences coverage, and join/insert moves already present\n3. Add a headless TUI content test for Unsequenced ordering\n4. Run lint/types/tests; fix issues\n5. Mark task Done with notes
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Added tests for Unsequenced eligibility and leveraged existing coverage for sequences plain output, headless fallback, join and insert-between moves, and reorder. Introduced canMoveToUnsequenced in core and integrated in TUI to block invalid Unsequenced moves. Verified no crashes, types, and linting; ran full test suite (no env overrides).
+<!-- SECTION:NOTES:END -->

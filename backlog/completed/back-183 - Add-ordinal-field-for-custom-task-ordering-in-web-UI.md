@@ -13,22 +13,27 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Enable drag-and-drop task reordering within columns in the web UI. When a user drags a task to a new position within the same column, automatically assign ordinal values to maintain the custom order. The system needs: 1) Frontend drag-and-drop within columns, 2) Server API to handle reordering and persist changes, 3) CLI command for setting ordinal values, 4) Automatic ordinal assignment for all tasks in affected column, 5) File system updates to save ordinal values in task frontmatter.
-## Acceptance Criteria
+<!-- SECTION:DESCRIPTION:END -->
 
-- [x] Add ordinal field to task frontmatter schema
-- [x] Implement drag-and-drop reordering within same column in web UI
-- [x] Create server API endpoint to handle task reordering requests
-- [x] Add CLI command 'backlog task edit --ordinal <number>' for manual ordinal setting
-- [x] Automatically assign ordinal values to all tasks in column when drag occurs
-- [x] Update task sorting logic: ordinal first then fallback to current ordering
-- [x] Save ordinal values to task markdown files via CLI from server
-- [x] Tasks with ordinal appear at top in numerical order
-- [x] Tasks without ordinal maintain current ordering as fallback
-- [x] Drag-and-drop works smoothly with visual feedback during drag
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 Add ordinal field to task frontmatter schema
+- [x] #2 Implement drag-and-drop reordering within same column in web UI
+- [x] #3 Create server API endpoint to handle task reordering requests
+- [x] #4 Add CLI command 'backlog task edit --ordinal <number>' for manual ordinal setting
+- [x] #5 Automatically assign ordinal values to all tasks in column when drag occurs
+- [x] #6 Update task sorting logic: ordinal first then fallback to current ordering
+- [x] #7 Save ordinal values to task markdown files via CLI from server
+- [x] #8 Tasks with ordinal appear at top in numerical order
+- [x] #9 Tasks without ordinal maintain current ordering as fallback
+- [x] #10 Drag-and-drop works smoothly with visual feedback during drag
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Add ordinal field to task schema** (Backend foundation)
    - Update TaskFrontmatter interface to include optional ordinal field
    - Update task validation schema to accept ordinal numbers
@@ -72,9 +77,11 @@ Enable drag-and-drop task reordering within columns in the web UI. When a user d
    - Integration tests for API endpoints
    - E2E tests for drag-and-drop functionality
    - Performance testing with many tasks
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Completed Implementation
 
 1. **Ordinal Field Added**
@@ -120,3 +127,4 @@ Enable drag-and-drop task reordering within columns in the web UI. When a user d
 - Build successful with `bun run build`
 - All 439 tests passing
 - Linting shows some pre-existing issues unrelated to this implementation
+<!-- SECTION:NOTES:END -->

@@ -15,7 +15,9 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 In the TUI task list, navigating up from the first item should wrap to the last item, and navigating down from the last item should wrap to the first. Apply the same circular up/down behavior within each column of the Kanban board.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -32,11 +34,15 @@ In the TUI task list, navigating up from the first item should wrap to the last 
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add circular up/down in GenericList (wrap at ends)
 2. Add circular up/down in Kanban columns (board.ts)
 3. Handle single/empty edge cases without errors
 4. Minimal tests for list/board selection wrap
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented circular navigation in TUI task list (GenericList) and Kanban columns (board.ts). Up from first wraps to last; Down from last wraps to first. Single/empty cases keep selection stable and do not crash.
+<!-- SECTION:NOTES:END -->

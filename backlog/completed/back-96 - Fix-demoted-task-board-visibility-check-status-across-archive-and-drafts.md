@@ -12,16 +12,21 @@ dependencies: []
 
 ## Description
 
-## Acceptance Criteria
+<!-- SECTION:DESCRIPTION:BEGIN -->
+<!-- SECTION:DESCRIPTION:END -->
 
-- [x] Demoted tasks must be removed from board display
-- [x] Task status must be checked in archive/drafts folders
-- [x] Board should not show tasks that exist in drafts or archive
-- [x] Status must be checked across all local branches
-- [x] Status must be checked across all remote branches
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 Demoted tasks must be removed from board display
+- [x] #2 Task status must be checked in archive/drafts folders
+- [x] #3 Board should not show tasks that exist in drafts or archive
+- [x] #4 Status must be checked across all local branches
+- [x] #5 Status must be checked across all remote branches
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Analyze current board display logic;
 2. Implement cross-directory status checking (tasks, drafts, archive);
 3. Add logic to check task status across all local git branches;
@@ -30,9 +35,11 @@ dependencies: []
 6. Add tests for demoted task visibility;
 7. Test branch-specific demotion scenarios;
 8. Test remote branch status checking
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Previous Implementation Issues
 
 The initial implementation in commits 71fc0d7 and 6d7b0fd had a critical flaw - it was filtering tasks based on whether they existed in draft/archive folders in ANY branch, rather than checking which state was the most recent. This caused the board to not display any tasks at all.
@@ -66,3 +73,4 @@ Created a proper solution that correctly implements cross-branch task state reso
    - Export functionality works as expected
 
 This implementation correctly handles the scenario where a task might be demoted in one branch but still active in another, showing the task's state based on the most recent modification across all branches.
+<!-- SECTION:NOTES:END -->

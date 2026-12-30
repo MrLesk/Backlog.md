@@ -12,9 +12,13 @@ parent_task_id: task-60
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Port the Kanban board UI to an Ink component. Reuse existing ASCII board generator but display inside <Scrollable>.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [ ] Board view renders using Ink
-- [ ] Supports horizontal and vertical layouts
-- [ ] Fallback to plain text when not TTY
+<!-- AC:BEGIN -->
+- [ ] #1 Board view renders using Ink
+- [ ] #2 Supports horizontal and vertical layouts
+- [ ] #3 Fallback to plain text when not TTY
+<!-- AC:END -->

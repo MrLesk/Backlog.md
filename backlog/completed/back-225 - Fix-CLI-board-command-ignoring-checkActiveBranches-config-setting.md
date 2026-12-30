@@ -13,17 +13,21 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The CLI board command always performs cross-branch checking regardless of the checkActiveBranches configuration setting, causing severe performance issues on large repositories. Users report 30-60 second load times even with checkActiveBranches set to false. The issue is in src/cli.ts where the board command unconditionally calls getLatestTaskStatesForIds(), while the Core module in src/core/backlog.ts correctly respects the setting. Additionally, the activeBranchDays default in cross-branch-tasks.ts is set to 9999 instead of using the configured value. This needs to be fixed to respect the user's configuration and improve performance for large repositories.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] CLI board command respects checkActiveBranches=false configuration and skips cross-branch checking
-- [x] Board load time is under 5 seconds for large repositories when checkActiveBranches is disabled
-- [x] activeBranchDays uses configured value instead of hardcoded 9999 default
-- [x] Performance improvement is measurable and documented
+<!-- AC:BEGIN -->
+- [x] #1 CLI board command respects checkActiveBranches=false configuration and skips cross-branch checking
+- [x] #2 Board load time is under 5 seconds for large repositories when checkActiveBranches is disabled
+- [x] #3 activeBranchDays uses configured value instead of hardcoded 9999 default
+- [x] #4 Performance improvement is measurable and documented
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Approach Taken
 
 The fix was implemented in multiple stages to ensure both correctness and code quality:
@@ -65,3 +69,4 @@ The fix was implemented in multiple stages to ensure both correctness and code q
 - **~65% faster** board loading when cross-branch checking is disabled (1313ms improvement in test environment)
 - Board correctly shows "Skipping cross-branch check" message when disabled
 - Verified sub-second load times with configuration disabled
+<!-- SECTION:NOTES:END -->

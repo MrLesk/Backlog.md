@@ -13,12 +13,15 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Goal: Make checkbox lists flush-left and tidy.
 
 Detailed work:
 - During markdown-to-UI transform, replace "- [x] " / "- [ ] " with " [x] " / " [ ] " (or another padding scheme you prefer)
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] All checklist lines start at the same column (snapshot diff)
-- [x] Regex unit test passes for both checked and unchecked cases
+<!-- AC:BEGIN -->
+- [x] #1 All checklist lines start at the same column (snapshot diff)
+- [x] #2 Regex unit test passes for both checked and unchecked cases
+<!-- AC:END -->

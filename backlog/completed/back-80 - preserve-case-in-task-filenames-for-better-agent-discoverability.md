@@ -14,6 +14,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Currently, task filenames are converted to lowercase which makes it difficult for AI agents to find tasks based on their titles. For example, a task titled "CLI Add Agent Instruction Prompt" becomes "cli-add-agent-instruction-prompt.md", creating a mismatch that complicates task discovery.
 
 ### Current Behavior
@@ -23,18 +24,21 @@ Currently, task filenames are converted to lowercase which makes it difficult fo
 
 ### Proposed Solution
 Remove the `.toLowerCase()` call from the `sanitizeFilename` method to preserve the original case of task titles in filenames.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Remove `.toLowerCase()` from `sanitizeFilename` method in `file-system/operations.ts`
-- [x] Add test cases to verify mixed-case filenames are preserved
-- [x] Verify existing tasks with lowercase filenames can still be loaded
-- [x] Test creating, updating, and archiving tasks with mixed-case titles
-- [x] Ensure no breaking changes for existing projects
-- [x] Update any affected documentation
+<!-- AC:BEGIN -->
+- [x] #1 Remove `.toLowerCase()` from `sanitizeFilename` method in `file-system/operations.ts`
+- [x] #2 Add test cases to verify mixed-case filenames are preserved
+- [x] #3 Verify existing tasks with lowercase filenames can still be loaded
+- [x] #4 Test creating, updating, and archiving tasks with mixed-case titles
+- [x] #5 Ensure no breaking changes for existing projects
+- [x] #6 Update any affected documentation
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Changes Made
 1. Removed `.toLowerCase()` from the `sanitizeFilename` method in `src/file-system/operations.ts`
 2. Added test case "should preserve case in filenames" to verify mixed-case preservation
@@ -54,3 +58,4 @@ Remove the `.toLowerCase()` call from the `sanitizeFilename` method to preserve 
 ### Follow-up
 - ✅ Added note in CLAUDE.md about preserved case in filenames
 - The filename format is now documented for AI agents
+<!-- SECTION:NOTES:END -->

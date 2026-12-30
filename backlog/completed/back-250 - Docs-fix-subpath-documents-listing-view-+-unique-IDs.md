@@ -16,9 +16,11 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Follow-up to GitHub issue #318. Documents created under subdirectories of backlog/docs are not included in `backlog doc list`, and `backlog doc view` cannot open them. Also, when remote operations are disabled or there is no git remote history, ID generation ignores subdirectories and may create duplicate doc IDs.
 
 Goal: Support documents stored in subdirectories end-to-end (list, view, ID generation) with global, sequential IDs across the entire docs tree, both online and offline.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -33,13 +35,16 @@ Goal: Support documents stored in subdirectories end-to-end (list, view, ID gene
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Make filesystem.listDocuments recursive and stable
 2. Update CLI doc list/view to use recursive search by ID
 3. Ensure generateNextDocId sees all local docs (offline)
 4. Add tests for recursive listing, offline ID generation, view by id
 5. Update docs to note global IDs across subpaths
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Docs listing and view now traverse subdirectories recursively. generateNextDocId uses recursive listDocuments so offline/global IDs are sequential across the entire docs tree. Added tests covering recursive listing, subdir view by ID, and offline ID generation.
+<!-- SECTION:NOTES:END -->

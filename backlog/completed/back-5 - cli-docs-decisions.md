@@ -12,6 +12,7 @@ dependencies: ["task-3"]
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement basic CLI commands for managing documentation and decision logs:
 
 - `backlog doc create <title> -p <path>` (to create a new documentation file)
@@ -20,14 +21,17 @@ Implement basic CLI commands for managing documentation and decision logs:
 - `backlog doc list`
 - `backlog decision create <title>`
 - `backlog decision list`
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Creation and listing commands functional for docs and decisions.
-- [x] Files are created in the correct `.backlog/docs/` and `.backlog/decisions/` directories.
+<!-- AC:BEGIN -->
+- [x] #1 Creation and listing commands functional for docs and decisions.
+- [x] #2 Files are created in the correct `.backlog/docs/` and `.backlog/decisions/` directories.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 All CLI commands for docs and decisions have been successfully implemented:
 
 **Document Commands (src/cli.ts:380-412):**
@@ -55,3 +59,4 @@ All CLI commands for docs and decisions have been successfully implemented:
 - Both support subdirectories and maintain consistent naming conventions
 
 All tests pass (33/33) confirming full functionality and adherence to acceptance criteria.
+<!-- SECTION:NOTES:END -->

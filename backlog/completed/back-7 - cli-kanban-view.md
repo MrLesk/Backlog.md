@@ -14,16 +14,20 @@ dependencies: ["task-3"]
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Design and implement a CLI command (`backlog board view` or similar) that reads tasks from `.backlog/tasks/` and displays them in a simple text-based Kanban board format in the terminal. Columns should be derived from task statuses.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Command parses task files and groups them by status.
-- [x] Output is a readable text-based representation of the Kanban board.
-- [x] Columns are dynamically generated.
+<!-- AC:BEGIN -->
+- [x] #1 Command parses task files and groups them by status.
+- [x] #2 Output is a readable text-based representation of the Kanban board.
+- [x] #3 Columns are dynamically generated.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Core Implementation (src/board.ts):**
 - `generateKanbanBoard()` function creates text-based kanban board from task array
 - Dynamically groups tasks by status using Map for efficient lookup
@@ -58,3 +62,4 @@ Design and implement a CLI command (`backlog board view` or similar) that reads 
 - Follows project's modular architecture pattern
 
 The implementation provides a professional text-based kanban view that works seamlessly with the existing CLI infrastructure and maintains visual consistency across different terminal widths.
+<!-- SECTION:NOTES:END -->

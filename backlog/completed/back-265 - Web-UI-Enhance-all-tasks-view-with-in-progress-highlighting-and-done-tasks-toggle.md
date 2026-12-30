@@ -16,7 +16,9 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Improve the all tasks view in the web UI to make in-progress tasks visually distinct and add a toggle filter to show/hide done tasks (hidden by default)
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->

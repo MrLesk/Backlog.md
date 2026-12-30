@@ -11,20 +11,24 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The CLI version command should support both -v and -V flags and display the correct version from package.json. Currently, only --version and -V work, and the compiled executable shows an outdated fallback version.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] CLI supports `-v` (lowercase) flag for version display
-- [x] CLI supports `-V` (uppercase) flag for version display  
-- [x] CLI supports `--version` (long form) flag for version display
-- [x] All version commands display the correct version from package.json (0.1.4)
-- [x] Compiled executable shows correct version (not fallback)
-- [x] Help text shows both version options
-- [x] All existing functionality remains intact
+<!-- AC:BEGIN -->
+- [x] #1 CLI supports `-v` (lowercase) flag for version display
+- [x] #2 CLI supports `-V` (uppercase) flag for version display  
+- [x] #3 CLI supports `--version` (long form) flag for version display
+- [x] #4 All version commands display the correct version from package.json (0.1.4)
+- [x] #5 Compiled executable shows correct version (not fallback)
+- [x] #6 Help text shows both version options
+- [x] #7 All existing functionality remains intact
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Summary
 Successfully enhanced the CLI version command to support all standard version flag variants and ensure correct version display across all environments.
 
@@ -77,3 +81,4 @@ Successfully enhanced the CLI version command to support all standard version fl
 
 ### Follow-ups
 Consider automating version updates in the fallback when package.json changes during the build process.
+<!-- SECTION:NOTES:END -->

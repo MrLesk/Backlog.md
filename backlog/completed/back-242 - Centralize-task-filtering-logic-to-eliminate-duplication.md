@@ -16,7 +16,9 @@ ordinal: 0
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Both the CLI task list command and the web server handlers implement their own task filtering by status and assignee. This duplication suggests the need for a shared filtering utility or an extension to FileSystem.listTasks that accepts filter criteria so both interfaces can reuse the logic.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -28,4 +30,6 @@ Both the CLI task list command and the web server handlers implement their own t
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Centralized task filtering by status and assignee in FileSystem.listTasks(filter). Updated CLI task list and server task listing to reuse shared filtering. Added unit tests covering status and assignee filters. All tests pass.
+<!-- SECTION:NOTES:END -->

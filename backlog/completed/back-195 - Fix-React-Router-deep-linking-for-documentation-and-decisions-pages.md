@@ -16,27 +16,33 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 When navigating to documentation or decisions pages through the sidebar, the pages load correctly. However, when copying the URL and opening it in a new tab or refreshing the page, the application fails to load the content and shows a blank page. This breaks deep linking functionality and makes it impossible to bookmark or share specific documentation/decision pages.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Direct URL navigation works for documentation pages
-- [x] Direct URL navigation works for decisions pages
-- [x] Page refresh maintains current content
-- [x] Bookmarking specific docs/decisions works correctly
-- [x] Shared URLs load the correct content in new tabs
-- [x] 404 handling for non-existent docs/decisions
+<!-- AC:BEGIN -->
+- [x] #1 Direct URL navigation works for documentation pages
+- [x] #2 Direct URL navigation works for decisions pages
+- [x] #3 Page refresh maintains current content
+- [x] #4 Bookmarking specific docs/decisions works correctly
+- [x] #5 Shared URLs load the correct content in new tabs
+- [x] #6 404 handling for non-existent docs/decisions
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Investigate React Router setup for documentation and decisions routes
 2. Check URL normalization issues
 3. Fix routing configuration to support deep linking
 4. Test direct URL navigation for both docs and decisions
 5. Ensure 404 handling works correctly
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Root Cause
 The issue was caused by a race condition in the DocumentationDetail and DecisionDetail components. These components had a condition that prevented content loading when the parent's `docs` or `decisions` arrays were empty:
 
@@ -93,3 +99,4 @@ URLs changed from: `/documentation/1/My%20Awesome%20Title!`
 To: `/documentation/1/my-awesome-title`
 
 This improves readability while maintaining full deep linking functionality.
+<!-- SECTION:NOTES:END -->

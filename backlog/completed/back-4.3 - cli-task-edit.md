@@ -13,12 +13,15 @@ parent_task_id: task-4
 ---
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement editing of existing tasks:
 
 - `backlog task edit <task-id>`
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Updates to title, description, status, labels, and assignee are persisted.
-- [x] The command respects YAML frontmatter formatting.
-- [x] A commit records the changes to the task file.
+<!-- AC:BEGIN -->
+- [x] #1 Updates to title, description, status, labels, and assignee are persisted.
+- [x] #2 The command respects YAML frontmatter formatting.
+- [x] #3 A commit records the changes to the task file.
+<!-- AC:END -->

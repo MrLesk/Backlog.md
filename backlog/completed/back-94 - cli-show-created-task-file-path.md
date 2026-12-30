@@ -14,24 +14,30 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 When running `backlog task create`, the CLI should print the full path to the newly created markdown file. This helps users quickly locate or open the task for further edits.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] After `backlog task create` completes, the CLI outputs the path to the created markdown file.
-- [x] Works in both plain and interactive modes.
-- [x] Tests validate the output behavior.
+<!-- AC:BEGIN -->
+- [x] #1 After `backlog task create` completes, the CLI outputs the path to the created markdown file.
+- [x] #2 Works in both plain and interactive modes.
+- [x] #3 Tests validate the output behavior.
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Update the task creation logic to return the absolute path of the created file.
 2. Modify `cli.ts` to log this path to the console after creation.
 3. Ensure the output appears for plain (`--plain`) and interactive modes.
 4. Add unit tests verifying the path is printed.
 5. Document the new behavior in the README.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented the file path display feature for CLI task creation. The changes include:
 
 ### Approach Taken
@@ -72,3 +78,4 @@ Manual testing confirmed:
 
 ### Follow-up Tasks Needed
 None - all acceptance criteria have been met. The implementation is complete and ready for use.
+<!-- SECTION:NOTES:END -->

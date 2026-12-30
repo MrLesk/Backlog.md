@@ -13,6 +13,7 @@ parent_task_id: task-100
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Integrate web server into CLI with new browser command. This will provide users with a simple way to start the web interface from the command line.
 
 ## Implementation Details
@@ -91,14 +92,16 @@ In production, the server will:
 - Enable caching headers
 - Compress responses
 - Hide detailed error messages
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] `backlog browser` starts the web server
-- [x] --port option configures starting port
-- [x] Automatically finds next available port if requested port is busy
-- [x] Shows clear message when using different port than requested
-- [x] --open option opens browser automatically with correct URL
-- [x] --host option configures binding address
-- [x] Server stops gracefully on Ctrl+C
-- [x] Clear error message when no ports are available after 10 attempts
+<!-- AC:BEGIN -->
+- [x] #1 `backlog browser` starts the web server
+- [x] #2 --port option configures starting port
+- [x] #3 Automatically finds next available port if requested port is busy
+- [x] #4 Shows clear message when using different port than requested
+- [x] #5 --open option opens browser automatically with correct URL
+- [x] #6 --host option configures binding address
+- [x] #7 Server stops gracefully on Ctrl+C
+- [x] #8 Clear error message when no ports are available after 10 attempts
+<!-- AC:END -->

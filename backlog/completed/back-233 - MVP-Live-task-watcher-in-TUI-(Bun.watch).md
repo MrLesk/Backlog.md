@@ -16,6 +16,7 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add live updates to the task list and board UIs by watching the local tasks folder with Bun.watch.
 
 Detect and handle: (1) new task files, (2) edits to existing task files, and (3) task removals (moves to completed).
@@ -27,6 +28,7 @@ Watch is enabled by default in interactive TUI views.
 Also extend the local web UI: use a generic watch function in the server to detect changes and broadcast a "tasks-updated" event via WebSocket; the React app listens and triggers a full tasks refresh on receipt.
 
 Scope: local tasks folder.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -43,4 +45,6 @@ Scope: local tasks folder.
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented shared Bun.watch-based task watcher utility used by TUI and server. TUI unified view performs incremental updates for add/change/remove without losing filters; server broadcasts 'tasks-updated' via WebSocket; React listens and triggers full refresh. Verified via tests; no regressions observed.
+<!-- SECTION:NOTES:END -->

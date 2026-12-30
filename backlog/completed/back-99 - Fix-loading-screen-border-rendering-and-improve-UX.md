@@ -11,6 +11,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Fixed multiple UX issues with the loading screen component in the Backlog.md CLI tool:
 
 1. **Windows compatibility**: Loading screen wasn't appearing on Windows due to terminal blocking during heavy async operations
@@ -21,29 +22,34 @@ Fixed multiple UX issues with the loading screen component in the Backlog.md CLI
 6. **Missing spinner**: Added animated spinner to title bar to show activity
 
 These issues were affecting the user experience across different platforms and making the loading screens less polished and functional.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Right border is fully visible and not overwritten by content
-- [x] Loading screen has appropriate compact height that matches content
-- [x] Spinner animation appears in title bar showing activity
-- [x] Content has generous spacing from borders for better readability
-- [x] Long messages do not wrap to new lines in the loading box
-- [x] Loading screen appears on backlog board command with progress updates
-- [x] Windows terminal compatibility with proper rendering timing
-- [x] All existing tests continue to pass
+<!-- AC:BEGIN -->
+- [x] #1 Right border is fully visible and not overwritten by content
+- [x] #2 Loading screen has appropriate compact height that matches content
+- [x] #3 Spinner animation appears in title bar showing activity
+- [x] #4 Content has generous spacing from borders for better readability
+- [x] #5 Long messages do not wrap to new lines in the loading box
+- [x] #6 Loading screen appears on backlog board command with progress updates
+- [x] #7 Windows terminal compatibility with proper rendering timing
+- [x] #8 All existing tests continue to pass
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Fix Windows terminal blocking**: Change `setImmediate` to `setTimeout` with small delay to allow terminal rendering
 2. **Diagnose border rendering issue**: Investigate why right border disappears with content
 3. **Fix content positioning**: Ensure content doesn't overlap borders by constraining width and positioning
 4. **Add title spinner**: Move spinner animation from box content to title bar
 5. **Optimize spacing and sizing**: Adjust heights, widths, and padding for better UX
 6. **Test cross-platform compatibility**: Verify fixes work on both Windows and Unix systems
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Root cause**: Content was overlapping right border due to improper width calculations.
 
 **Key changes**:
@@ -54,3 +60,4 @@ These issues were affecting the user experience across different platforms and m
 - Moved spinner to title bar using `loadingBox.setLabel()`
 
 **Files**: `/src/ui/loading.ts`
+<!-- SECTION:NOTES:END -->

@@ -13,6 +13,7 @@ parent_task_id: task-76
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Update the project dependencies to replace blessed with neo-neo-blessed and ensure proper installation and configuration.
 
 This task involves:
@@ -21,17 +22,19 @@ This task involves:
 - Updating any related dev dependencies if needed
 - Ensuring the package-lock/bun.lockb is updated
 - Verifying the installation works correctly
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Remove `blessed` from package.json dependencies
-- [ ] Add `neo-neo-blessed` to package.json with appropriate version
-- [ ] Run `bun install` and ensure it completes successfully
-- [ ] Verify neo-neo-blessed is properly installed in node_modules
-- [ ] Update any type definitions if neo-neo-blessed provides its own
-- [ ] Ensure no peer dependency conflicts exist
-- [ ] Commit updated package.json and lock file
-- [ ] Document the version of neo-neo-blessed being used
+<!-- AC:BEGIN -->
+- [ ] #1 Remove `blessed` from package.json dependencies
+- [ ] #2 Add `neo-neo-blessed` to package.json with appropriate version
+- [ ] #3 Run `bun install` and ensure it completes successfully
+- [ ] #4 Verify neo-neo-blessed is properly installed in node_modules
+- [ ] #5 Update any type definitions if neo-neo-blessed provides its own
+- [ ] #6 Ensure no peer dependency conflicts exist
+- [ ] #7 Commit updated package.json and lock file
+- [ ] #8 Document the version of neo-neo-blessed being used
+<!-- AC:END -->
 
 ## Migration Cancellation Note
 

@@ -12,9 +12,13 @@ parent_task_id: task-60
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement an Ink component for displaying long text with scrolling. Use this in place of scrollableViewer().
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [ ] New <Scrollable> Ink component renders text
-- [ ] CLI doc and board viewers use <Scrollable>
-- [ ] Works in Node and Bun
+<!-- AC:BEGIN -->
+- [ ] #1 New <Scrollable> Ink component renders text
+- [ ] #2 CLI doc and board viewers use <Scrollable>
+- [ ] #3 Works in Node and Bun
+<!-- AC:END -->

@@ -13,20 +13,24 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Goal: Eliminate redundant section and improve tag row.
 
 Detailed work:
 - Wrap the [cli] [agents] tag line in a one-line box (fg:magenta, border.fg:grey)
 - Fix that box at the top so it does not scroll with the body
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Redundant heading gone; new heading name present
-- [x] Tag box exists, height = 1, fixed position
-- [x] Visual snapshot shows magenta tags inside a grey border
+<!-- AC:BEGIN -->
+- [x] #1 Redundant heading gone; new heading name present
+- [x] #2 Tag box exists, height = 1, fixed position
+- [x] #3 Visual snapshot shows magenta tags inside a grey border
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully eliminated duplicate "Acceptance Criteria" headings and improved tag styling:
 
 ### Key Changes Made:
@@ -54,3 +58,4 @@ Successfully eliminated duplicate "Acceptance Criteria" headings and improved ta
 - Border styling applied correctly with blessed tags
 
 All acceptance criteria have been met with improved visual organization and consistent styling across both view modes.
+<!-- SECTION:NOTES:END -->

@@ -15,9 +15,11 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement `--plain` flag for `backlog task create`  and `backlog task edit`. When provided, after the operation completes successfully, print the task content in the same plain-text format as `backlog task <task-id> --plain` — including the leading `File:` line pointing to the task file and the structured sections (Status, Created, Description, Acceptance Criteria, etc.).
 
 Context: We already support `--plain` for viewing tasks and drafts. Bringing this to create/edit improves shell scripting and AI agent integrations by returning the final task content immediately.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -30,4 +32,6 @@ Context: We already support `--plain` for viewing tasks and drafts. Bringing thi
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented --plain flag for task create/edit. When provided, prints plain formatted task details after operation (starts with File: line). Added tests for both flows asserting File: line, Status/Created/Description/AC sections, and absence of TUI codes. Verified --desc alias works. All tests passing.
+<!-- SECTION:NOTES:END -->

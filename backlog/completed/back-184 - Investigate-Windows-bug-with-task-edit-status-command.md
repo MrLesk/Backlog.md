@@ -13,21 +13,25 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 There is a reported Windows bug where the command `backlog task edit 123 -s "In progress"` doesn't work correctly. The command fails with an error message "too many arguments for 'edit'. Expected 1 argument but got 2." This issue may be related to quote handling or status parsing on Windows systems.
 
 The task is to verify if this command works correctly on Windows and identify the root cause if it fails.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Verify the exact error message and reproduction steps
-- [x] Identify the root cause of the argument parsing issue
-- [x] Test various argument orders and quote combinations
-- [x] Ensure the fix works for all supported command variations
-- [x] Verify no regression in other CLI functionality
-- [x] Confirm all tests pass after the fix
+<!-- AC:BEGIN -->
+- [x] #1 Verify the exact error message and reproduction steps
+- [x] #2 Identify the root cause of the argument parsing issue
+- [x] #3 Test various argument orders and quote combinations
+- [x] #4 Ensure the fix works for all supported command variations
+- [x] #5 Verify no regression in other CLI functionality
+- [x] #6 Confirm all tests pass after the fix
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Root Cause Found
 The issue was caused by a conflict between Commander.js command definitions:
 1. Specific command: `.command("edit <taskId>")` with `-s` for setting status
@@ -48,3 +52,4 @@ All command variations now work correctly on Windows:
 - `task list --sort invalid` ✅ (proper error and exit code 1)
 - All CLI functionality preserved while fixing Windows argument parsing issues
 - All 444 tests now pass (was 443 pass, 1 fail)
+<!-- SECTION:NOTES:END -->

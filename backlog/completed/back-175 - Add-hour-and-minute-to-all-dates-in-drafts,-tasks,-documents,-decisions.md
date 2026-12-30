@@ -13,24 +13,28 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Currently all dates use YYYY-MM-DD format (created_date, updated_date, decision dates). This task involves adding hour and minute precision to provide better granular tracking. However, this is a major architectural change requiring careful planning.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Research and document current date system architecture
-- [x] Design backward-compatible migration strategy for existing YYYY-MM-DD dates
-- [x] Update normalizeDate() function to handle time components
-- [x] Modify markdown serialization/parsing for datetime fields
-- [x] Update all UI components (CLI and web) to display time appropriately
-- [x] Handle timezone complexity and configuration
-- [x] Update backlog/config.yml date_format from "yyyy-mm-dd" to include time
-- [x] Create migration script for existing data
-- [x] Update type definitions to support datetime
-- [x] Test thoroughly with existing data
-- [x] Update documentation and user guides
+<!-- AC:BEGIN -->
+- [x] #1 Research and document current date system architecture
+- [x] #2 Design backward-compatible migration strategy for existing YYYY-MM-DD dates
+- [x] #3 Update normalizeDate() function to handle time components
+- [x] #4 Modify markdown serialization/parsing for datetime fields
+- [x] #5 Update all UI components (CLI and web) to display time appropriately
+- [x] #6 Handle timezone complexity and configuration
+- [x] #7 Update backlog/config.yml date_format from "yyyy-mm-dd" to include time
+- [x] #8 Create migration script for existing data
+- [x] #9 Update type definitions to support datetime
+- [x] #10 Test thoroughly with existing data
+- [x] #11 Update documentation and user guides
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 ### Phase 1: Analysis and Design (COMPLETE)
 1. **Current System Analysis**:
    - All dates use `new Date().toISOString().split('T')[0]` format (YYYY-MM-DD)
@@ -93,9 +97,11 @@ Currently all dates use YYYY-MM-DD format (created_date, updated_date, decision 
     - Update README with date format changes
     - Document timezone handling
     - Add migration guide for users
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented datetime precision for all date fields (tasks, documents, decisions) with full backward compatibility.
 
 **Core Changes:**
@@ -117,3 +123,4 @@ Successfully implemented datetime precision for all date fields (tasks, document
 - src/types/index.ts (config type extensions)
 - src/web/components/TaskCard.tsx (UI datetime display)
 - backlog/config.yml (timezone and format options)
+<!-- SECTION:NOTES:END -->

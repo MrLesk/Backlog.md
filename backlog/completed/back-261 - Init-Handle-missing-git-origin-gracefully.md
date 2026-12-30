@@ -17,7 +17,9 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Currently, initialization fails when remote-branch features are enabled but the repository has no git remotes (e.g., no "origin"). Add a preflight check that inspects the current repository before any remote operations (fetch, list remote branches, push). If no remotes exist, skip remote-dependent steps and proceed in local-only mode with a clear, actionable message.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -32,15 +34,18 @@ Currently, initialization fails when remote-branch features are enabled but the 
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add git remote preflight helper in GitOperations (hasAnyRemote/hasRemote)
 2. Guard fetch: skip with clear warning when no remotes exist
 3. Short-circuit remote-branch listing when no remotes exist
 4. Update code paths that call fetch implicitly (doc/decision ID, remote loader) to rely on guarded fetch
 5. Add tests: fetch with no remotes, loadRemoteTasks no-remote, CLI init in no-remote repo
 6. Run type-check, lint, tests; ensure all pass
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented git remote preflight for all remote operations.
 
 Summary
@@ -53,3 +58,4 @@ Summary
 
 Branch
 - tasks/task-261-handle-missing-git-origin
+<!-- SECTION:NOTES:END -->

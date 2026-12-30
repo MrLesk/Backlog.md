@@ -16,6 +16,7 @@ ordinal: 6000
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add first-class linking between tasks and documents/decisions (from issue #271).
 
 Goal:
@@ -31,6 +32,7 @@ Scope (MVP):
 
 Notes:
 - Extend later to support linking from docs -> tasks, and to other entities if needed.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->

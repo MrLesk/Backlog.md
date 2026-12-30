@@ -14,6 +14,7 @@ parent_task_id: task-4
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Ensure parent task id uses task-<number> format and accept both forms across commands
 Using `--parent 4` results in `parent_task_id: '4'` but should result in `parent_task_id: 'task-4'`, while other tasks expect the `task-<number>` prefix.
 
@@ -23,15 +24,18 @@ Update the CLI so that the parent ID is normalized to include the `task-` prefix
 ✅ `generateNextId()` already normalizes parent input: `task-4` or `4` → `task-4`  
 ✅ `outputTask()` (view command) already normalizes: `task-4` or `4` → `task-4`  
 ✅ `buildTaskFromOptions()` now normalizes parent input: `task-4` or `4` → `task-4`
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Normalize `parentTaskId` in `buildTaskFromOptions()` to always use `task-` prefix
-- [x] Test that `--parent 4` results in `parent_task_id: 'task-4'` in saved files
-- [x] Ensure all future commands accepting task IDs support both input formats
+<!-- AC:BEGIN -->
+- [x] #1 Normalize `parentTaskId` in `buildTaskFromOptions()` to always use `task-` prefix
+- [x] #2 Test that `--parent 4` results in `parent_task_id: 'task-4'` in saved files
+- [x] #3 Ensure all future commands accepting task IDs support both input formats
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Task 4.9 Implementation Summary:**
 
 1. **Review Found Complete Implementation:**
@@ -64,3 +68,4 @@ Update the CLI so that the parent ID is normalized to include the `task-` prefix
    - All CLI commands uniformly accept both input formats
 
 The CLI now comprehensively normalizes all task ID inputs, ensuring consistent behavior across all commands while maintaining user-friendly input flexibility.
+<!-- SECTION:NOTES:END -->

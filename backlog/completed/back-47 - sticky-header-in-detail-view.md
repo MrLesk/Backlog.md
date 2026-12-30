@@ -12,16 +12,21 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Goal: Keep task header visible while scrolling body.
 
 Detailed work:
 - Extract header (id, status, date, tags) into its own box, top:0, height:3, scrollable:false; let body scroll beneath.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Scrolling the body never moves the header (pixel diff or DOM test).
+<!-- AC:BEGIN -->
+- [x] #1 Scrolling the body never moves the header (pixel diff or DOM test).
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented a sticky header in the task detail view by restructuring the UI layout:
 
 ### Key Changes Made:
@@ -41,3 +46,4 @@ Successfully implemented a sticky header in the task detail view by restructurin
 - Important metadata (assignee, labels, dates) remains visible during scrolling
 - Improved navigation and reference capability when working with detailed task content
 - Cleaner, more focused UI that reduces cognitive load
+<!-- SECTION:NOTES:END -->

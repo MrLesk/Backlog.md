@@ -12,8 +12,12 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add clickable links to each task id in the board view that open the task file in the user's default IDE.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [ ] Every task id displayed in the board is a hyperlink that opens the task file in the configured IDE when clicked.
-- [ ] Provide a --no-links option to disable hyperlink generation.
+<!-- AC:BEGIN -->
+- [ ] #1 Every task id displayed in the board is a hyperlink that opens the task file in the configured IDE when clicked.
+- [ ] #2 Provide a --no-links option to disable hyperlink generation.
+<!-- AC:END -->

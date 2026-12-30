@@ -14,6 +14,7 @@ parent_task_id: task-76
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Migrate all UI components from blessed to neo-neo-blessed, updating import statements and adapting to any API changes identified in the assessment phase.
 
 Key areas to migrate:
@@ -28,19 +29,21 @@ This involves:
 - Adapting code to handle any API differences
 - Ensuring event handlers work correctly
 - Maintaining existing functionality and behavior
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Update all blessed imports to neo-neo-blessed using ESM syntax
-- [ ] Migrate board view component to neo-neo-blessed
-- [ ] Migrate task viewer component to neo-neo-blessed
-- [ ] Migrate generic list component to neo-neo-blessed
-- [ ] Update TUI main file to use neo-neo-blessed
-- [ ] Fix any API incompatibilities identified during migration
-- [ ] Ensure all event handlers (keyboard, mouse) work correctly
-- [ ] Verify screen rendering and layout remain consistent
-- [ ] Update any custom blessed extensions or patches
-- [ ] Remove any CJS-specific import workarounds
+<!-- AC:BEGIN -->
+- [ ] #1 Update all blessed imports to neo-neo-blessed using ESM syntax
+- [ ] #2 Migrate board view component to neo-neo-blessed
+- [ ] #3 Migrate task viewer component to neo-neo-blessed
+- [ ] #4 Migrate generic list component to neo-neo-blessed
+- [ ] #5 Update TUI main file to use neo-neo-blessed
+- [ ] #6 Fix any API incompatibilities identified during migration
+- [ ] #7 Ensure all event handlers (keyboard, mouse) work correctly
+- [ ] #8 Verify screen rendering and layout remain consistent
+- [ ] #9 Update any custom blessed extensions or patches
+- [ ] #10 Remove any CJS-specific import workarounds
+<!-- AC:END -->
 
 ## Migration Cancellation Note
 

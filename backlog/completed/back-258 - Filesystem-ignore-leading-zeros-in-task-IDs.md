@@ -15,12 +15,14 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement a reusable task ID parser in filesystem resolvers so that numeric equivalence is used when matching task IDs, ignoring leading zeros.
 
 - Match task-0001 when user inputs 1 and vice versa
 - Apply to tasks and drafts; supports dotted IDs (e.g. 3.01 == 3.1)
 - Do not change ID generation or filenames; only resolution
 - Behavior independent of zeroPaddedIds width
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -34,6 +36,7 @@ Implement a reusable task ID parser in filesystem resolvers so that numeric equi
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implementation Summary:
 
 - Added numeric, zero-padding-agnostic ID parsing for filesystem resolvers in src/utils/task-path.ts.
@@ -50,3 +53,4 @@ Validation steps performed:
 3) bun test (all passing)
 4) bun run cli config set zeroPaddedIds 3
 5) bunx tsc --noEmit && bun run check .
+<!-- SECTION:NOTES:END -->

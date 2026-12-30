@@ -13,16 +13,21 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Create issue and pull request templates under .github/.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Bug report and feature request templates added
-- [x] Pull request template added referencing task IDs
-- [x] Task committed to repository
+<!-- AC:BEGIN -->
+- [x] #1 Bug report and feature request templates added
+- [x] #2 Pull request template added referencing task IDs
+- [x] #3 Task committed to repository
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 - Added `.github/ISSUE_TEMPLATE` with bug and feature request templates.
 - Created `PULL_REQUEST_TEMPLATE.md` requesting Backlog task references.
 - Documented templates in `README.md`.
-
+<!-- SECTION:NOTES:END -->

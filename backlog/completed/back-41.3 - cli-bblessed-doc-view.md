@@ -13,15 +13,20 @@ parent_task_id: task-41
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Use bblessed to display documentation files with scroll and search.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Display docs in scrollable window
-- [x] Provide search or navigation keys
-- [x] Works on Node and Bun
+<!-- AC:BEGIN -->
+- [x] #1 Display docs in scrollable window
+- [x] #2 Provide search or navigation keys
+- [x] #3 Works on Node and Bun
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented document viewing with blessed's scrollable interface:
 
 ### Key Changes:
@@ -43,3 +48,4 @@ Implemented document viewing with blessed's scrollable interface:
 - Gracefully degrades to console.log when blessed is unavailable
 - Reuses the existing document loading logic from the filesystem module
 - The implementation is consistent with the task view TUI approach
+<!-- SECTION:NOTES:END -->

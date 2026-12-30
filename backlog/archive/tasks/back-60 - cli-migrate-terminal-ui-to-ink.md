@@ -12,12 +12,16 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Migrate from blessed to Ink for CLI TUI components.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [ ] Ink dependency installed and build scripts updated
-- [ ] Board view uses Ink components
-- [ ] Task view uses Ink components
-- [ ] Generic list uses Ink components
-- [ ] Loading screen uses Ink spinner
-- [ ] Blessed removed and tests updated
+<!-- AC:BEGIN -->
+- [ ] #1 Ink dependency installed and build scripts updated
+- [ ] #2 Board view uses Ink components
+- [ ] #3 Task view uses Ink components
+- [ ] #4 Generic list uses Ink components
+- [ ] #5 Loading screen uses Ink spinner
+- [ ] #6 Blessed removed and tests updated
+<!-- AC:END -->

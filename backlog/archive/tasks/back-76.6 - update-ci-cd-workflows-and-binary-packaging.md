@@ -14,6 +14,7 @@ parent_task_id: task-76
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Update CI/CD workflows and binary packaging processes to ensure they work correctly with the new neo-neo-blessed ESM-based implementation.
 
 This involves:
@@ -22,20 +23,22 @@ This involves:
 - Verifying cross-platform binary generation
 - Testing binary distribution and installation
 - Updating any deployment scripts
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Update GitHub Actions workflows to handle ESM builds
-- [ ] Ensure binary compilation succeeds on all platforms (Windows, macOS, Linux)
-- [ ] Verify generated binaries include neo-neo-blessed correctly
-- [ ] Test binary size and ensure tree shaking is effective
-- [ ] Update npm packaging scripts if needed
-- [ ] Test installation via npm/bun on all platforms
-- [ ] Verify standalone binaries work without node_modules
-- [ ] Update release workflow to package new binaries
-- [ ] Test auto-update mechanism with new binaries
-- [ ] Document any changes to release process
-- [ ] Ensure CI tests pass with neo-neo-blessed
+<!-- AC:BEGIN -->
+- [ ] #1 Update GitHub Actions workflows to handle ESM builds
+- [ ] #2 Ensure binary compilation succeeds on all platforms (Windows, macOS, Linux)
+- [ ] #3 Verify generated binaries include neo-neo-blessed correctly
+- [ ] #4 Test binary size and ensure tree shaking is effective
+- [ ] #5 Update npm packaging scripts if needed
+- [ ] #6 Test installation via npm/bun on all platforms
+- [ ] #7 Verify standalone binaries work without node_modules
+- [ ] #8 Update release workflow to package new binaries
+- [ ] #9 Test auto-update mechanism with new binaries
+- [ ] #10 Document any changes to release process
+- [ ] #11 Ensure CI tests pass with neo-neo-blessed
+<!-- AC:END -->
 
 ## Migration Cancellation Note
 

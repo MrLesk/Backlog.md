@@ -12,13 +12,17 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add full author and repository information to package.json for npm publishing.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] `author` field defined
-- [x] `repository` URL set
-- [x] `bugs` URL set
-- [x] `homepage` field set
-- [x] `keywords` array includes relevant terms
-- [x] `license` field confirmed
-- [x] `npm publish --dry-run` succeeds with no warnings
+<!-- AC:BEGIN -->
+- [x] #1 `author` field defined
+- [x] #2 `repository` URL set
+- [x] #3 `bugs` URL set
+- [x] #4 `homepage` field set
+- [x] #5 `keywords` array includes relevant terms
+- [x] #6 `license` field confirmed
+- [x] #7 `npm publish --dry-run` succeeds with no warnings
+<!-- AC:END -->

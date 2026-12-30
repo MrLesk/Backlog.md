@@ -12,17 +12,21 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Issue #168: Setting BUN_OPTIONS environment variable prevents backlog from running. When BUN_OPTIONS is set to '--bun', it causes 'unknown option' error when running backlog commands.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Identify where BUN_OPTIONS is affecting CLI execution
-- [x] Implement solution to isolate backlog CLI from BUN_OPTIONS
-- [x] Test with various BUN_OPTIONS configurations
-- [x] Ensure backward compatibility with existing setups
+<!-- AC:BEGIN -->
+- [x] #1 Identify where BUN_OPTIONS is affecting CLI execution
+- [x] #2 Implement solution to isolate backlog CLI from BUN_OPTIONS
+- [x] #3 Test with various BUN_OPTIONS configurations
+- [x] #4 Ensure backward compatibility with existing setups
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented intelligent fix for BUN_OPTIONS environment variable conflict.
 
 **Root Cause:**
@@ -57,3 +61,4 @@ Intelligent solution that temporarily isolates BUN_OPTIONS during CLI parsing wh
 - No impact on existing functionality
 - Resolves the specific issue reported in GitHub #168
 - Works optimally with the compiled executable architecture
+<!-- SECTION:NOTES:END -->

@@ -11,20 +11,24 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add a new command 'backlog agents --update-instructions' that updates the project's agent instruction files (.cursorrules, CLAUDE.md, AGENTS.md, GEMINI.md, .github/copilot-instructions.md) with the latest versions embedded in the current Backlog CLI installation. This command follows the same pattern as 'backlog init' but only updates the agent-related files to ensure projects have up-to-date instructions for AI agents.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] New 'agents' command group is created
-- [x] --update-instructions flag updates agent instruction files (.cursorrules CLAUDE.md AGENTS.md GEMINI.md .github/copilot-instructions.md)
-- [x] Command follows same pattern as 'backlog init' for file updates
-- [x] Command handles cases where files don't exist
-- [x] Command provides confirmation of successful update
-- [x] Help text documents the new command
-- [x] Tests verify the command works correctly
+<!-- AC:BEGIN -->
+- [x] #1 New 'agents' command group is created
+- [x] #2 --update-instructions flag updates agent instruction files (.cursorrules CLAUDE.md AGENTS.md GEMINI.md .github/copilot-instructions.md)
+- [x] #3 Command follows same pattern as 'backlog init' for file updates
+- [x] #4 Command handles cases where files don't exist
+- [x] #5 Command provides confirmation of successful update
+- [x] #6 Help text documents the new command
+- [x] #7 Tests verify the command works correctly
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Approach taken:**
 - Added a new `agents` command group to the CLI with a `--update-instructions` flag
 - Reused the existing `addAgentInstructions` function from `agent-instructions.ts` to maintain consistency with the `backlog init` command
@@ -46,3 +50,4 @@ Add a new command 'backlog agents --update-instructions' that updates the projec
 **Modified files:**
 - `src/cli.ts`: Added new `agents` command group with `--update-instructions` flag
 - `src/test/cli-agents.test.ts`: Created comprehensive test suite covering all command scenarios including help text, file selection, error cases, and multiple file updates
+<!-- SECTION:NOTES:END -->

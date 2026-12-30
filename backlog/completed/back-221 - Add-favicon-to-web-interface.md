@@ -11,18 +11,22 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The Backlog.md web interface lacks a favicon, making it harder to identify in browser tabs. Adding a favicon will improve recognition and give the UI a more polished feel.
 The favicon is currently uploaded under `.github/favicon.png`.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Favicon is visible in the browser tab when using the web UI
-- [x] Favicon reflects Backlog.md branding
-- [x] Favicon loads consistently across all web UI pages without errors
-- [x] Favicon asset is bundled with the project and served by the web server
+<!-- AC:BEGIN -->
+- [x] #1 Favicon is visible in the browser tab when using the web UI
+- [x] #2 Favicon reflects Backlog.md branding
+- [x] #3 Favicon loads consistently across all web UI pages without errors
+- [x] #4 Favicon asset is bundled with the project and served by the web server
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Added favicon support to the Backlog.md web interface with the following components:
 
 **Favicon Assets:**
@@ -50,3 +54,4 @@ Added favicon support to the Backlog.md web interface with the following compone
 - `src/server/index.ts` - added favicon serving logic
 - `src/web/favicon.png` (new) - primary favicon asset
 - `.github/favicon.png` (new) - source favicon file
+<!-- SECTION:NOTES:END -->

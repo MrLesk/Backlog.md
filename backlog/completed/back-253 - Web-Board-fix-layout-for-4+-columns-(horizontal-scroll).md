@@ -16,9 +16,11 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Follow-up to GitHub issue #290. When there are 4+ statuses, horizontally scrolling the Kanban board breaks the layout on web (macOS). Current board uses a grid with min-w-fit and repeat(N, minmax(20rem, 1fr)), wrapped in an overflow-x-auto container. Safari/Chrome can mis-compute widths with min-w-fit and dynamic column counts, causing overlap/jitter on horizontal scroll.
 
 Goal: Make the web Kanban board robust for 4+ columns with smooth horizontal scroll and stable column sizing.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -32,14 +34,16 @@ Goal: Make the web Kanban board robust for 4+ columns with smooth horizontal scr
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Replace min-w-fit + repeat grid with grid-flow-col + auto-cols for 4+
 2. Keep 1–3 columns responsive with grid-cols classes
 3. Ensure overflow-x container and smooth scroll
 4. Brief comment near Board.tsx about CSS choice
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Board layout overhaul for 4+ columns without giant widths.
 
 - 1–4 columns: responsive fixed grids (no horizontal scroll); 4 columns use lg:grid-cols-4 to fit on normal desktop.
@@ -48,3 +52,4 @@ Board layout overhaul for 4+ columns without giant widths.
 - Column size now stable and compact; headers/cards stay aligned while scrolling.
 - Added rationale comment in Board.tsx near getGridClasses (AC #5).
 - Validation: bun test ok; tsc clean; Biome has only unrelated warnings.
+<!-- SECTION:NOTES:END -->

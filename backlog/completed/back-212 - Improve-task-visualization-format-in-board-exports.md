@@ -14,19 +14,23 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Update the task display format in board exports to use a cleaner, more scannable format with proper handling of assignees and labels
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Task ID displays in bold uppercase format (e.g. **TASK-204**)
-- [x] Assignees shown in brackets at the beginning when present
-- [x] No 'Assignees: none' text when there are no assignees
-- [x] Labels displayed on new line with # prefix and italic formatting
-- [x] Labels line omitted entirely when no labels exist
-- [x] Format applied consistently to both regular export and README export
+<!-- AC:BEGIN -->
+- [x] #1 Task ID displays in bold uppercase format (e.g. **TASK-204**)
+- [x] #2 Assignees shown in brackets at the beginning when present
+- [x] #3 No 'Assignees: none' text when there are no assignees
+- [x] #4 Labels displayed on new line with # prefix and italic formatting
+- [x] #5 Labels line omitted entirely when no labels exist
+- [x] #6 Format applied consistently to both regular export and README export
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Enhanced board export formatting with improved task visualization and readability:
 
 **Core Changes:**
@@ -63,3 +67,4 @@ Enhanced board export formatting with improved task visualization and readabilit
 - `src/board.ts` - core formatting logic implementation
 - `src/test/board.test.ts` - new test cases for formatting rules
 - `src/test/cli.test.ts` - updated expectations for uppercase task IDs
+<!-- SECTION:NOTES:END -->

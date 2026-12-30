@@ -10,6 +10,11 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
+<!-- SECTION:DESCRIPTION:END -->
+
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 This is a test of the --notes option
+<!-- SECTION:NOTES:END -->

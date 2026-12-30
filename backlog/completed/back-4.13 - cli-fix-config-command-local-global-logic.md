@@ -12,17 +12,22 @@ parent_task_id: task-4
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Fix config commands to correctly use local or global config files
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] `backlog config set <key> <value> --local` saves changes to `.backlog/config.yml`.
-- [x] `backlog config set <key> <value> --global` saves changes to the user config file.
-- [x] `backlog config get <key>` checks local config first, then global config, then defaults.
-- [x] Behavior prioritizes local configuration over global and built-in defaults.
-- [x] Documentation updated to describe local and global configuration behavior.
+<!-- AC:BEGIN -->
+- [x] #1 `backlog config set <key> <value> --local` saves changes to `.backlog/config.yml`.
+- [x] #2 `backlog config set <key> <value> --global` saves changes to the user config file.
+- [x] #3 `backlog config get <key>` checks local config first, then global config, then defaults.
+- [x] #4 Behavior prioritizes local configuration over global and built-in defaults.
+- [x] #5 Documentation updated to describe local and global configuration behavior.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **CLI Command Implementation (src/cli.ts:497-548):**
 - Added `config get <key>` command that implements proper priority order: local config → global config → built-in defaults
 - Added `config set <key> <value>` command with `--local` and `--global` flags
@@ -56,3 +61,4 @@ Fix config commands to correctly use local or global config files
 - Implementation maintains backward compatibility with existing config operations
 
 The config commands now correctly handle local/global configuration with proper precedence rules, enabling users to maintain both project-specific and user-wide settings.
+<!-- SECTION:NOTES:END -->

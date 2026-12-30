@@ -15,6 +15,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The board view has a bug where clicking on a task sometimes opens the wrong task. This issue affects user navigation and needs to be fixed to ensure proper task selection behavior.
 
 The problem appears to be intermittent, suggesting it might be related to:
@@ -22,17 +23,20 @@ The problem appears to be intermittent, suggesting it might be related to:
 - Event handling conflicts
 - Indexing problems in the board layout
 - Race conditions in the selection logic
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Clicking on any task in the board view always opens the correct task
-- [x] Task selection is consistent across all board columns
-- [x] No race conditions or state conflicts when rapidly clicking tasks
-- [x] Selection works correctly after board updates/refreshes
-- [x] Test coverage added for task selection logic
+<!-- AC:BEGIN -->
+- [x] #1 Clicking on any task in the board view always opens the correct task
+- [x] #2 Task selection is consistent across all board columns
+- [x] #3 No race conditions or state conflicts when rapidly clicking tasks
+- [x] #4 Selection works correctly after board updates/refreshes
+- [x] #5 Test coverage added for task selection logic
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Investigate the board view code**
    - Locate the board view component/module
    - Identify the task click handler implementation
@@ -62,9 +66,11 @@ The problem appears to be intermittent, suggesting it might be related to:
 6. **Documentation**
    - Add implementation notes about the fix
    - Document any architectural decisions made
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Root Cause
 The bug was caused by an index mismatch between the displayed tasks and the selection handler in `/src/ui/board.ts`:
 - Tasks were sorted using `compareIds` for display (line 85)
@@ -94,3 +100,4 @@ Fixed by ensuring the stored tasks array matches the sorted display order:
 - No performance impact as we were already sorting for display
 - No changes to the UI behavior from user perspective
 - Consider adding e2e tests for board interaction in future
+<!-- SECTION:NOTES:END -->

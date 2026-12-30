@@ -16,9 +16,11 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Follow-up to GitHub issue #315. Running backlog board can fail with git ls-tree errors against origin/origin when branch normalization lets invalid entries (e.g., origin, origin/HEAD, origin/origin) through, producing a malformed ref origin/origin.
 
 Goal: Harden normalization so only canonical remote refs are used and invalid entries are filtered, preventing board load failures.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -32,11 +34,15 @@ Goal: Harden normalization so only canonical remote refs are used and invalid en
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Harden normalization in listRecentRemoteBranches (drop HEAD/origin)
 2. Keep normalizeRemoteBranch robust (already filters origin/HEAD)
 3. Add tests covering invalid entries and canonical refs
 4. Verify remoteOperations=false path remains local only
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Hardened branch normalization to prevent malformed refs (origin/origin). listRecentRemoteBranches now filters HEAD and entries that would normalize to empty or origin; normalizeRemoteBranch drops stray origin after stripping prefix. Extended tests verify no origin/origin refs are passed to git operations.
+<!-- SECTION:NOTES:END -->

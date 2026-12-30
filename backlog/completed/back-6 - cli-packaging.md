@@ -12,20 +12,24 @@ dependencies: ["task-3"]
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement robust CLI argument parsing (e.g., using `commander.js` or `yargs`).
 Provide helpful `--help` messages for all commands.
 Use `bun build --compile` to create a standalone executable.
 Define `bin` script in `package.json` for npm distribution.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] All commands have clear help messages.
-- [x] CLI arguments are parsed correctly.
-- [x] `bun build --compile` produces a working executable.
-- [x] `package.json` configured for CLI publishing.
+<!-- AC:BEGIN -->
+- [x] #1 All commands have clear help messages.
+- [x] #2 CLI arguments are parsed correctly.
+- [x] #3 `bun build --compile` produces a working executable.
+- [x] #4 `package.json` configured for CLI publishing.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **CLI Framework & Argument Parsing (src/cli.ts:7-11):**
 - Implemented using Commander.js for robust argument parsing and command structure
 - All commands provide comprehensive help messages with `--help` flag
@@ -63,3 +67,4 @@ Define `bin` script in `package.json` for npm distribution.
 - Cross-platform: builds succeed and tests pass on current platform
 
 This implementation provides a professional CLI experience with both standalone and npm distribution options.
+<!-- SECTION:NOTES:END -->

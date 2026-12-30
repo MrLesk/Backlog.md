@@ -11,18 +11,21 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add a collapsible side navigation menu to the web UI that provides access to different sections of the application. The menu should include the Kanban board (default view), Documentation, and Decisions sections. This will transform the current single-page layout into a more structured multi-section application.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Create a side navigation component with collapsible/expandable functionality
-- [x] Include navigation items for: Kanban Board (default), Documentation, Decisions
-- [x] Implement React Router or similar routing solution for navigation
-- [x] Highlight the active section in the navigation menu
-- [x] Make the side menu responsive - collapse to icon-only on mobile
-- [x] Persist menu state (expanded/collapsed) in localStorage
-- [x] Update the main layout to accommodate the side navigation
-- [x] Ensure smooth transitions between sections
+<!-- AC:BEGIN -->
+- [x] #1 Create a side navigation component with collapsible/expandable functionality
+- [x] #2 Include navigation items for: Kanban Board (default), Documentation, Decisions
+- [x] #3 Implement React Router or similar routing solution for navigation
+- [x] #4 Highlight the active section in the navigation menu
+- [x] #5 Make the side menu responsive - collapse to icon-only on mobile
+- [x] #6 Persist menu state (expanded/collapsed) in localStorage
+- [x] #7 Update the main layout to accommodate the side navigation
+- [x] #8 Ensure smooth transitions between sections
+<!-- AC:END -->
 
 ## Technical Notes
 
@@ -33,6 +36,7 @@ Add a collapsible side navigation menu to the web UI that provides access to dif
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 - Successfully implemented a collapsible side navigation component in `src/web/components/SideNavigation.tsx`
 - Added navigation for Tasks (Kanban board), Documentation, and Decisions sections
 - Implemented React Router for seamless client-side routing between sections
@@ -44,3 +48,4 @@ Add a collapsible side navigation menu to the web UI that provides access to dif
 - Enhanced the main layout to properly accommodate the side navigation
 - Added proper active state highlighting for current section
 - Integrated with existing API endpoints for fetching tasks, documents, and decisions
+<!-- SECTION:NOTES:END -->

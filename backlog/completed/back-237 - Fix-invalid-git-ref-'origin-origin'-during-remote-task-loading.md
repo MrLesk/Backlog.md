@@ -16,6 +16,7 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 While running `backlog browser`, a warning can appear:
 
 Skipping branch origin: Error: Git command failed (exit code 128): git ls-tree -r --name-only -z origin/origin -- backlog/tasks
@@ -28,6 +29,7 @@ Fix scope:
 - Filter out non-branch entries: bare `origin`, `origin/HEAD`, and `HEAD`
 - Add tests for normalization and for skipping invalid entries
 - Verify the warning disappears when running `backlog browser`.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -40,4 +42,6 @@ Fix scope:
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Normalize remote branch inputs for remote task loading: accept 'main', 'origin/main', 'refs/remotes/origin/main' and map to canonical 'origin/<branch>'; filter invalid refs like 'origin', 'origin/HEAD', 'HEAD'. Added tests for normalization and invalid-ref filtering; verified no warnings when running browser.
+<!-- SECTION:NOTES:END -->

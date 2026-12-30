@@ -11,21 +11,25 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add draft list functionality and promote draft actions to CLI and web UI. Include /api/drafts endpoint to web server to properly display drafts from backlog/drafts/ folder and enable promoting drafts to tasks.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] CLI draft list command displays all drafts from backlog/drafts/ folder
-- [x] CLI draft promote command moves draft from drafts/ to tasks/ folder
-- [x] Web UI /api/drafts endpoint returns drafts from filesystem
-- [x] Web UI /api/drafts/:id/promote endpoint promotes draft to task
-- [x] Web UI drafts page shows actual draft files with proper navigation
-- [x] Web UI drafts page includes promote action button for each draft
-- [x] Drafts are read from folder location not filtered by status field
-- [x] Promoted drafts appear in tasks list and disappear from drafts list
+<!-- AC:BEGIN -->
+- [x] #1 CLI draft list command displays all drafts from backlog/drafts/ folder
+- [x] #2 CLI draft promote command moves draft from drafts/ to tasks/ folder
+- [x] #3 Web UI /api/drafts endpoint returns drafts from filesystem
+- [x] #4 Web UI /api/drafts/:id/promote endpoint promotes draft to task
+- [x] #5 Web UI drafts page shows actual draft files with proper navigation
+- [x] #6 Web UI drafts page includes promote action button for each draft
+- [x] #7 Drafts are read from folder location not filtered by status field
+- [x] #8 Promoted drafts appear in tasks list and disappear from drafts list
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Analysis
 Found that most of the draft functionality was already implemented in the filesystem layer:
 - Draft operations: listDrafts, loadDraft, createDraft, promoteDraft, archiveDraft
@@ -47,3 +51,4 @@ Found that most of the draft functionality was already implemented in the filesy
 - Followed existing patterns for CLI commands and API endpoints
 - Maintained consistency with existing UI components and styling
 - All acceptance criteria have been met and tested
+<!-- SECTION:NOTES:END -->

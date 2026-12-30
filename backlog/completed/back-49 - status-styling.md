@@ -13,6 +13,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Goal: Clear, colored status icons.
 
 Detailed work:
@@ -21,13 +22,17 @@ Build a (icon,color) lookup:
 - In Progress → ◒, yellow
 - Blocked → ●, red
 - Replace the current green dot logic with this component.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Unit test verifies mapping table.
-- [x] Snapshot shows correct icon + color for each mocked state.
+<!-- AC:BEGIN -->
+- [x] #1 Unit test verifies mapping table.
+- [x] #2 Snapshot shows correct icon + color for each mocked state.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Created a new status icon component (`src/ui/status-icon.ts`) that provides:
 - `getStatusStyle()` - Returns both icon and color for a given status
 - `getStatusColor()` - Returns just the color (for backward compatibility)
@@ -51,3 +56,4 @@ Key changes made:
 5. Created comprehensive unit tests in `src/test/status-icon.test.ts`
 
 The status icons are now consistently used across all UI components, providing clear visual indicators for task status.
+<!-- SECTION:NOTES:END -->

@@ -31,7 +31,9 @@ Create a core content store that eagerly loads tasks, documents, and decisions o
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 - Added ContentStore with Bun-aware recursive watcher fallback for tasks/docs/decisions.
 - Exposed Core.getContentStore() for future consumers without reintroducing legacy body payloads.
 - Added targeted tests covering initialization plus incremental updates for tasks, nested docs, and decisions.
 - bun test, bunx tsc --noEmit, bun run check .
+<!-- SECTION:NOTES:END -->

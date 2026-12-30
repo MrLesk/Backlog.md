@@ -11,6 +11,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement a web-based UI for Backlog.md that runs on localhost:3000, providing an HTML interface to view and manage tasks through the browser using React and Tailwind CSS.
 
 ## Overview
@@ -53,11 +54,13 @@ This feature will embed a web server directly into the Backlog CLI executable, a
 - **Easy distribution** - single executable contains everything
 - **Rich UI for non-technical users** while maintaining CLI-first approach
 - **Cross-platform** - works on Linux, macOS, and Windows
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Users can run `backlog browser` to start web server
-- [x] Web UI displays all tasks in a Kanban board
-- [x] Users can create edit and archive tasks from web UI
-- [x] Server is embedded in the CLI executable
-- [x] Works on all supported platforms
+<!-- AC:BEGIN -->
+- [x] #1 Users can run `backlog browser` to start web server
+- [x] #2 Web UI displays all tasks in a Kanban board
+- [x] #3 Users can create edit and archive tasks from web UI
+- [x] #4 Server is embedded in the CLI executable
+- [x] #5 Works on all supported platforms
+<!-- AC:END -->

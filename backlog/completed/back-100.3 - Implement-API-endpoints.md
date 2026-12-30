@@ -13,6 +13,7 @@ parent_task_id: task-100
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Create REST API endpoints for tasks, drafts, and board operations. These endpoints will provide a clean interface between the React frontend and the existing Backlog.md Core functionality.
 
 ## API Design
@@ -114,19 +115,21 @@ All endpoints will use the existing Core class methods:
 - etc.
 
 This ensures consistency between CLI and web operations.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] GET /api/tasks returns all tasks with optional query filtering
-- [x] GET /api/tasks/:id returns specific task
-- [x] POST /api/tasks creates new task with Zod validation
-- [x] PUT /api/tasks/:id updates task with Zod validation
-- [x] DELETE /api/tasks/:id archives task
-- [x] GET /api/statuses returns available statuses
-- [x] GET /api/board returns board data
-- [x] GET /api/drafts returns all drafts
-- [x] GET /api/config returns project configuration
-- [x] All request bodies validated with Zod schemas
-- [x] Clear validation error messages returned for invalid input
-- [x] All endpoints use existing Core functions
-- [x] Consistent JSON response format across all endpoints
+<!-- AC:BEGIN -->
+- [x] #1 GET /api/tasks returns all tasks with optional query filtering
+- [x] #2 GET /api/tasks/:id returns specific task
+- [x] #3 POST /api/tasks creates new task with Zod validation
+- [x] #4 PUT /api/tasks/:id updates task with Zod validation
+- [x] #5 DELETE /api/tasks/:id archives task
+- [x] #6 GET /api/statuses returns available statuses
+- [x] #7 GET /api/board returns board data
+- [x] #8 GET /api/drafts returns all drafts
+- [x] #9 GET /api/config returns project configuration
+- [x] #10 All request bodies validated with Zod schemas
+- [x] #11 Clear validation error messages returned for invalid input
+- [x] #12 All endpoints use existing Core functions
+- [x] #13 Consistent JSON response format across all endpoints
+<!-- AC:END -->

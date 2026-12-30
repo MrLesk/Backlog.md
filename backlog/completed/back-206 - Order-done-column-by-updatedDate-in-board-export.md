@@ -14,17 +14,21 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The backlog board export command should order tasks in the done column by updatedDate (newest first) and then by id as a secondary sort criterion. This ensures the most recently completed tasks appear at the top of the done column.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Done column tasks are sorted by updatedDate in descending order (newest first)
-- [x] When tasks have the same updatedDate they are sorted by id in descending order
-- [x] Other columns maintain their existing sort order
-- [x] Export functionality produces correctly ordered output
+<!-- AC:BEGIN -->
+- [x] #1 Done column tasks are sorted by updatedDate in descending order (newest first)
+- [x] #2 When tasks have the same updatedDate they are sorted by id in descending order
+- [x] #3 Other columns maintain their existing sort order
+- [x] #4 Export functionality produces correctly ordered output
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Enhanced board export sorting with intelligent column-specific ordering logic:
 
 **Core Sorting Logic:**
@@ -57,3 +61,4 @@ Enhanced board export sorting with intelligent column-specific ordering logic:
 **Files Modified:**
 - `src/board.ts` - sorting logic implementation
 - `src/test/board.test.ts` - test coverage for sorting behavior
+<!-- SECTION:NOTES:END -->

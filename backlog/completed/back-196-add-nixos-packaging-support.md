@@ -11,18 +11,22 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Enable NixOS users to install backlog.md through the NixOS package manager by creating Nix flake packaging
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Create flake.nix with proper derivation for building backlog.md
-- [x] Package builds successfully in NixOS environment using nix build
-- [x] CLI tool works correctly when run via nix run
-- [x] Documentation includes NixOS installation instructions
-- [x] Flake follows Nix community best practices
+<!-- AC:BEGIN -->
+- [x] #1 Create flake.nix with proper derivation for building backlog.md
+- [x] #2 Package builds successfully in NixOS environment using nix build
+- [x] #3 CLI tool works correctly when run via nix run
+- [x] #4 Documentation includes NixOS installation instructions
+- [x] #5 Flake follows Nix community best practices
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Research NixOS flake structure and best practices for Bun projects
 2. Create flake.nix with proper inputs and derivation
 3. Configure build process for Bun compilation
@@ -30,9 +34,11 @@ Enable NixOS users to install backlog.md through the NixOS package manager by cr
 5. Generate flake.lock via nix flake lock
 6. Test package builds and functionality
 7. Update documentation with NixOS installation instructions
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented NixOS packaging support using Nix flakes. Created a complete flake.nix that:
 
 **Approach taken:**
@@ -59,3 +65,4 @@ Successfully implemented NixOS packaging support using Nix flakes. Created a com
 - `flake.lock` - Generated lockfile for reproducible builds
 - `package.json` - Updated version to 1.5.0
 - `README.md` - Added NixOS installation instructions
+<!-- SECTION:NOTES:END -->

@@ -17,27 +17,33 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The statistics dashboard currently takes 15 seconds to load, which creates a poor user experience. This task focuses on optimizing statistics calculation and loading performance through caching, lazy loading, background processing, or other performance improvements to reduce load time to under 3 seconds.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Statistics dashboard loads in under 3 seconds for projects with up to 1000 tasks
-- [x] Loading performance is improved by at least 80% compared to current 15-second baseline
-- [x] Statistics calculations are optimized without losing data accuracy
-- [x] Loading states provide clear progress feedback to users
-- [x] Performance improvements work consistently across different project sizes
+<!-- AC:BEGIN -->
+- [x] #1 Statistics dashboard loads in under 3 seconds for projects with up to 1000 tasks
+- [x] #2 Loading performance is improved by at least 80% compared to current 15-second baseline
+- [x] #3 Statistics calculations are optimized without losing data accuracy
+- [x] #4 Loading states provide clear progress feedback to users
+- [x] #5 Performance improvements work consistently across different project sizes
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Remove artificial 2-second delays in frontend loading animation
 2. Implement server-side caching for statistics with 30-second TTL
 3. Add client-side caching for statistics data
 4. Optimize cross-branch checking by making it opt-in for statistics
 5. Add incremental loading states to show partial data quickly
 6. Test performance improvements with various project sizes
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully optimized statistics dashboard loading performance using index-first, hydrate-later pattern as recommended by expert review:
 
 **Core Optimization Strategy:**
@@ -75,3 +81,4 @@ Successfully optimized statistics dashboard loading performance using index-firs
 - All 451 tests passing
 - Performance consistently under 3 seconds across multiple runs
 - No regressions introduced
+<!-- SECTION:NOTES:END -->

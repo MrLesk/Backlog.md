@@ -13,6 +13,7 @@ parent_task_id: task-100
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Connect the Kanban board task cards with the TaskDetail modal for viewing full task information. This integration ensures users can seamlessly view task details directly from the board interface.
 
 ## Integration Requirements
@@ -46,11 +47,13 @@ Connect the Kanban board task cards with the TaskDetail modal for viewing full t
 - Lazy load TaskDetail component when first needed
 - Avoid re-fetching task data if already loaded
 - Memoize task detail content when possible
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Clicking task card opens TaskDetail modal
-- [ ] Modal displays complete task information
-- [ ] Modal can be closed properly
-- [ ] Board remains functional behind modal
-- [ ] Task updates from modal reflect on board
+<!-- AC:BEGIN -->
+- [ ] #1 Clicking task card opens TaskDetail modal
+- [ ] #2 Modal displays complete task information
+- [ ] #3 Modal can be closed properly
+- [ ] #4 Board remains functional behind modal
+- [ ] #5 Task updates from modal reflect on board
+<!-- AC:END -->

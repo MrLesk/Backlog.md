@@ -10,17 +10,21 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Markdown tables and long content extend beyond viewport causing horizontal scrolling, breaking responsive design. This affects documentation and decision pages with wide tables.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Tables fit within screen width with proper text wrapping
-- [x] Long text content breaks appropriately at screen edges
-- [x] No horizontal scrolling required for normal content
-- [x] Tables remain readable on mobile devices
+<!-- AC:BEGIN -->
+- [x] #1 Tables fit within screen width with proper text wrapping
+- [x] #2 Long text content breaks appropriately at screen edges
+- [x] #3 No horizontal scrolling required for normal content
+- [x] #4 Tables remain readable on mobile devices
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Final Solution
 Fixed the overflow issue by adding comprehensive CSS rules to handle the MDEditor component's nested markdown content structure:
 
@@ -37,3 +41,4 @@ Fixed the overflow issue by adding comprehensive CSS rules to handle the MDEdito
    - Prevents horizontal scrolling while maintaining readability
 
 The solution works by cascading styles to all content rendered by the MDEditor component, ensuring long text and code blocks wrap properly instead of causing horizontal overflow.
+<!-- SECTION:NOTES:END -->

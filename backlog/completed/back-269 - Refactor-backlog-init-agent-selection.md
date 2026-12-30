@@ -27,8 +27,10 @@ Users often skip reading the prompts in backlog init and simply press enter thro
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Enter now auto-selects the highlighted agent during interactive init, with space still toggling multi-select.
 Selection processing requires at least one agent file, rejecting only-"none" submissions.
 Added utility + tests for the selection normalization logic and updated CLI tests pass.
 
 Highlight fallback only triggers after actual cursor movement, so pressing Enter immediately no longer selects CLAUDE.md by default.
+<!-- SECTION:NOTES:END -->

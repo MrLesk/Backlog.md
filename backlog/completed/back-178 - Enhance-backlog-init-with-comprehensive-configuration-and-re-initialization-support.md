@@ -13,24 +13,28 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Improve the backlog init command to prompt for key configuration options and support re-initialization with pre-selected values. Currently init only prompts for project name and agent files, missing important workflow settings. Re-running init overwrites existing configuration without preserving values.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Detect if project is already initialized and load existing config values
-- [x] Add prompts for key configuration fields during init
-- [x] Pre-select existing values when re-initializing a project
-- [x] Add autoCommit prompt with clear explanation of implications
-- [x] Add defaultEditor prompt with validation
-- [x] Add remoteOperations prompt for offline mode users
-- [x] Add web UI configuration prompts (port and auto-open)
-- [x] Preserve all non-prompted config values during re-init
-- [x] Show summary of configuration before saving
-- [x] Update tests to cover all new prompts and re-init scenarios
-- [x] Document the enhanced init process in README
+<!-- AC:BEGIN -->
+- [x] #1 Detect if project is already initialized and load existing config values
+- [x] #2 Add prompts for key configuration fields during init
+- [x] #3 Pre-select existing values when re-initializing a project
+- [x] #4 Add autoCommit prompt with clear explanation of implications
+- [x] #5 Add defaultEditor prompt with validation
+- [x] #6 Add remoteOperations prompt for offline mode users
+- [x] #7 Add web UI configuration prompts (port and auto-open)
+- [x] #8 Preserve all non-prompted config values during re-init
+- [x] #9 Show summary of configuration before saving
+- [x] #10 Update tests to cover all new prompts and re-init scenarios
+- [x] #11 Document the enhanced init process in README
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Modify init command to check for existing config.yml
 2. Load existing config values if found
 3. Add configuration prompts with intelligent defaults:
@@ -44,9 +48,11 @@ Improve the backlog init command to prompt for key configuration options and sup
 7. Update config migration to handle new fields
 8. Add comprehensive tests for init and re-init flows
 9. Update documentation
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 CRITICAL IMPROVEMENTS:
 - Non-destructive re-initialization preserves existing config
 - Covers all important workflow preferences upfront
@@ -79,3 +85,4 @@ BACKWARDS COMPATIBILITY:
 - Tests ensure no regression
 
 Successfully enhanced the backlog init command with comprehensive configuration support and non-destructive re-initialization. Added prompts for autoCommit, defaultEditor (with env detection + validation), remoteOperations, and optional web UI settings (port/browser). Existing config values are preserved and pre-populated during re-init. Configuration summary is displayed before saving. Added comprehensive tests covering all scenarios. The enhanced init provides better onboarding for new users while preserving existing project configurations.
+<!-- SECTION:NOTES:END -->

@@ -16,9 +16,11 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Change `backlog init` to not add the Claude custom agent by default. The interactive confirm should default to No (pressing Enter = No). Non-interactive mode already defaults to false via `--install-claude-agent` flag.
 
 Goal: Make Claude agent an explicit opt-in during initialization, with clear prompt copy and docs.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -32,13 +34,16 @@ Goal: Make Claude agent an explicit opt-in during initialization, with clear pro
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Change init prompt default to No
 2. Update prompt copy per spec
 3. Ensure non-interactive flag parsing unchanged
 4. Add minimal test to ensure default=false and flag true works
 5. Update docs/help text
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Interactive prompt now defaults to No with clarified copy. Non-interactive stays false unless `--install-claude-agent true` is provided. Added tests verifying non-interactive default and explicit opt-in. Docs/help mention remains accurate with the new default.
+<!-- SECTION:NOTES:END -->

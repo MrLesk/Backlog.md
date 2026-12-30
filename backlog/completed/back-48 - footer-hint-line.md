@@ -12,10 +12,14 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Goal: Permanent key-help line.
 
 Detailed work:
 - Add single-line box, bottom:0, fg:grey, text: ↑/↓ scroll · q quit · space toggle checkbox (adjust to actual bindings).
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Footer always visible; listed shortcuts all work.
+<!-- AC:BEGIN -->
+- [x] #1 Footer always visible; listed shortcuts all work.
+<!-- AC:END -->

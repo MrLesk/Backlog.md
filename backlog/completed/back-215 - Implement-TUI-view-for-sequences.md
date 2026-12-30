@@ -16,7 +16,9 @@ dependencies:
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Create a dedicated TUI interface for visualising sequences so human users can intuitively see which tasks belong to which sequence. This enhances usability while keeping tasks and implementation details separate.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -31,6 +33,7 @@ Create a dedicated TUI interface for visualising sequences so human users can in
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Summary:
 Implemented a complete TUI Sequences view with read-only rendering, keyboard navigation + detail popup, move mode with join semantics, insert-between drop zones, Unsequenced bucket, and a test suite covering rendering, moves, and stability. The CLI plain output remains stable, and the interactive command falls back to text in headless environments.
 
@@ -80,3 +83,4 @@ Notes:
 - No changes to CLI plain output format; compatible with AI parsing
 - Interactive view avoids accidental edits; moves are explicit via m → Enter
 - Known limitation: borders cannot be physically thicker in terminal; bold + color used as visual emphasis
+<!-- SECTION:NOTES:END -->

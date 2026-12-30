@@ -13,13 +13,16 @@ parent_task_id: task-4
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add commands to browse tasks:
 
 - `backlog task list` / `backlog tasks list` to show tasks.
 - `backlog task view <task-id>` or `backlog task <task-id>` to show a specific task.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Listing shows tasks grouped by status.
-- [x] Viewing displays task details with Markdown formatting.
-- [x] Commands do not modify task files.
+<!-- AC:BEGIN -->
+- [x] #1 Listing shows tasks grouped by status.
+- [x] #2 Viewing displays task details with Markdown formatting.
+- [x] #3 Commands do not modify task files.
+<!-- AC:END -->

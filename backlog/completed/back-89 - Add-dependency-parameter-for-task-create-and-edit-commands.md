@@ -14,12 +14,15 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Currently, task dependencies must be edited manually in the markdown files. This makes it cumbersome to manage task relationships, especially when working through the CLI. We need to add a --depends-on parameter (with --dep shortcut) to both task create and edit commands to allow users to specify dependencies directly from the command line.
 
 This will improve workflow efficiency and make it easier to track which tasks are blocked by others. The implementation should validate that dependency task IDs exist and handle both single and multiple dependencies gracefully.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add --depends-on/--dep option to task create command in cli.ts
 2. Add --depends-on/--dep option to task edit command in cli.ts
 3. Implement validation in Core to ensure dependency tasks exist (check both tasks and drafts)
@@ -35,22 +38,26 @@ This will improve workflow efficiency and make it easier to track which tasks ar
    - .cursorrules: Add dependency parameter to relevant sections
    - src/guidelines/: Update all agent instruction files with consistent information
 9. Update CLI help text in commander configuration
+<!-- SECTION:PLAN:END -->
 
 ## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 Add --depends-on/--dep parameter to task create command
+- [x] #2 Add --depends-on/--dep parameter to task edit command
+- [x] #3 Support multiple dependencies (comma-separated or multiple flags)
+- [x] #4 Validate that dependency task IDs exist
+- [x] #5 Display dependencies in task view (both plain and interactive)
+- [x] #6 Update tests to cover dependency functionality
+- [x] #7 Update CLI help text to document the new parameter
+- [x] #8 Update README.md with examples of dependency usage
+- [x] #9 Update CLAUDE.md with dependency parameter documentation
+- [x] #10 Update .cursorrules with dependency parameter information
+- [x] #11 Update src/guidelines files for consistent agent instructions
+<!-- AC:END -->
 
-- [x] Add --depends-on/--dep parameter to task create command
-- [x] Add --depends-on/--dep parameter to task edit command
-- [x] Support multiple dependencies (comma-separated or multiple flags)
-- [x] Validate that dependency task IDs exist
-- [x] Display dependencies in task view (both plain and interactive)
-- [x] Update tests to cover dependency functionality
-- [x] Update CLI help text to document the new parameter
-- [x] Update README.md with examples of dependency usage
-- [x] Update CLAUDE.md with dependency parameter documentation
-- [x] Update .cursorrules with dependency parameter information
-- [x] Update src/guidelines files for consistent agent instructions
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented dependency parameter support for task create and edit commands. The implementation includes:
 
 ### Core Implementation
@@ -93,3 +100,4 @@ Successfully implemented dependency parameter support for task create and edit c
 - `/src/test/cli-dependency.test.ts`: New CLI integration tests
 
 The implementation is fully functional and passes all tests. The dependency feature integrates seamlessly with existing functionality while maintaining backward compatibility.
+<!-- SECTION:NOTES:END -->

@@ -11,25 +11,29 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add keyboard shortcut 'E' to open the selected task file in the user's preferred editor from both the kanban board view and individual task view. The editor should be determined from (in order of preference):
 1. Configuration file setting (defaultEditor)
 2. EDITOR environment variable
 3. Platform-specific fallback
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Pressing 'E' in kanban view opens selected task in editor
-- [x] Pressing 'E' in task view opens current task in editor
-- [x] Editor is determined from config.defaultEditor if set
-- [x] Falls back to EDITOR environment variable if config not set
-- [x] Falls back to platform-specific default if neither is set
-- [x] Configuration can be set via `backlog config set defaultEditor <editor>`
-- [x] Configuration can be viewed via `backlog config get defaultEditor`
-- [x] Help text shows the new 'E' shortcut
-- [x] Works on all platforms (Windows/Mac/Linux)
+<!-- AC:BEGIN -->
+- [x] #1 Pressing 'E' in kanban view opens selected task in editor
+- [x] #2 Pressing 'E' in task view opens current task in editor
+- [x] #3 Editor is determined from config.defaultEditor if set
+- [x] #4 Falls back to EDITOR environment variable if config not set
+- [x] #5 Falls back to platform-specific default if neither is set
+- [x] #6 Configuration can be set via `backlog config set defaultEditor <editor>`
+- [x] #7 Configuration can be viewed via `backlog config get defaultEditor`
+- [x] #8 Help text shows the new 'E' shortcut
+- [x] #9 Works on all platforms (Windows/Mac/Linux)
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Add defaultEditor to BacklogConfig interface**
    - Update config type definition to include optional `defaultEditor: string` field
    - Update config validation and parsing logic
@@ -55,9 +59,11 @@ Add keyboard shortcut 'E' to open the selected task file in the user's preferred
    - Test with config setting, env variable, and fallbacks
    - Test on multiple platforms
    - Test error handling for invalid editors
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Completed features:**
 - Added `defaultEditor` field to BacklogConfig interface
 - Created `src/utils/editor.ts` with editor resolution logic:
@@ -96,3 +102,4 @@ Add keyboard shortcut 'E' to open the selected task file in the user's preferred
   - `.github/copilot-instructions.md` - Created file with config management commands
 
 **All acceptance criteria now completed!** ✅
+<!-- SECTION:NOTES:END -->

@@ -14,20 +14,24 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add a subtle version number display to the browser UI for debugging purposes. The version should be displayed on the right side of the Settings item in the sidebar, so it's visible when the sidebar is expanded but hidden when collapsed. The version must come from the same embedded version that the CLI uses (backlog -v), not from package.json.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Version number is displayed on the right side of the Settings item in the sidebar
-- [x] Version text is small and muted (subtle gray color)
-- [x] Version format shows as 'Backlog.md - v{version}' (e.g. Backlog.md - v1.6.2)
-- [x] Version is only visible when sidebar is expanded (not shown when collapsed)
-- [x] Version number comes from the embedded version in the compiled binary (same as backlog -v)
-- [x] Body tag includes version as data attribute for easy inspection
-- [x] Version display does not interfere with user experience or UI elements
+<!-- AC:BEGIN -->
+- [x] #1 Version number is displayed on the right side of the Settings item in the sidebar
+- [x] #2 Version text is small and muted (subtle gray color)
+- [x] #3 Version format shows as 'Backlog.md - v{version}' (e.g. Backlog.md - v1.6.2)
+- [x] #4 Version is only visible when sidebar is expanded (not shown when collapsed)
+- [x] #5 Version number comes from the embedded version in the compiled binary (same as backlog -v)
+- [x] #6 Body tag includes version as data attribute for easy inspection
+- [x] #7 Version display does not interfere with user experience or UI elements
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Added version display functionality to the browser UI with the following key components:
 
 **Frontend Implementation:**
@@ -51,3 +55,4 @@ Added version display functionality to the browser UI with the following key com
 - `src/web/App.tsx`
 - `src/web/components/SideNavigation.tsx`
 - `src/server/index.ts`
+<!-- SECTION:NOTES:END -->

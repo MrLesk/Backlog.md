@@ -12,19 +12,23 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Fix navigation bug in task list view where up/down arrow keys skip one task when navigating, except at the edges of the scrollable view. The board view works correctly and should be used as reference for the fix.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Task list navigation moves one item at a time consistently
-- [x] No skipping behavior in the middle of the list  
-- [x] Edge cases (first/last items) work correctly
-- [x] Navigation behavior matches board view implementation
-- [x] All existing functionality still works
-- [x] Tests pass and code follows project standards
+<!-- AC:BEGIN -->
+- [x] #1 Task list navigation moves one item at a time consistently
+- [x] #2 No skipping behavior in the middle of the list  
+- [x] #3 Edge cases (first/last items) work correctly
+- [x] #4 Navigation behavior matches board view implementation
+- [x] #5 All existing functionality still works
+- [x] #6 Tests pass and code follows project standards
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 The issue was in `/src/ui/components/generic-list.ts` - there were conflicting navigation systems causing race conditions.
 
 **Root Cause:** 
@@ -59,3 +63,4 @@ this.listBox.key(keys.up || ["up", "k"], () => {
 ```
 
 This eliminates the race condition between blessed's built-in navigation and custom handlers, ensuring consistent 1-to-1 navigation behavior.
+<!-- SECTION:NOTES:END -->

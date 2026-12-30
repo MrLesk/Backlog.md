@@ -9,16 +9,22 @@ dependencies: []
 ---
 
 ## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The CLI currently creates tasks in the "Draft" status by default and includes "Draft" in the list of task statuses. Draft tasks should be handled separately.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] `backlog task create` without options creates a task in `.backlog/tasks` with status `To Do`.
-- [x] `backlog task create --draft` creates a draft task in `.backlog/drafts` with status `Draft`.
-- [x] `config.yml` no longer lists `Draft` in the `statuses` array and sets `default_status` to `To Do`.
-- [x] Documentation updated to reflect the new behaviour.
+<!-- AC:BEGIN -->
+- [x] #1 `backlog task create` without options creates a task in `.backlog/tasks` with status `To Do`.
+- [x] #2 `backlog task create --draft` creates a draft task in `.backlog/drafts` with status `Draft`.
+- [x] #3 `config.yml` no longer lists `Draft` in the `statuses` array and sets `default_status` to `To Do`.
+- [x] #4 Documentation updated to reflect the new behaviour.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Constants Updated (src/constants/index.ts:36-41):**
 - Changed `DEFAULT_STATUSES` from `["Draft", "To Do", "In Progress", "Done"]` to `["To Do", "In Progress", "Done"]`
 - Set `FALLBACK_STATUS` to `"To Do"` instead of `"Draft"`
@@ -53,3 +59,4 @@ The CLI currently creates tasks in the "Draft" status by default and includes "D
 - Draft tasks are managed through separate `backlog draft` commands
 
 The implementation successfully separates draft handling from the main task workflow while maintaining backward compatibility and clear user experience.
+<!-- SECTION:NOTES:END -->

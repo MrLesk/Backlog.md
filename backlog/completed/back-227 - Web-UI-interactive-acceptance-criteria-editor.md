@@ -15,7 +15,9 @@ dependencies:
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 In the web UI task popup, provide a dedicated, user-friendly interface for Acceptance Criteria. Acceptance criteria are managed exclusively via the AC editor. Removals are staged and only persisted when the user clicks 'Update Task' (no on-the-fly file writes for removals). The AC editor uses a textarea that starts at one line and grows vertically with content. The Content area should exclude the Acceptance Criteria section to avoid duplication; the AC editor is the single place to view/edit criteria.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -32,4 +34,6 @@ In the web UI task popup, provide a dedicated, user-friendly interface for Accep
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented auto-growing textarea for Acceptance Criteria editor: rows=1 with auto-resize on input and on mount for existing items; also applied to new criterion input. Refactored parser naming (body vs description), structured AC type rename, and TaskForm sections model.
+<!-- SECTION:NOTES:END -->

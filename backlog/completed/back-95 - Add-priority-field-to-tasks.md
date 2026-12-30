@@ -13,27 +13,33 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add support for assigning a priority level to each task so that work can be
 ordered by importance. The CLI should allow setting the priority when creating
 or editing tasks, and the board view should display it.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Tasks support priority metadata
-- [x] CLI accepts --priority
-- [x] Board shows priority
-- [x] Docs updated
-- [x] Tests added
+<!-- AC:BEGIN -->
+- [x] #1 Tasks support priority metadata
+- [x] #2 CLI accepts --priority
+- [x] #3 Board shows priority
+- [x] #4 Docs updated
+- [x] #5 Tests added
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Update Task type to include priority (high|medium|low)
 2. Extend CLI create/edit with `--priority` option
 3. Display priority in list and board
 4. Update docs and tests
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented priority field functionality across the entire Backlog.md codebase:
 
 ### Technical Implementation
@@ -71,3 +77,4 @@ Added comprehensive test suite covering:
 - Round-trip parsing/serialization integrity
 
 All tests pass and linting checks are clean.
+<!-- SECTION:NOTES:END -->

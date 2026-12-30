@@ -12,22 +12,28 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Tests intermittently fail on Windows CI. Suspect parallel execution causing interference.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Windows tests run sequentially; All tests pass reliably
+<!-- AC:BEGIN -->
+- [x] #1 Windows tests run sequentially; All tests pass reliably
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Investigate which tests fail and why
 2. Configure CI workflow to run tests sequentially on Windows VM
 3. Ensure no cross-test interference
 4. Verify by running tests repeatedly
 5. Document changes
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Root Cause Analysis:**
 The intermittent Windows test failures were caused by parallel test execution leading to race conditions in file system operations. Multiple tests were using similar directory names (`test-core`, `test-cli`, `test-backlog`) which could conflict when running simultaneously, especially on Windows where file locking is more aggressive.
 
@@ -73,3 +79,4 @@ The intermittent Windows test failures were caused by parallel test execution le
 - All linting and formatting checks pass
 
 The solution addresses the root cause (parallel test interference) rather than just the symptom (intermittent failures), ensuring long-term reliability across all platforms.
+<!-- SECTION:NOTES:END -->

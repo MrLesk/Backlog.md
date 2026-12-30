@@ -16,6 +16,7 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Redesign the Task Popup to a modern, Linear/Jira-quality experience that prioritizes clarity, speed, and safety.
 
 Why
@@ -34,6 +35,7 @@ What (high level)
 Notes
 - Do NOT store Plan/Notes/AC inside Description; always use first-party fields.
 - AC can be toggled directly in Preview; a Manage control opens the full editor for structural changes.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -54,6 +56,7 @@ Notes
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add server route POST /api/tasks/:id/complete using Core.completeTask and broadcast updates.
 2. Extend ApiClient with completeTask(id).
 3. Enhance Modal: wider width support (max-w-4xl), sticky header, a11y (role/aria), optional Escape disable.
@@ -62,10 +65,11 @@ Notes
 6. Integrate in App: use TaskDetailsModal for editing, keep TaskForm for creation.
 7. Fetch tasks for dependency picker; rely on websocket refresh.
 8. Type-check and run test suite (all pass).,
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 PR Description
 
 Summary
@@ -149,3 +153,4 @@ How to Test
 4) Toggle AC in Preview; structured edit mode via Edit.
 5) Modify sidebar metadata (status/assignee/labels/priority/deps).
 6) For a Done task, use "Mark as completed" — confirm archive + board refresh.
+<!-- SECTION:NOTES:END -->

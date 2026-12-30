@@ -10,7 +10,11 @@ dependencies: []
 
 ## Description
 
-## Acceptance Criteria
+<!-- SECTION:DESCRIPTION:BEGIN -->
+<!-- SECTION:DESCRIPTION:END -->
 
-- [ ] Full flag criterion 1
-- [ ] Full flag criterion 2
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Full flag criterion 1
+- [ ] #2 Full flag criterion 2
+<!-- AC:END -->

@@ -13,15 +13,20 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Make 'backlog board' show the kanban board the same as 'backlog board view'.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Running `backlog board` shows the kanban board
-- [x] `backlog board view` remains functional
-- [x] Task committed to repository
+<!-- AC:BEGIN -->
+- [x] #1 Running `backlog board` shows the kanban board
+- [x] #2 `backlog board view` remains functional
+- [x] #3 Task committed to repository
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 The implementation was completed by modifying the CLI command structure in `src/cli.ts`:
 
 1. **Added direct action handler to board command** (line 497): The main `boardCmd` now has an action handler that calls `handleBoardView`, making `backlog board` display the kanban board directly.
@@ -36,3 +41,4 @@ The implementation was completed by modifying the CLI command structure in `src/
 - Used the same `handleBoardView` function for both commands to avoid code duplication
 - Preserved the existing `board view` command for backward compatibility
 - Both commands support the same options (`--layout`, `--vertical`) for consistent UX
+<!-- SECTION:NOTES:END -->

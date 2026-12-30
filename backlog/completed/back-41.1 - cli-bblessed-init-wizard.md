@@ -13,15 +13,20 @@ parent_task_id: task-41
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement interactive project initialization wizard using bblessed components for text input and checkbox selections.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Project name and reporter prompts use bblessed forms
-- [x] Checkbox agent selection replaced with bblessed checkboxes
-- [x] Works on Node and Bun
+<!-- AC:BEGIN -->
+- [x] #1 Project name and reporter prompts use bblessed forms
+- [x] #2 Checkbox agent selection replaced with bblessed checkboxes
+- [x] #3 Works on Node and Bun
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented the init wizard using blessed forms and multi-select components:
 
 ### Key Changes:
@@ -40,3 +45,4 @@ Successfully implemented the init wizard using blessed forms and multi-select co
 - Modified the init command in `src/cli.ts` to use these new TUI functions
 - Removed the dependency on the `prompts` package entirely
 - The implementation maintains full backward compatibility through fallback mechanisms
+<!-- SECTION:NOTES:END -->

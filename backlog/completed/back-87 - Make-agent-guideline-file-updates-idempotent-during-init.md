@@ -15,21 +15,25 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Currently, when running `backlog init` and selecting agent guideline files (CLAUDE.md, AGENTS.md, .cursorrules), the system should append Backlog.md-specific instructions to existing files. However, if init is run multiple times, content may be duplicated. We need to make this process idempotent - ensuring that the Backlog.md guidelines are only added once, regardless of how many times init is executed.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Running `backlog init` multiple times does not duplicate agent guideline content
-- [x] Existing agent guideline files are preserved with Backlog.md content appended at the bottom
-- [x] If Backlog.md content already exists in the file, it is not added again
-- [x] Each agent file type has a unique marker/identifier to detect existing Backlog.md content
-- [x] New files are created normally if they don't exist
-- [x] The appended content includes clear section headers indicating it's from Backlog.md
-- [x] All three agent file types (.cursorrules, CLAUDE.md, AGENTS.md) handle idempotency correctly
-- [x] No data loss occurs when updating existing files
+<!-- AC:BEGIN -->
+- [x] #1 Running `backlog init` multiple times does not duplicate agent guideline content
+- [x] #2 Existing agent guideline files are preserved with Backlog.md content appended at the bottom
+- [x] #3 If Backlog.md content already exists in the file, it is not added again
+- [x] #4 Each agent file type has a unique marker/identifier to detect existing Backlog.md content
+- [x] #5 New files are created normally if they don't exist
+- [x] #6 The appended content includes clear section headers indicating it's from Backlog.md
+- [x] #7 All three agent file types (.cursorrules, CLAUDE.md, AGENTS.md) handle idempotency correctly
+- [x] #8 No data loss occurs when updating existing files
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Add Content Markers**
    - Define unique markers/comments for each file type to identify Backlog.md sections
    - Examples: `<!-- BACKLOG.MD GUIDELINES START -->` and `<!-- BACKLOG.MD GUIDELINES END -->`
@@ -49,9 +53,11 @@ Currently, when running `backlog init` and selecting agent guideline files (CLAU
    - Test with existing files without Backlog.md content
    - Test with files already containing Backlog.md content
    - Test running init multiple times in succession
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 *Created by @claude on 2025-06-20*
 
 ### Approach Taken
@@ -100,3 +106,4 @@ All new tests pass, including:
 ### Follow-up Tasks
 
 No immediate follow-up tasks required. The implementation fully satisfies all acceptance criteria and maintains backward compatibility.
+<!-- SECTION:NOTES:END -->

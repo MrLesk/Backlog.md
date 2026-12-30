@@ -15,7 +15,9 @@ dependencies:
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Provide a command to inspect computed sequences. The command is interactive by default and supports --plain for machine-readable text output. It must reuse the core computation from task-213 and avoid duplicated logic.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -30,6 +32,7 @@ Provide a command to inspect computed sequences. The command is interactive by d
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add CLI group "sequence" with subcommand "list".
 2. Reuse computeSequences to compute layered groups from tasks.
 3. --plain: print machine-readable output: for each sequence, show "Sequence <n>:" and lines "  task-<id> - <title>".
@@ -37,9 +40,11 @@ Provide a command to inspect computed sequences. The command is interactive by d
 5. Provide descriptive help/description for the command and flags.
 6. Add tests: create tasks with dependencies and assert plain output formatting.
 7. Run tests, lint check; adjust as needed.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented sequence CLI command with interactive default and --plain format. Reused computeSequences, printed sequences deterministically, and added tests asserting plain output. Command help describes usage/flags. All tests pass locally.
 
 Exclude Done tasks from sequences:
@@ -47,3 +52,4 @@ Exclude Done tasks from sequences:
 - Added test to assert Done tasks are excluded from --plain output.
 
 Updated to print Unsequenced bucket first in --plain and TUI path consumes { unsequenced, sequences } from core.
+<!-- SECTION:NOTES:END -->

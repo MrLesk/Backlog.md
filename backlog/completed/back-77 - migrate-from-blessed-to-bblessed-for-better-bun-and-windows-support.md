@@ -15,6 +15,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Successfully migrated from the original blessed library to bbblessed (github:node-opcua/bbblessed), a fork with improved bundling support that eliminates the need for complex Windows patches and provides better cross-platform compatibility.
 
 ## Background
@@ -24,16 +25,18 @@ The project previously used blessed v0.1.81 with a custom patch script (`scripts
 2. Bundled terminfo files and patched tput.js for Windows compatibility
 
 This patching was fragile and a maintenance burden.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Replace blessed with bblessed in package.json
-- [x] Remove postinstall patch script
-- [x] Remove patch-blessed.js and terminfo resources
-- [x] All tests pass with bblessed
-- [x] Board view and other TUI components work correctly
-- [x] Windows binary builds without patches
-- [x] No regression in functionality
+<!-- AC:BEGIN -->
+- [x] #1 Replace blessed with bblessed in package.json
+- [x] #2 Remove postinstall patch script
+- [x] #3 Remove patch-blessed.js and terminfo resources
+- [x] #4 All tests pass with bblessed
+- [x] #5 Board view and other TUI components work correctly
+- [x] #6 Windows binary builds without patches
+- [x] #7 No regression in functionality
+<!-- AC:END -->
 
 ## Implementation Details
 

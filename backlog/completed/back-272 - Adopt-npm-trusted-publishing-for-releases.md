@@ -27,6 +27,8 @@ Align Backlog.md release automation with npm Trusted Publishing as implemented i
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 - Updated release workflow: Corepack activates npm@latest, both npm jobs run dry-run + real publishes without NODE_AUTH_TOKEN, actions/setup-node bumped to v5 with always-auth.
 - Documentation: DEVELOPMENT.md now covers tag-driven version sync, trusted publishing prerequisites, GitHub Release trigger, and npm auto-provenance (no manual version bump or extra flags).
 - Follow-up: Run the release workflow on dev/main to confirm provenance appears on npm; no further code changes expected.
+<!-- SECTION:NOTES:END -->

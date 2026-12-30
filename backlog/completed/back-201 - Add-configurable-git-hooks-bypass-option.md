@@ -14,12 +14,15 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Allow users to optionally bypass git hooks when committing backlog changes. This addresses scenarios where pre-commit hooks (like conventional commits or linters) interfere with backlog.md's automated commits. The option should be configurable through config.yml and prompted during init wizard when remote operations are enabled.
 
 Based on contribution from PR #214: https://github.com/MrLesk/Backlog.md/pull/214
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Add bypassGitHooks to configuration schema**
    - Update `src/types/index.ts` to add `bypassGitHooks?: boolean` to BacklogConfig type
    - Update `src/config.ts` to add validation for the new option
@@ -47,9 +50,11 @@ Based on contribution from PR #214: https://github.com/MrLesk/Backlog.md/pull/21
    - Write tests for config validation
    - Test init wizard flow with and without remote operations
    - Test git commit operations with bypass enabled/disabled
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented the bypassGitHooks configuration option:
 
 1. **Configuration Schema**: Added `bypassGitHooks?: boolean` to the BacklogConfig interface in `src/types/index.ts`
@@ -61,12 +66,14 @@ Successfully implemented the bypassGitHooks configuration option:
 7. **Documentation**: Updated README.md with the new configuration option in both the configuration table and CLI reference
 
 The implementation follows the existing patterns in the codebase and maintains backward compatibility. The feature is opt-in with a default value of `false`.
+<!-- SECTION:NOTES:END -->
 
 ## Acceptance Criteria
-
-- [x] Add bypassGitHooks config option (default: false)
-- [x] Init wizard prompts for git hooks bypass when remoteOperations is true
-- [x] When enabled, all git commit operations use --no-verify flag
-- [x] Config option is documented in README
-- [x] Only prompted when user enables remote operations during init
-- [x] Existing projects can update this setting via config set command
+<!-- AC:BEGIN -->
+- [x] #1 Add bypassGitHooks config option (default: false)
+- [x] #2 Init wizard prompts for git hooks bypass when remoteOperations is true
+- [x] #3 When enabled, all git commit operations use --no-verify flag
+- [x] #4 Config option is documented in README
+- [x] #5 Only prompted when user enables remote operations during init
+- [x] #6 Existing projects can update this setting via config set command
+<!-- AC:END -->

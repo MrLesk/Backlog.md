@@ -13,20 +13,24 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add configuration option to disable automatic git commits based on user feedback in issues #160 and #164. Users want control over their git history and commit conventions.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Add autoCommit field to BacklogConfig type definition
-- [x] Update config schema migration to include autoCommit with default false
-- [x] Modify Core class to respect autoCommit setting for all git operations
-- [x] Update CLI commands to check autoCommit config before committing
-- [x] Add config command support for setting autoCommit option
-- [x] Update tests to verify autoCommit behavior works correctly
-- [x] Add documentation for autoCommit configuration option
+<!-- AC:BEGIN -->
+- [x] #1 Add autoCommit field to BacklogConfig type definition
+- [x] #2 Update config schema migration to include autoCommit with default false
+- [x] #3 Modify Core class to respect autoCommit setting for all git operations
+- [x] #4 Update CLI commands to check autoCommit config before committing
+- [x] #5 Add config command support for setting autoCommit option
+- [x] #6 Update tests to verify autoCommit behavior works correctly
+- [x] #7 Add documentation for autoCommit configuration option
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented autoCommit configuration option with default false value.
 
 **Implementation Details:**
@@ -53,3 +57,4 @@ Successfully implemented autoCommit configuration option with default false valu
 - Existing projects will have autoCommit=false after migration
 - Project initialization still defaults to autoCommit=true for the init commit
 - All Core methods accept optional autoCommit parameter to override config
+<!-- SECTION:NOTES:END -->

@@ -13,23 +13,27 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Create a new backlog overview command that displays project statistics including tasks in progress, priority breakdown, status distribution, and other key metrics using an interactive TUI interface.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Add new overview command to CLI (backlog overview)
-- [x] Display count of tasks in each status (To Do In Progress Done)
-- [x] Show priority breakdown (High Medium Low None)
-- [x] Display total task count and completion percentage
-- [x] Show recent activity (recently created/updated tasks)
-- [x] Use interactive TUI interface with proper formatting
-- [x] Include navigation between different stat views
-- [x] Handle empty project state gracefully
-- [x] Add command to help documentation
-- [x] Update README with overview command usage
+<!-- AC:BEGIN -->
+- [x] #1 Add new overview command to CLI (backlog overview)
+- [x] #2 Display count of tasks in each status (To Do In Progress Done)
+- [x] #3 Show priority breakdown (High Medium Low None)
+- [x] #4 Display total task count and completion percentage
+- [x] #5 Show recent activity (recently created/updated tasks)
+- [x] #6 Use interactive TUI interface with proper formatting
+- [x] #7 Include navigation between different stat views
+- [x] #8 Handle empty project state gracefully
+- [x] #9 Add command to help documentation
+- [x] #10 Update README with overview command usage
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add 'overview' command to CLI parser in cli.ts
 2. Create src/commands/overview.ts for the command implementation
 3. Create src/core/statistics.ts with calculation functions:
@@ -47,8 +51,11 @@ Create a new backlog overview command that displays project statistics including
 7. Update README.md with overview command usage
 8. Write tests in src/test/statistics.test.ts
 9. Run linting and build checks
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 STATISTICS TO DISPLAY:
 Status Overview:
 - To Do: X tasks
@@ -110,3 +117,4 @@ IMPLEMENTATION COMPLETED:
 - Optimization applies to all commands that load tasks (overview, board, etc.)
 - Users can set lower values (e.g., 7 days) for better performance on repos with many branches
 - Properly respects `remoteOperations` config when checking branches
+<!-- SECTION:NOTES:END -->

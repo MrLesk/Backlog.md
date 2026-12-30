@@ -14,18 +14,22 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Support non-interactive initialization for automation tools like terminal-bench where interactive prompts are not possible. The command should accept all configuration options as CLI flags to enable seamless integration with CI/CD pipelines and automated workflows.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] All interactive prompts can be bypassed with CLI flags
-- [x] A --defaults flag uses sensible defaults for all options
-- [x] Existing interactive behavior remains unchanged when no flags are provided
-- [x] Help text documents all new flags clearly
-- [x] Non-interactive mode works correctly in CI/CD environments
+<!-- AC:BEGIN -->
+- [x] #1 All interactive prompts can be bypassed with CLI flags
+- [x] #2 A --defaults flag uses sensible defaults for all options
+- [x] #3 Existing interactive behavior remains unchanged when no flags are provided
+- [x] #4 Help text documents all new flags clearly
+- [x] #5 Non-interactive mode works correctly in CI/CD environments
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add --agent-files option to init command with comma-separated values support
 2. Skip agent files prompt when --agent-files is provided
 3. Parse and validate the provided agent file names
@@ -33,9 +37,11 @@ Support non-interactive initialization for automation tools like terminal-bench 
 5. Ensure backward compatibility - interactive prompts work when no flags provided
 6. Add proper help text documenting the new flag
 7. Test with 'backlog init "Test Project" --agent-files CLAUDE.md'
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented comprehensive non-interactive support for the init command with the following features:
 
 **Core Implementation:**
@@ -57,3 +63,4 @@ Implemented comprehensive non-interactive support for the init command with the 
 
 **Files Modified:**
 - `src/cli.ts`: Added all CLI options and updated prompt logic for non-interactive mode
+<!-- SECTION:NOTES:END -->

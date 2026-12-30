@@ -15,6 +15,7 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Fix two related content consistency issues:
 
 1) Acceptance Criteria consolidation: The AC update logic now consolidates any duplicate AC sections (legacy header-only or marked with AC:BEGIN/AC:END) into one marked section at the first AC location, renumbered and stable.
@@ -22,6 +23,8 @@ Fix two related content consistency issues:
 2) Implementation Notes overwrite: Editing with --notes replaces the entire Implementation Notes section content (no append). If missing, the section is created and placed after Implementation Plan if present, else after Acceptance Criteria or Description.
 
 Tests updated accordingly; viewers unaffected.
+<!-- SECTION:DESCRIPTION:END -->
+
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 When a task already has Implementation Notes, editing with --notes replaces the entire section content
@@ -38,14 +41,17 @@ Tests updated accordingly; viewers unaffected.
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Update serializer: overwrite Implementation Notes on edit
 2. Preserve section insertion order when missing (after Plan, else AC/Description)
 3. Update tests to expect overwrite behavior (no append)
 4. Run Biome check + tests; adjust as needed
 5. Document behavior via task notes
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Changed Implementation Notes behavior to overwrite on edit.
 
 Summary of changes:
@@ -56,3 +62,4 @@ Summary of changes:
 - Ran Biome check and targeted tests: all green.
 
 Rationale: aligns with DoD/PR-style notes (single clean description).
+<!-- SECTION:NOTES:END -->

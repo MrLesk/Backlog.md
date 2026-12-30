@@ -11,6 +11,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Building `backlog-md` with Nix (`nix build`) fails during the CSS build step.
 The error occurs when `bun run build:css` loads the `@parcel/watcher` native addon, which cannot find `libstdc++.so.6`.
 
@@ -39,6 +40,7 @@ The Nix build should succeed without missing library errors.
 
 - OS: `NixOS 25.05`
 - Node version: `20`
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->

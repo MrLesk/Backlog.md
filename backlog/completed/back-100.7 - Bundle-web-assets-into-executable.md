@@ -15,6 +15,7 @@ parent_task_id: task-100
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Configure build process to embed React app in CLI executable. This is crucial for distributing Backlog as a single binary that contains both the CLI and web UI.
 
 ## Build Process Overview
@@ -89,14 +90,16 @@ Configure build process to embed React app in CLI executable. This is crucial fo
 - **Compression**: Brotli compression for text assets
 - **Asset Hashing**: For cache busting
 - **Lazy Loading**: Dynamic imports for route-based splitting
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Vite builds React app to optimized dist/ directory
-- [x] Shell glob pattern embeds entire dist/ directory using `bun build --compile`
-- [x] Embedded assets accessible via `Bun.embeddedFiles` API
-- [x] Server can serve embedded files directly from Blob objects
-- [x] Build process simplified without custom embedding scripts
-- [x] Production build is optimized with proper asset hashing
-- [x] SPA routing works correctly with embedded index.html fallback
-- [x] All file types (HTML, CSS, JS, images) served with correct MIME types
+<!-- AC:BEGIN -->
+- [x] #1 Vite builds React app to optimized dist/ directory
+- [x] #2 Shell glob pattern embeds entire dist/ directory using `bun build --compile`
+- [x] #3 Embedded assets accessible via `Bun.embeddedFiles` API
+- [x] #4 Server can serve embedded files directly from Blob objects
+- [x] #5 Build process simplified without custom embedding scripts
+- [x] #6 Production build is optimized with proper asset hashing
+- [x] #7 SPA routing works correctly with embedded index.html fallback
+- [x] #8 All file types (HTML, CSS, JS, images) served with correct MIME types
+<!-- AC:END -->

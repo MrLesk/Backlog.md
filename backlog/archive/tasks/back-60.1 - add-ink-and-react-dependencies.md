@@ -13,9 +13,13 @@ parent_task_id: task-60
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Install Ink and React packages. Update build scripts to remove blessed externals.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [ ] ink and react added to package.json
-- [ ] build scripts compile without blessed
-- [ ] CI passes
+<!-- AC:BEGIN -->
+- [ ] #1 ink and react added to package.json
+- [ ] #2 build scripts compile without blessed
+- [ ] #3 CI passes
+<!-- AC:END -->

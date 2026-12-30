@@ -16,7 +16,9 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 There is a regression in the task popup in the TUI where scrolling with up and down arrows doesn't work anymore. The esc button works for closing the popup, but arrow key scrolling is broken. The scrolling works fine in the task detail view of the task list, so the issue is specifically with the popup.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -30,6 +32,7 @@ There is a regression in the task popup in the TUI where scrolling with up and d
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Reproduce popup scrolling issue on Kanban & Sequences
 2. Inspect popup code; compare with detail pane
 3. Replace box with scrollabletext in popup content area
@@ -37,10 +40,11 @@ There is a regression in the task popup in the TUI where scrolling with up and d
 5. Ensure Esc close still handled; focus returns to list
 6. Run tests, typecheck, build
 7. Write implementation notes and mark AC
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Fix: Restore arrow-key scrolling in TUI task popup.
 
 Changes:
@@ -61,3 +65,4 @@ Tests/Checks:
 - `bun run check .` OK
 - `bun test` OK (all passing)
 - `bun run build` OK
+<!-- SECTION:NOTES:END -->

@@ -14,7 +14,9 @@ parent_task_id: task-215
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Render a read-only TUI view of sequences using the core compute function (task-213). Show sequences vertically with each task as "task-<id> - <title>".
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -26,6 +28,7 @@ Render a read-only TUI view of sequences using the core compute function (task-2
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 Plan:
 
 - Add read-only blessed TUI view for sequences.
@@ -34,9 +37,11 @@ Plan:
 - Keys: q/Esc to exit; arrows not required yet.
 - Replace interactive path of `sequence list` to call this view.
 - Ensure large lists render without crashing; avoid heavy reflow.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implementation Notes:
 
 - Added `runSequencesView` in `src/ui/sequences.ts` using blessed; read-only, scrollable, exits with `q`/`Esc`.
@@ -48,3 +53,4 @@ Implementation Notes:
 Updated TUI to render one bordered block per sequence, labeled and stacked vertically. Interactive default invokes the TUI; --plain unchanged. Verified type-check and relevant tests.
 
 Final check: Verified bordered blocks render correctly without overlapping container borders (left:0, right:0). Ready to proceed to navigation/detail in 215.02.
+<!-- SECTION:NOTES:END -->

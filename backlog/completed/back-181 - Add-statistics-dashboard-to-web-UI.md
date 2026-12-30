@@ -13,25 +13,29 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Create a Statistics/Dashboard page in the web UI that displays project overview, task statistics, priority breakdowns, and activity metrics in a visual dashboard format with charts and interactive elements.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Add Statistics/Dashboard page route to web UI
-- [x] Create /api/statistics endpoint for project metrics
-- [x] Display status distribution with visual charts
-- [x] Show priority breakdown with color-coded sections
-- [x] Include completion percentage and progress indicators
-- [x] Display recent activity timeline
-- [x] Add interactive charts and data visualizations
-- [x] Show project health metrics and trends
-- [x] Include export functionality for statistics
-- [x] Add navigation link in side menu
-- [x] Use responsive design for mobile and desktop
-- [x] Handle loading states and empty project gracefully
+<!-- AC:BEGIN -->
+- [x] #1 Add Statistics/Dashboard page route to web UI
+- [x] #2 Create /api/statistics endpoint for project metrics
+- [x] #3 Display status distribution with visual charts
+- [x] #4 Show priority breakdown with color-coded sections
+- [x] #5 Include completion percentage and progress indicators
+- [x] #6 Display recent activity timeline
+- [x] #7 Add interactive charts and data visualizations
+- [x] #8 Show project health metrics and trends
+- [x] #9 Include export functionality for statistics
+- [x] #10 Add navigation link in side menu
+- [x] #11 Use responsive design for mobile and desktop
+- [x] #12 Handle loading states and empty project gracefully
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### What's New
 - Added `/api/statistics` endpoint that reuses CLI logic
 - Created `Statistics.tsx` dashboard component with interactive elements
@@ -56,3 +60,4 @@ Create a Statistics/Dashboard page in the web UI that displays project overview,
 - `src/web/components/Statistics.tsx` - main dashboard
 - `src/core/backlog.ts` - shared statistics loading logic
 - `src/commands/overview.ts` - refactored to use shared logic
+<!-- SECTION:NOTES:END -->

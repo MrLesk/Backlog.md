@@ -16,7 +16,9 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Parse additional sections (Description, Implementation Plan, Implementation Notes) into dedicated Task properties when reading. Maintain the current markdown format on write by composing from these properties. Update serializer/parser and UI to use first-party fields, avoiding duplication and ensuring backward compatibility.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -39,6 +41,7 @@ Parse additional sections (Description, Implementation Plan, Implementation Note
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Core model
    - First-party fields: description, criteria (structured), plan, notes
 2. Core composition
@@ -51,7 +54,10 @@ Parse additional sections (Description, Implementation Plan, Implementation Note
    - Server accepts/returns Task with first-party fields; removed web util
 6. DoD
    - All ACs checked, notes added, tests green
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Core now exposes Task.sections (description, criteria, plan, notes) via parser. TUI/CLI prefer sections for rendering, eliminating duplication and improving consistency. Serializer supports composing from sections when body is intentionally empty (opt-in), preserving backward compatibility with existing CLI flows that edit body directly. All tests pass. Web util remains as a temporary fallback until UI consumes core sections end-to-end.
+<!-- SECTION:NOTES:END -->

@@ -26,8 +26,10 @@ Codex review on PR 358 notes that serializer only updates the acceptance-criteri
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Serializer now updates even when acceptanceCriteriaItems is empty.
 Added regression tests covering serializer and CLI removal flow.
 Validated with bun test.
 
 Restored guard to avoid stripping legacy/freeform acceptance criteria and added regression coverage for that case.
+<!-- SECTION:NOTES:END -->

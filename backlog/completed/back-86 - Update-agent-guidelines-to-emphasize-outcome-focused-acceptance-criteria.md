@@ -13,21 +13,25 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The current agent instruction files (CLAUDE.md, AGENTS.md, .cursorrules) need clearer guidance on writing proper acceptance criteria. AI agents should be instructed to write acceptance criteria that focus on outcomes, behaviors, and requirements rather than implementation steps. This will help distinguish between acceptance criteria (what must be achieved) and implementation plans (how to achieve it).
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] CLAUDE.md contains clear guidelines on writing outcome-focused acceptance criteria
-- [x] AGENTS.md includes examples of good vs bad acceptance criteria
-- [x] .cursorrules has updated instructions for AI agents about acceptance criteria
-- [x] Guidelines clearly distinguish between acceptance criteria and implementation plans
-- [x] Examples show acceptance criteria using measurable outcomes and behaviors
-- [x] Instructions emphasize that acceptance criteria should be testable/verifiable
-- [x] Guidelines discourage step-by-step implementation tasks in acceptance criteria
-- [x] Documentation includes best practices for when to add implementation plan sections
+<!-- AC:BEGIN -->
+- [x] #1 CLAUDE.md contains clear guidelines on writing outcome-focused acceptance criteria
+- [x] #2 AGENTS.md includes examples of good vs bad acceptance criteria
+- [x] #3 .cursorrules has updated instructions for AI agents about acceptance criteria
+- [x] #4 Guidelines clearly distinguish between acceptance criteria and implementation plans
+- [x] #5 Examples show acceptance criteria using measurable outcomes and behaviors
+- [x] #6 Instructions emphasize that acceptance criteria should be testable/verifiable
+- [x] #7 Guidelines discourage step-by-step implementation tasks in acceptance criteria
+- [x] #8 Documentation includes best practices for when to add implementation plan sections
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Review Current Guidelines**
    - Audit existing agent instruction files for acceptance criteria guidance
    - Identify gaps or unclear instructions about acceptance criteria
@@ -46,9 +50,11 @@ The current agent instruction files (CLAUDE.md, AGENTS.md, .cursorrules) need cl
 4. **Quality Assurance**
    - Review updated guidelines for clarity and completeness
    - Ensure consistency across all agent instruction files
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Files Modified
 
 - **CLAUDE.md**: Added comprehensive "Writing Effective Acceptance Criteria" section (lines 70-88) with clear principles, examples, and distinction between ACs and implementation plans
@@ -77,3 +83,4 @@ The current agent instruction files (CLAUDE.md, AGENTS.md, .cursorrules) need cl
 - Practical examples showing both good and bad patterns
 - Guidance on when to add implementation plan sections
 - Instructions tailored specifically for AI agent workflow
+<!-- SECTION:NOTES:END -->

@@ -19,6 +19,7 @@ parent_task_id: task-100
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Document web UI usage and development setup. Comprehensive documentation is essential for users to understand and effectively use the new web interface.
 
 ## Documentation Structure
@@ -98,11 +99,13 @@ Document common use cases:
 - Customizing the board layout and status columns
 - Using web UI alongside CLI workflow
 - Running server on a remote host for team access
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] README updated with serve command docs
-- [x] Development setup guide created
-- [x] Screenshots of web UI included
-- [x] API documentation complete
-- [x] Troubleshooting section added
+<!-- AC:BEGIN -->
+- [x] #1 README updated with serve command docs
+- [x] #2 Development setup guide created
+- [x] #3 Screenshots of web UI included
+- [x] #4 API documentation complete
+- [x] #5 Troubleshooting section added
+<!-- AC:END -->

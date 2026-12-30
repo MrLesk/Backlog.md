@@ -16,18 +16,22 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The codebase currently uses Bun.spawn for executing shell commands, particularly in git operations and test utilities. Bun's shell API offers a cleaner, more maintainable approach with better cross-platform support and simplified error handling.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] All Bun.spawn usage replaced with Bun.$ shell API
-- [x] Git operations work correctly with the new implementation
-- [x] Tests pass with the new implementation
-- [x] Error handling maintains current behavior
-- [x] Cross-platform compatibility is preserved
+<!-- AC:BEGIN -->
+- [x] #1 All Bun.spawn usage replaced with Bun.$ shell API
+- [x] #2 Git operations work correctly with the new implementation
+- [x] #3 Tests pass with the new implementation
+- [x] #4 Error handling maintains current behavior
+- [x] #5 Cross-platform compatibility is preserved
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Research Bun shell API (Bun.$) documentation and understand key differences from Bun.spawn
 2. Analyze all 35+ files using Bun.spawn/spawnSync to categorize usage patterns
 3. Create migration patterns for:
@@ -43,9 +47,11 @@ The codebase currently uses Bun.spawn for executing shell commands, particularly
 5. Test thoroughly after each major module migration
 6. Ensure cross-platform compatibility is maintained
 7. Verify error handling behavior matches previous implementation
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Migration Completed (2025-07-19)
 
 ✅ **MIGRATION COMPLETED SUCCESSFULLY!**
@@ -82,3 +88,4 @@ The migration from `Bun.spawn` and `Bun.spawnSync` to Bun's shell API (`$`) has 
 - ✅ Production deployment tested
 
 The codebase now fully utilizes Bun's modern shell API, providing better performance, cleaner code, and improved maintainability.
+<!-- SECTION:NOTES:END -->

@@ -12,20 +12,24 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement dark mode support for the web interface with a toggle button in the navigation. Should persist user preference and provide smooth transitions between light and dark themes using Tailwind CSS dark mode classes.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Add dark mode toggle button to navigation bar
-- [x] Implement dark theme styles using Tailwind CSS dark mode classes
-- [x] Persist user's theme preference in localStorage
-- [x] Apply theme on page load based on saved preference
-- [x] Provide smooth transitions between light and dark modes
-- [x] Ensure all UI components work correctly in both themes
-- [x] Add proper contrast ratios for accessibility compliance
+<!-- AC:BEGIN -->
+- [x] #1 Add dark mode toggle button to navigation bar
+- [x] #2 Implement dark theme styles using Tailwind CSS dark mode classes
+- [x] #3 Persist user's theme preference in localStorage
+- [x] #4 Apply theme on page load based on saved preference
+- [x] #5 Provide smooth transitions between light and dark modes
+- [x] #6 Ensure all UI components work correctly in both themes
+- [x] #7 Add proper contrast ratios for accessibility compliance
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Explore current web UI structure and identify navigation components
 2. Research Tailwind CSS dark mode configuration and setup
 3. Add dark mode toggle button to navigation bar with proper styling
@@ -36,9 +40,11 @@ Implement dark mode support for the web interface with a toggle button in the na
 8. Test all UI components in both light and dark modes
 9. Verify accessibility compliance with proper contrast ratios
 10. Run linting and formatting checks
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented comprehensive dark mode support for the web UI:
 
 Successfully implemented comprehensive dark mode support for the web UI with stone/grey color scheme:
@@ -112,3 +118,4 @@ All tests pass and linting checks are clean. The implementation follows the proj
 - **Status colors**: Adapted for both themes with proper contrast
 
 All tests pass and linting checks are clean. The implementation follows the project's coding standards and maintains full backward compatibility.
+<!-- SECTION:NOTES:END -->

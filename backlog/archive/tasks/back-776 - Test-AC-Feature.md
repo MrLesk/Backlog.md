@@ -10,8 +10,11 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Testing acceptance criteria
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Must support multiple criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Must support multiple criteria
+<!-- AC:END -->

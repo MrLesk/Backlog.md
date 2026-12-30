@@ -11,20 +11,24 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 When using backlog task edit commands to update specific sections (description, acceptance criteria, implementation plan, implementation notes), other sections are being removed or affected. Each section should be updated independently without affecting other sections of the task file.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Updating task description preserves all other sections
-- [x] Updating acceptance criteria preserves all other sections
-- [x] Updating implementation plan preserves all other sections
-- [x] Updating implementation notes preserves all other sections
-- [x] Task edit commands only modify the specified section
-- [x] Tests verify all sections are preserved during individual updates
-- [x] Bug is reproducible and then fixed
+<!-- AC:BEGIN -->
+- [x] #1 Updating task description preserves all other sections
+- [x] #2 Updating acceptance criteria preserves all other sections
+- [x] #3 Updating implementation plan preserves all other sections
+- [x] #4 Updating implementation notes preserves all other sections
+- [x] #5 Task edit commands only modify the specified section
+- [x] #6 Tests verify all sections are preserved during individual updates
+- [x] #7 Bug is reproducible and then fixed
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Root cause identified:**
 The bug was in the CLI task edit implementation where `task.description = String(options.description)` completely overwrote the entire task description (which contains all markdown sections) instead of updating only the Description section.
 
@@ -49,3 +53,4 @@ The bug was in the CLI task edit implementation where `task.description = String
 - `src/cli.ts`: Updated task edit command to use the new function for description updates
 - `src/test/task-edit-preservation.test.ts`: Added comprehensive integration tests for section preservation
 - `src/test/update-task-description.test.ts`: Added unit tests for the new function
+<!-- SECTION:NOTES:END -->

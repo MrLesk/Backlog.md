@@ -11,27 +11,34 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Update the backlog task <id> --plain and backlog draft <id> --plain commands to include the full file path of the markdown file being viewed. This allows AI agents and automation scripts to locate the actual task or draft file in the repository for further processing or editing. When using these commands with the --plain flag, the file path should be included in the output to help with automation and AI agent workflows.
-## Acceptance Criteria
+<!-- SECTION:DESCRIPTION:END -->
 
-- [x] backlog task <id> --plain outputs the markdown file path
-- [x] backlog draft <id> --plain outputs the markdown file path
-- [x] File path is absolute and correctly formatted
-- [x] Path is included as the first line or clearly marked section
-- [x] Maintain backward compatibility with existing plain output format
-- [x] Unit tests cover both task and draft commands
-- [x] Test with various task IDs and file locations
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 backlog task <id> --plain outputs the markdown file path
+- [x] #2 backlog draft <id> --plain outputs the markdown file path
+- [x] #3 File path is absolute and correctly formatted
+- [x] #4 Path is included as the first line or clearly marked section
+- [x] #5 Maintain backward compatibility with existing plain output format
+- [x] #6 Unit tests cover both task and draft commands
+- [x] #7 Test with various task IDs and file locations
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Update formatTaskPlainText function to include file path as first line
 2. Add draft view command with --plain flag support  
 3. Modify task view commands to include file path
 4. Add unit tests for both task and draft --plain commands
 5. Test with various task IDs and file locations
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented file path display for both task and draft commands with --plain flag.
 
 ## Approach taken
@@ -60,3 +67,4 @@ Successfully implemented file path display for both task and draft commands with
 - src/utils/task-path.ts - Added getDraftPath function
 - src/file-system/operations.ts - Made getDraftsDir public
 - src/test/cli-plain-output.test.ts - Added comprehensive tests
+<!-- SECTION:NOTES:END -->

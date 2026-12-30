@@ -12,14 +12,19 @@ parent_task_id: task-4
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Ensure new tasks have a Description header. Update docs to require acceptance criteria and tests.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] CLI automatically adds "## Description" when creating a task if missing.
-- [x] Documentation updated in AGENTS.md, CLAUDE.md, and .cursorrules to mandate acceptance criteria and relevant tests when necessary.
+<!-- AC:BEGIN -->
+- [x] #1 CLI automatically adds "## Description" when creating a task if missing.
+- [x] #2 Documentation updated in AGENTS.md, CLAUDE.md, and .cursorrules to mandate acceptance criteria and relevant tests when necessary.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Task 4.8 Implementation Summary:**
 
 1. **Core Functionality (`src/core/backlog.ts`):**
@@ -46,3 +51,4 @@ Ensure new tasks have a Description header. Update docs to require acceptance cr
    - Features work correctly across task creation, updating, and draft management
 
 The CLI now automatically ensures all tasks have proper "## Description" headers, improving consistency across the project's task management system.
+<!-- SECTION:NOTES:END -->

@@ -14,7 +14,9 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Introduce core logic to compute sequences (parallelizable groups of tasks) solely from existing task dependencies. This will allow the CLI, TUI, and web interfaces to show which tasks can be worked on in parallel without adding any new task properties.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -30,6 +32,7 @@ Introduce core logic to compute sequences (parallelizable groups of tasks) solel
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add Sequence type to src/types/index.ts (index, tasks).
 2. Implement computeSequences(tasks) in src/core/sequences.ts using layered topological sort (Kahn):
    - Consider only dependencies within the provided task set (ignore external IDs).
@@ -38,9 +41,12 @@ Introduce core logic to compute sequences (parallelizable groups of tasks) solel
 3. Add tests in src/test/sequences.test.ts for: no deps, chain, parallel branches, complex graphs, external deps ignored.
 4. Keep surface area minimal for reuse by CLI/TUI/web; no UI changes yet.
 5. Run test suite and checks; iterate on feedback.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented computeSequences with layered topological sort (Kahn). Added Sequence type and tests covering no-deps, chains, parallel branches, complex graphs, and external-dep ignore. Stable ordering by task ID; cycles emitted as final deterministic layer (surfaced for UIs). All tests pass locally.
 
 Updated core to return { unsequenced, sequences }; adjusted tests and downstream callers (CLI/TUI). Unsequenced definition: no deps, no dependents, no ordinal.
+<!-- SECTION:NOTES:END -->

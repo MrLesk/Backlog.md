@@ -12,13 +12,16 @@ dependencies: ["task-2"]
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement the `backlog init <project-name>` command in the CLI. This command will set up the `.backlog` directory structure and a `config.yml` in the current Git repository.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] `backlog init <project-name>` command creates all necessary subdirectories within `.backlog`.
-- [x] `backlog init <project-name>` creates an initial commit for the `.backlog` structure.
-- [x] Command provides appropriate user feedback.
+<!-- AC:BEGIN -->
+- [x] #1 `backlog init <project-name>` command creates all necessary subdirectories within `.backlog`.
+- [x] #2 `backlog init <project-name>` creates an initial commit for the `.backlog` structure.
+- [x] #3 Command provides appropriate user feedback.
+<!-- AC:END -->
 
 ## Implementation Summary
 

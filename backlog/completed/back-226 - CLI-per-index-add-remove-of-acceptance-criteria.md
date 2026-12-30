@@ -14,6 +14,7 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Extend the CLI to support adding, removing, checking, and unchecking individual acceptance criteria. This enables granular automation (e.g., CI pipelines) with precise control over acceptance criteria management from command line tools and scripts.
 
 The implementation uses stable markers (`<!-- AC:BEGIN -->` and `<!-- AC:END -->`) to clearly delineate the acceptance criteria section, with each criterion numbered for easy reference (1-based indexing).
@@ -31,6 +32,7 @@ backlog task edit 226 --remove-ac 2
 backlog task edit 226 --check-ac 1
 backlog task edit 226 --uncheck-ac 3
 ```
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -47,6 +49,7 @@ backlog task edit 226 --uncheck-ac 3
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented CLI acceptance criteria management with stable markers and numbered format. Features include:
 - Add new acceptance criteria with --ac flag (can be used multiple times)
 - Remove acceptance criterion by index with --remove-ac
@@ -60,3 +63,4 @@ Key implementation details:
 - Maintains backward compatibility with old format (auto-migrates when edited)
 - 22 passing tests covering all functionality
 - TypeScript fully typed and compiled
+<!-- SECTION:NOTES:END -->

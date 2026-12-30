@@ -16,9 +16,11 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Follow-up to GitHub issue #313. Local install then `npx backlog` fails because npm prunes platform-specific optional dependencies that also declare a `bin` named `backlog`, and deletes `node_modules/.bin/backlog` in the process. The root package’s bin wrapper should own the CLI symlink; platform binary packages should not declare their own `bin`.
 
 Goal: Ensure local installs create a stable `node_modules/.bin/backlog` that remains after optional dependency pruning, and the wrapper resolves the correct platform binary.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -32,15 +34,17 @@ Goal: Ensure local installs create a stable `node_modules/.bin/backlog` that rem
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Point root bin to scripts/cli.cjs
 2. Ensure wrapper resolves platform binary via resolveBinary.cjs
 3. Verify local install flow preserves .bin/backlog
 4. Add test to validate resolveBinary mapping and no bin in platform packages (simulated)
 5. Update docs if needed
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Packaging fix summary (final):
 - Root package no longer ships compiled binaries in the tarball.
 - Root `bin` points to Node wrapper: scripts/cli.cjs.
@@ -56,3 +60,4 @@ Manual checks (offline):
 Outcome:
 - Matches Bun executables guidance + esbuild-style packaging: root wrapper + per-platform binaries.
 - Addresses GitHub issue: `.bin/backlog` no longer tied to optional packages; users can `npm i -g backlog.md` or `npm i backlog.md && npx backlog` and get a stable entry point.
+<!-- SECTION:NOTES:END -->

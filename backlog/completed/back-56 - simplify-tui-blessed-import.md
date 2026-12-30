@@ -13,14 +13,21 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Remove dynamic loading of blessed library
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Blessed imported statically across UI modules
-- [x] Dynamic import helpers removed
-- [x] Tests and build succeed
-- [x] Task committed to repository
+<!-- AC:BEGIN -->
+- [x] #1 Blessed imported statically across UI modules
+- [x] #2 Dynamic import helpers removed
+- [x] #3 Tests and build succeed
+- [x] #4 Task committed to repository
+<!-- AC:END -->
 
 ## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
 Simplified all UI modules to import `blessed` directly since Bun bundles
 dependencies. Removed runtime fallbacks and updated tests accordingly.
+<!-- SECTION:NOTES:END -->

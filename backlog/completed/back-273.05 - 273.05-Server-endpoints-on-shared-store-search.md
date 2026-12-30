@@ -30,6 +30,8 @@ Refactor the Bun server and API client to source data through the content store 
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 - Centralized server data access via ContentStore/SearchService with loose ID matching helper.
 - Added Fuse id/dependency variants plus padded-ID integration tests covering /api/search & /api/task queries.
 - Updated TUI list styles to eliminate any-casts; bun run check ., bunx tsc --noEmit, bun test all pass.
+<!-- SECTION:NOTES:END -->

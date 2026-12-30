@@ -16,11 +16,13 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Create a welcoming splash screen shown when users run backlog with no subcommand. The splash should present a crisp TUI-compatible ASCII logo, the current version, a quick start tailored to whether the current directory is an initialized Backlog.md project, and a link to https://backlog.md (redirects to GitHub).
 
 Design goals: delightful first-run experience, fast, readable on 80x24, color-aware, and graceful fallbacks for non-TTY/CI. Draw inspiration from modern CLI splash/landing screens (e.g., OpenCode, Claude Code, Gemini CLIs, and other DX-focused tools). Do not block interaction; just print and exit 0.
 
 Notes: standard help should remain on -h/--help. Plain/AI mode must avoid ASCII art and color.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -42,6 +44,7 @@ Notes: standard help should remain on -h/--help. Plain/AI mode must avoid ASCII 
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Research splash UX of modern CLIs (OpenCode, Claude Code, AMP CLI, etc.) and common patterns.
 2. Add global bare-run handling in CLI (no subcommand): detect `--help`/`--version` bypass, handle `--plain`.
 3. Implement splash renderer with ASCII logo, version, docs link, and dynamic quickstart/init tips.
@@ -49,10 +52,11 @@ Notes: standard help should remain on -h/--help. Plain/AI mode must avoid ASCII 
 5. Add tests: bare run initialized vs not, plain vs styled, TTY vs non-TTY fallback, `--help` shows Commander help.
 6. Update README with splash example and explanation.
 7. Verify formatting/lint, run tests, and open PR.
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented ASCII/TTY splash with version and docs link. Bare run now prints splash unless --help/--version are present. Detects initialization to show either `backlog init` tip or a Quickstart list (task create, list --plain, board, browser, overview).
 
 Respects NO_COLOR and auto-falls back to minimal on non-TTY or with --plain. Added tests for initialized/uninitialized, plain flag, and help bypass, and updated README with an example.
@@ -67,3 +71,4 @@ Files changed:
 All tests pass locally: `bun test`.
 
 PR: https://github.com/MrLesk/Backlog.md/pull/330
+<!-- SECTION:NOTES:END -->

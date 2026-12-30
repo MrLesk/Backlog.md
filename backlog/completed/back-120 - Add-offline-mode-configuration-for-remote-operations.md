@@ -15,16 +15,19 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Backlog.md currently performs git fetch operations silently in the background when loading remote tasks and generating task IDs. When network connectivity is unavailable, these operations fail silently with errors only visible in debug mode. Users working offline need better visibility into connectivity issues and explicit control over when remote operations are attempted.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Add a `remoteOperations` config option (default: true) to enable/disable remote git operations
-- [x] Display informative warnings when remote fetch fails due to network connectivity (not just in debug mode)
-- [x] Implement graceful fallback messaging when remote tasks cannot be loaded
-- [x] Ensure `backlog board`, `backlog board view`, and `backlog board export` commands work seamlessly when remote operations are disabled
-- [x] Task ID generation continues to work when remote operations are disabled (using only local branches)
-- [x] Config can be set via `backlog config set remoteOperations false`
+<!-- AC:BEGIN -->
+- [x] #1 Add a `remoteOperations` config option (default: true) to enable/disable remote git operations
+- [x] #2 Display informative warnings when remote fetch fails due to network connectivity (not just in debug mode)
+- [x] #3 Implement graceful fallback messaging when remote tasks cannot be loaded
+- [x] #4 Ensure `backlog board`, `backlog board view`, and `backlog board export` commands work seamlessly when remote operations are disabled
+- [x] #5 Task ID generation continues to work when remote operations are disabled (using only local branches)
+- [x] #6 Config can be set via `backlog config set remoteOperations false`
+<!-- AC:END -->
 
 ## Technical Notes
 
@@ -42,6 +45,7 @@ Backlog.md currently performs git fetch operations silently in the background wh
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Add config schema field** - Update `BacklogConfig` interface to include `remoteOperations?: boolean`
 2. **Update migration logic** - Add default value `true` in `config-migration.ts` and check for field in `needsMigration()`
 3. **Enhance GitOperations** - Modify `fetch()` to check config and add network error detection
@@ -49,9 +53,11 @@ Backlog.md currently performs git fetch operations silently in the background wh
 5. **Update CLI commands** - Add support in `config get/set/list` commands
 6. **Add comprehensive tests** - Unit tests for offline behavior and integration tests for full workflow
 7. **Update documentation** - Ensure config commands show the new option
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 - **Configuration approach chosen over CLI flags** - Using a config value (`remoteOperations`) provides a better user experience than requiring `--offline` flags on every command
 - **Default value is `true`** - To maintain backward compatibility, remote operations are enabled by default
 - **Network error detection** - Added intelligent error pattern matching to distinguish network errors from other git errors (e.g., "could not resolve host", "connection refused", "network is unreachable")
@@ -60,3 +66,4 @@ Backlog.md currently performs git fetch operations silently in the background wh
 - **Test coverage** - Created two comprehensive test suites: `offline-mode.test.ts` for unit tests and `offline-integration.test.ts` for full workflow testing
 - **Config is loaded lazily** - Since the Core constructor can't be async, config is loaded when needed via `ensureConfigLoaded()`
 - **Parameter naming** - Changed `config` parameter in `loadRemoteTasks` to `userConfig` to avoid variable shadowing
+<!-- SECTION:NOTES:END -->

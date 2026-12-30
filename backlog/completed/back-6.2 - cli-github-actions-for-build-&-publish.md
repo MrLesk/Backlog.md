@@ -14,17 +14,21 @@ parent_task_id: task-6
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Set up continuous integration for the CLI. Use GitHub Actions to build the project with Bun, run tests, and publish the package to npm (and by extension Yarn) when a release tag is pushed.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Workflow builds the CLI with `bun build` and runs tests
-- [x] Publishing step deploys to npm using `NODE_AUTH_TOKEN`
-- [x] Trigger on version tags like `v*.*.*`
-- [x] Documentation updated with release instructions
+<!-- AC:BEGIN -->
+- [x] #1 Workflow builds the CLI with `bun build` and runs tests
+- [x] #2 Publishing step deploys to npm using `NODE_AUTH_TOKEN`
+- [x] #3 Trigger on version tags like `v*.*.*`
+- [x] #4 Documentation updated with release instructions
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **GitHub Actions Workflow (.github/workflows/ci.yml):**
 - Created comprehensive CI/CD pipeline with name "Build and Publish"
 - **Triggers**: Main branch pushes, pull requests, and version tags matching `v*.*.*` pattern
@@ -62,3 +66,4 @@ Set up continuous integration for the CLI. Use GitHub Actions to build the proje
 - Can be enhanced with version consistency validation and artifact retention if needed
 
 The implementation provides a complete automated CI/CD pipeline that builds, tests, and publishes the Backlog.md CLI package to npm whenever a version tag is pushed, ensuring quality releases with minimal manual intervention.
+<!-- SECTION:NOTES:END -->

@@ -13,15 +13,20 @@ parent_task_id: task-41
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement task viewing with bblessed for scrolling and highlighting sections.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Display task details in scrollable window
-- [x] Support navigation between sections
-- [x] Works on Node and Bun
+<!-- AC:BEGIN -->
+- [x] #1 Display task details in scrollable window
+- [x] #2 Support navigation between sections
+- [x] #3 Works on Node and Bun
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented task viewing functionality with blessed's scrollable box widget:
 
 ### Key Changes:
@@ -42,3 +47,4 @@ Implemented task viewing functionality with blessed's scrollable box widget:
 - Maintains backward compatibility - without `--tui` flag, uses the original output format
 - Falls back to console.log when blessed is unavailable or not in TTY
 - The implementation reuses existing task loading logic from the Core module
+<!-- SECTION:NOTES:END -->

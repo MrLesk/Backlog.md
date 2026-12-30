@@ -14,27 +14,33 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Introduce an **Implementation Plan** section in task files so humans and AI agents can outline their approach before starting work. Update README files and guidelines to mention this new section. Add a `--plan` (`-p`) option to `task create` and `task edit` commands so the plan can be provided via CLI.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Task template includes a `## Implementation Plan` section before `Implementation Notes`.
-- [x] `.backlog/tasks/readme.md` updated with the new section in the example template.
-- [x] Guidelines (`AGENTS.md` etc.) mention drafting an Implementation Plan.
-- [x] CLI `task create` and `task edit` accept `--plan` / `-p` to populate the section.
-- [x] README / CLI help documents the new option.
+<!-- AC:BEGIN -->
+- [x] #1 Task template includes a `## Implementation Plan` section before `Implementation Notes`.
+- [x] #2 `.backlog/tasks/readme.md` updated with the new section in the example template.
+- [x] #3 Guidelines (`AGENTS.md` etc.) mention drafting an Implementation Plan.
+- [x] #4 CLI `task create` and `task edit` accept `--plan` / `-p` to populate the section.
+- [x] #5 README / CLI help documents the new option.
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Understand where task templates are defined
 2. Add --plan flag to task create and edit commands  
 3. Create updateTaskImplementationPlan function
 4. Update documentation and agent guidelines
 5. Add comprehensive tests
 6. Test the implementation
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 *Completed by @claude on 2025-06-19*
 
 ### Approach
@@ -64,3 +70,4 @@ Introduce an **Implementation Plan** section in task files so humans and AI agen
 - Consider adding validation for Implementation Plan format
 - Could add a command to list tasks without implementation plans
 - Might want to add plan templates for common task types
+<!-- SECTION:NOTES:END -->

@@ -14,6 +14,7 @@ parent_task_id: task-76
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Comprehensively test all Terminal User Interface (TUI) functionality to ensure the migration to neo-neo-blessed has not introduced any regressions or broken features.
 
 Testing should cover:
@@ -23,21 +24,23 @@ Testing should cover:
 - Screen rendering and layout
 - Performance and responsiveness
 - Cross-platform compatibility
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Test board view navigation and task selection
-- [ ] Verify task viewer displays all content correctly
-- [ ] Test keyboard shortcuts (q to quit, arrow keys, enter, etc.)
-- [ ] Verify list scrolling and pagination work correctly
-- [ ] Test task creation and editing flows in TUI
-- [ ] Verify color rendering and styling are preserved
-- [ ] Test on multiple terminal emulators (iTerm, Terminal.app, etc.)
-- [ ] Verify TUI works on Windows, macOS, and Linux
-- [ ] Test with different terminal sizes and resizing
-- [ ] Ensure no visual artifacts or rendering issues
-- [ ] Run existing UI tests and ensure they pass
-- [ ] Document any behavioral differences found
+<!-- AC:BEGIN -->
+- [ ] #1 Test board view navigation and task selection
+- [ ] #2 Verify task viewer displays all content correctly
+- [ ] #3 Test keyboard shortcuts (q to quit, arrow keys, enter, etc.)
+- [ ] #4 Verify list scrolling and pagination work correctly
+- [ ] #5 Test task creation and editing flows in TUI
+- [ ] #6 Verify color rendering and styling are preserved
+- [ ] #7 Test on multiple terminal emulators (iTerm, Terminal.app, etc.)
+- [ ] #8 Verify TUI works on Windows, macOS, and Linux
+- [ ] #9 Test with different terminal sizes and resizing
+- [ ] #10 Ensure no visual artifacts or rendering issues
+- [ ] #11 Run existing UI tests and ensure they pass
+- [ ] #12 Document any behavioral differences found
+<!-- AC:END -->
 
 ## Migration Cancellation Note
 

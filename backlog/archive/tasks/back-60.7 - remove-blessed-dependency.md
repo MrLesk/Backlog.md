@@ -12,9 +12,13 @@ parent_task_id: task-60
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Delete blessed-specific code, types and tests. Update CI and package.json.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [ ] blessed removed from dependencies and bun.lock
-- [ ] Build and tests pass without blessed
-- [ ] Documentation updated
+<!-- AC:BEGIN -->
+- [ ] #1 blessed removed from dependencies and bun.lock
+- [ ] #2 Build and tests pass without blessed
+- [ ] #3 Documentation updated
+<!-- AC:END -->

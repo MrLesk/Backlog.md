@@ -17,7 +17,9 @@ priority: medium
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add status and priority filter dropdowns to the All Tasks view in the web UI, similar to the TUI implementation. These should connect to the centralized search service via the server endpoints established in task-273.05.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->

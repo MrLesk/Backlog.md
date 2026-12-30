@@ -11,27 +11,33 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add --desc as an additional alias for the -d/--description flag to provide more convenience when creating tasks with descriptions.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] The --desc flag works as an alias for --description
-- [x] All three flags (-d, --description, --desc) work interchangeably
-- [x] Help text shows all three aliases
-- [x] Tests verify all aliases work correctly
-- [x] Documentation is updated to reflect the new alias
+<!-- AC:BEGIN -->
+- [x] #1 The --desc flag works as an alias for --description
+- [x] #2 All three flags (-d, --description, --desc) work interchangeably
+- [x] #3 Help text shows all three aliases
+- [x] #4 Tests verify all aliases work correctly
+- [x] #5 Documentation is updated to reflect the new alias
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Analyze current CLI argument parsing for description flags
 2. Add --desc alias to task create, edit, and draft create commands
 3. Update option handling logic to support both --description and --desc
 4. Create comprehensive test suite to verify functionality
 5. Update documentation to include the new alias
 6. Run tests and ensure all functionality works correctly
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Approach taken:**
 - Added `--desc` as a separate option in Commander.js alongside existing `-d, --description`
 - Updated option handling logic in both `buildTaskFromOptions` and task edit command
@@ -53,3 +59,4 @@ Add --desc as an additional alias for the -d/--description flag to provide more 
 - `src/cli.ts`: Added `--desc` options to all three commands and updated option handling logic
 - `src/test/desc-alias.test.ts`: Created comprehensive test suite
 - `src/guidelines/agent-guidelines.md`: Updated command reference table to include `--desc` example
+<!-- SECTION:NOTES:END -->

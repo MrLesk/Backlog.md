@@ -13,6 +13,7 @@ parent_task_id: task-100
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement Bun HTTP server that serves API and static files. This server will be embedded in the CLI executable and serve both the React frontend and API endpoints.
 
 ## Implementation Details
@@ -73,14 +74,16 @@ The server module will use Bun's native `Bun.serve()` API to create a high-perfo
 - Handle file system errors gracefully
 - Validate and sanitize all incoming requests
 - Implement clear error messaging for port conflicts
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Server module created at src/server/index.ts
-- [x] Server can be started on configurable port
-- [x] Port failover automatically finds available port if requested port is busy
-- [x] User is notified of actual port when different from requested port
-- [x] Serves static files from memory
-- [x] Handles both API routes and static files from single origin
-- [x] Basic health check endpoint works
-- [x] Graceful error handling when no ports are available
+<!-- AC:BEGIN -->
+- [x] #1 Server module created at src/server/index.ts
+- [x] #2 Server can be started on configurable port
+- [x] #3 Port failover automatically finds available port if requested port is busy
+- [x] #4 User is notified of actual port when different from requested port
+- [x] #5 Serves static files from memory
+- [x] #6 Handles both API routes and static files from single origin
+- [x] #7 Basic health check endpoint works
+- [x] #8 Graceful error handling when no ports are available
+<!-- AC:END -->

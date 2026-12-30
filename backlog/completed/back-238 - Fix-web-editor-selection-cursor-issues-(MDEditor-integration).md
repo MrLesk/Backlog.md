@@ -16,6 +16,7 @@ priority: high
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Selection and cursor behave incorrectly in the web UI editor (see #276). Highlighting sometimes targets an invisible layer or misaligns text. This likely stems from how we integrated @uiw/react-md-editor.
 
 Findings:
@@ -30,6 +31,7 @@ Plan:
 - Verify across Chrome/Safari on macOS with a variety of content.
 
 Note: Confirm against the live docs for @uiw/react-md-editor and align with the recommended usage (data-color-mode, CSS imports, height, etc.).
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -43,12 +45,15 @@ Note: Confirm against the live docs for @uiw/react-md-editor and align with the 
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Import official CSS for MDEditor and Markdown preview into web bundle
 2. Scope pre/code wrapping overrides to preview-only (wmde-markdown), avoid editor overlay
 3. Ensure .w-md-editor textarea { resize: none }
 4. Manual verification guidance; add brief docs note
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Manual verification on macOS (Chrome+Safari): selection/cursor behave correctly.
+<!-- SECTION:NOTES:END -->

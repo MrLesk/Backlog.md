@@ -10,14 +10,20 @@ dependencies: []
 parent_task_id: task-4
 ---
 ## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement detection of the latest task ID across all remote branches when creating a new task. The CLI should fetch branch references and inspect task files, similar to the kanban board remote status check, to determine the highest available ID before assigning the next one.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
- - [x] `backlog task create` checks all remote branches for task files and chooses the next sequential ID.
- - [x] New tasks always use an ID higher than any found across branches to avoid conflicts.
+<!-- AC:BEGIN -->
+- [x] #1 `backlog task create` checks all remote branches for task files and chooses the next sequential ID.
+- [x] #2 New tasks always use an ID higher than any found across branches to avoid conflicts.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Core Git Operations Added (src/git/operations.ts):**
 - `fetch(remote = "origin")`: Executes `git fetch` to update remote branch information
 - `listRemoteBranches(remote = "origin")`: Uses `git branch -r --list origin/*` to discover all remote branches
@@ -51,3 +57,4 @@ Implement detection of the latest task ID across all remote branches when creati
 - Error handling ensures CLI remains functional even when git operations fail
 
 The implementation successfully prevents task ID conflicts across all repository branches, enabling safe collaborative development with distributed task creation across multiple feature branches.
+<!-- SECTION:NOTES:END -->

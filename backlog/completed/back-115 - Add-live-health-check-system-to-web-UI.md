@@ -11,20 +11,24 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement periodic health checks that ping the server and show modern UI notifications (banner/toast/overlay) when connection is lost or restored. Should detect API failures and provide user feedback about server status.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Add periodic health check endpoint (`/api/health`) to server
-- [x] Implement client-side health monitoring with regular pings
-- [x] Show visual indicator (banner/toast) when connection is lost
-- [x] Show success notification when connection is restored
-- [x] Handle API failures gracefully with user-friendly error messages
-- [x] Allow users to manually retry connection
-- [x] Persist health status across page refreshes
+<!-- AC:BEGIN -->
+- [x] #1 Add periodic health check endpoint (`/api/health`) to server
+- [x] #2 Implement client-side health monitoring with regular pings
+- [x] #3 Show visual indicator (banner/toast) when connection is lost
+- [x] #4 Show success notification when connection is restored
+- [x] #5 Handle API failures gracefully with user-friendly error messages
+- [x] #6 Allow users to manually retry connection
+- [x] #7 Persist health status across page refreshes
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add health check endpoint (/api/health) to the web server
 2. Implement client-side health monitoring with periodic pings
 3. Create visual indicator components (banner/toast) for connection status
@@ -32,9 +36,11 @@ Implement periodic health checks that ping the server and show modern UI notific
 5. Implement retry functionality and error handling
 6. Persist health status across page refreshes using localStorage
 7. Test health check functionality with server disconnection scenarios
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented a comprehensive live health check system for the web UI.
 
 ## Approach taken
@@ -68,3 +74,4 @@ Successfully implemented a comprehensive live health check system for the web UI
 - src/web/components/HealthIndicator.tsx - UI components for health status
 - src/web/styles/globals.css - Added slide-in animation for toasts  
 - src/web/App.tsx - Integrated health monitoring into main application
+<!-- SECTION:NOTES:END -->

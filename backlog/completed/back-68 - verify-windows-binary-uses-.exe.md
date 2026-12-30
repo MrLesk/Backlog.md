@@ -12,17 +12,23 @@ dependencies: []
 ---
 
 ## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Ensure the platform wrapper scripts select the correct compiled binary on Windows.
 The executable should include the `.exe` suffix so that global installation works
 with `npx` and `bunx`.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] `cli.cjs` resolves `backlog.exe` when `process.platform` is `win32`.
-- [x] `cli-download.cjs` downloads `backlog.exe` on Windows.
-- [x] Unit tests cover these behaviors.
+<!-- AC:BEGIN -->
+- [x] #1 `cli.cjs` resolves `backlog.exe` when `process.platform` is `win32`.
+- [x] #2 `cli-download.cjs` downloads `backlog.exe` on Windows.
+- [x] #3 Unit tests cover these behaviors.
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 The Windows .exe extension handling has been fully implemented:
 
 1. **getBinaryName.cjs** (shared utility):
@@ -43,3 +49,4 @@ The Windows .exe extension handling has been fully implemented:
    - `getBinaryName.test.ts` specifically tests that `.exe` is appended on Windows platform
    - `build.test.ts` handles Windows executable naming in build tests
    - All tests pass successfully
+<!-- SECTION:NOTES:END -->

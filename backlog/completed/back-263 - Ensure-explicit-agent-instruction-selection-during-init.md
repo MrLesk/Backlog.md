@@ -12,7 +12,9 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add 'Do not add instructions (danger, this will make backlog not usable with ai agents)' option and enforce selection; mention multi-selection; ignore contradictory 'do not add instructions' when other agent instructions selected
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -27,16 +29,18 @@ Add 'Do not add instructions (danger, this will make backlog not usable with ai 
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Review PR 339 and current init flow
 2. Update init multiselect: add none option, enforce non-empty selection, improve hint text
 3. Handle non-interactive --agent-instructions (support none + validate values)
 4. Add tests for none-only, none+others, and invalid values
 5. Update README (init section) with examples and guidance
 6. Run tests, lint, typecheck; finalize notes and ACs
-
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Implemented init agent instructions selection refinements:
 - Added explicit "Do not add instructions" option
 - Enforced non-empty selection in interactive flow (error + re-prompt)
@@ -51,3 +55,4 @@ Validation: bunx tsc --noEmit; biome check .; bun test (542 passed)
 Follow-up: Switched to prompts built-in validation for the multiselect with `min: 1` + `warn`, removed manual re-prompt loop so the error appears inline (yellow) within the prompt instead of scrolling text.
 
 UI: Updated agent selection titles to include tools; removed .cursorrules (Cursor now uses AGENTS.md); kept alias `cursor` mapping to AGENTS.md; updated help/docs/tests accordingly.
+<!-- SECTION:NOTES:END -->

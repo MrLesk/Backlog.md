@@ -14,6 +14,7 @@ parent_task_id: task-100
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Build TaskList, TaskDetail, and TaskForm components. These components will provide alternative views and interaction methods for managing tasks beyond the Kanban board.
 
 ## Components Overview
@@ -140,17 +141,19 @@ Build TaskList, TaskDetail, and TaskForm components. These components will provi
 - Inline validation messages
 - Network error recovery with manual retry buttons
 - Optimistic updates with automatic rollback on failure
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] TaskList shows filterable list of tasks (TaskForm provides this functionality)
-- [x] TaskDetail displays full task information with markdown (TaskForm provides editing)
-- [x] TaskDetail integrates with Board component (clicking task cards opens modal)
-- [x] TaskForm handles create/edit operations with Zod validation
-- [x] All forms validate input properly using Zod schemas
-- [x] Clear validation error messages displayed for invalid input
-- [x] Form submission only occurs with valid data
-- [x] Components use shadcn/ui consistently (manual CSS implementation)
-- [x] Type safety maintained between forms and API
-- [x] Modal state management works properly (open/close/focus)
-- [x] Task updates from modal reflect on board immediately
+<!-- AC:BEGIN -->
+- [x] #1 TaskList shows filterable list of tasks (TaskForm provides this functionality)
+- [x] #2 TaskDetail displays full task information with markdown (TaskForm provides editing)
+- [x] #3 TaskDetail integrates with Board component (clicking task cards opens modal)
+- [x] #4 TaskForm handles create/edit operations with Zod validation
+- [x] #5 All forms validate input properly using Zod schemas
+- [x] #6 Clear validation error messages displayed for invalid input
+- [x] #7 Form submission only occurs with valid data
+- [x] #8 Components use shadcn/ui consistently (manual CSS implementation)
+- [x] #9 Type safety maintained between forms and API
+- [x] #10 Modal state management works properly (open/close/focus)
+- [x] #11 Task updates from modal reflect on board immediately
+<!-- AC:END -->

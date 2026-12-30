@@ -10,19 +10,24 @@ dependencies: []
 ---
 
 ## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Add a new feature to the `backlog task list` command that allows filtering tasks by their parent task ID using `--parent` or `-p` flags. It should display all tasks that have the specified task as their parent. Additionally, support a `--plain` flag to output the list in a plain, unformatted text.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Add `--parent <task-id>` flag to `backlog task list` command
-- [x] Add `-p <task-id>` flag to `backlog task list` command
-- [x] Filter and display only tasks that have the specified parent task ID
-- [x] Support `--plain` flag for unformatted output
-- [x] Show appropriate message when no child tasks are found
-- [x] Validate parent task ID exists before filtering
+<!-- AC:BEGIN -->
+- [x] #1 Add `--parent <task-id>` flag to `backlog task list` command
+- [x] #2 Add `-p <task-id>` flag to `backlog task list` command
+- [x] #3 Filter and display only tasks that have the specified parent task ID
+- [x] #4 Support `--plain` flag for unformatted output
+- [x] #5 Show appropriate message when no child tasks are found
+- [x] #6 Validate parent task ID exists before filtering
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add --parent flag to task list command in CLI
 2. Implement parent task filtering logic in the action handler
 3. Add validation to ensure parent task exists
@@ -30,9 +35,11 @@ Add a new feature to the `backlog task list` command that allows filtering tasks
 5. Show appropriate message when no child tasks found
 6. Add unit tests for parent filtering functionality
 7. Test with both plain and interactive UI modes
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented parent task filtering for the task list command.
 
 Updated README.md documentation to include parent filtering examples and syntax
@@ -59,3 +66,4 @@ Updated README.md documentation to include parent filtering examples and syntax
 ## Modified files
 - src/cli.ts - Added --parent option and filtering logic to task list command
 - src/test/cli-parent-filter.test.ts - Comprehensive test suite for parent filtering
+<!-- SECTION:NOTES:END -->

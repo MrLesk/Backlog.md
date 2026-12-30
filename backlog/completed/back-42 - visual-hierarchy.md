@@ -13,6 +13,7 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Goal: Distinct, consistent heading styles and spacing.
 
 Detailed work:
@@ -22,15 +23,18 @@ Detailed work:
   - Level 3 → dim white
 - In the render pipeline, insert one blank line before every heading
 - Refactor existing hard-coded headings to use the helper
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Unit test confirms correct color/weight per level
-- [x] Snapshot shows a blank line before every heading
-- [x] No direct screen.program.write calls remain for headings
+<!-- AC:BEGIN -->
+- [x] #1 Unit test confirms correct color/weight per level
+- [x] #2 Snapshot shows a blank line before every heading
+- [x] #3 No direct screen.program.write calls remain for headings
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented a comprehensive heading system for consistent visual hierarchy across the terminal UI:
 
 ### Key Components Created:
@@ -52,3 +56,4 @@ Successfully implemented a comprehensive heading system for consistent visual hi
 - No direct screen.program.write calls found or used
 
 All acceptance criteria have been met with comprehensive test coverage and consistent implementation across the codebase.
+<!-- SECTION:NOTES:END -->

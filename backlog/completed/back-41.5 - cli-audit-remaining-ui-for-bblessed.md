@@ -13,15 +13,20 @@ parent_task_id: task-41
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Review the CLI for other prompts or text UIs and migrate them to bblessed.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Identify remaining prompt-based interactions
-- [x] Replace them with bblessed equivalents
-- [x] Ensure consistent styling across commands
+<!-- AC:BEGIN -->
+- [x] #1 Identify remaining prompt-based interactions
+- [x] #2 Replace them with bblessed equivalents
+- [x] #3 Ensure consistent styling across commands
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Completed comprehensive audit and migration of all terminal UI elements:
 
 ### Audit Results:
@@ -53,3 +58,4 @@ Completed comprehensive audit and migration of all terminal UI elements:
 - All existing tests continue to pass
 - The fallback mechanisms ensure tests run without blessed installed
 - Both Node.js and Bun environments are fully supported
+<!-- SECTION:NOTES:END -->

@@ -15,14 +15,19 @@ parent_task_id: task-4
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Update agent guidelines so that after implementing and testing a task, they use the backlog CLI to set the task status to **Done**.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Documentation instructs agents to run `backlog task edit <task-id> --status Done` after testing.
-- [x] Example usage included in AGENTS.md, CLAUDE.md and .cursorrules files
+<!-- AC:BEGIN -->
+- [x] #1 Documentation instructs agents to run `backlog task edit <task-id> --status Done` after testing.
+- [x] #2 Example usage included in AGENTS.md, CLAUDE.md and .cursorrules files
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Task 4.10 Implementation Summary:**
 
 1. **Review Found Complete Implementation:**
@@ -49,3 +54,4 @@ Update agent guidelines so that after implementing and testing a task, they use 
    - All agent guidance files now consistently instruct using the Backlog CLI
 
 All AI agents working with this project are now properly guided to mark tasks as Done using the CLI command, ensuring consistent workflow and proper task status management.
+<!-- SECTION:NOTES:END -->

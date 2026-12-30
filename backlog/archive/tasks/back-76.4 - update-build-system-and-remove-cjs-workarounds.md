@@ -14,6 +14,7 @@ parent_task_id: task-76
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Update the build system to fully leverage ESM modules and remove any CommonJS-specific workarounds that were required for the blessed library.
 
 This includes:
@@ -22,19 +23,21 @@ This includes:
 - Optimizing bundler configuration for tree shaking
 - Updating TypeScript configuration for ESM output
 - Cleaning up any blessed-specific patches or scripts
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Update bundler configuration to optimize for ESM and tree shaking
-- [ ] Remove `patch-blessed.js` script if no longer needed
-- [ ] Update TypeScript config to output pure ESM modules
-- [ ] Remove any CJS polyfills or compatibility code
-- [ ] Update build script in package.json for ESM compilation
-- [ ] Ensure compiled binaries work correctly with ESM modules
-- [ ] Verify bundle size reduction through tree shaking
-- [ ] Update any import resolution configurations
-- [ ] Clean up scripts/cli.cjs if using CJS workarounds
-- [ ] Document build process changes
+<!-- AC:BEGIN -->
+- [ ] #1 Update bundler configuration to optimize for ESM and tree shaking
+- [ ] #2 Remove `patch-blessed.js` script if no longer needed
+- [ ] #3 Update TypeScript config to output pure ESM modules
+- [ ] #4 Remove any CJS polyfills or compatibility code
+- [ ] #5 Update build script in package.json for ESM compilation
+- [ ] #6 Ensure compiled binaries work correctly with ESM modules
+- [ ] #7 Verify bundle size reduction through tree shaking
+- [ ] #8 Update any import resolution configurations
+- [ ] #9 Clean up scripts/cli.cjs if using CJS workarounds
+- [ ] #10 Document build process changes
+<!-- AC:END -->
 
 ## Migration Cancellation Note
 

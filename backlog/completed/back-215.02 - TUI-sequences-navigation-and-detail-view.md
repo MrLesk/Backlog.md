@@ -14,7 +14,9 @@ parent_task_id: task-215
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Support keyboard navigation across sequences and tasks, and opening task detail view consistent with existing TUI patterns.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
@@ -25,14 +27,17 @@ Support keyboard navigation across sequences and tasks, and opening task detail 
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Enhance TUI to support arrow-key navigation across all sequence tasks.
 2. Highlight current task line; keep it in view while scrolling.
 3. On Enter, open task detail using existing viewer, then return to sequences.
 4. Wire CLI interactive path to pass core for loading detail content.
 5. Type-check and run tests; keep notes concise (no duplicate headers).
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Added navigation and detail:
 - Up/Down (and j/k) to move selection; highlighted with inverse style.
 - Keeps selection in view by adjusting container scroll.
@@ -48,3 +53,4 @@ Finalized behavior:
 - Popup opens with Enter; Esc closes only the popup; Esc again (no popup) quits sequences.
 - Footer updated accordingly.
 - Navigation disabled while popup is open.
+<!-- SECTION:NOTES:END -->

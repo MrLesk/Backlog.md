@@ -14,21 +14,25 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The codebase currently has two different loading screen functions (`withLoadingScreen` and `createLoadingScreen`) in `src/ui/loading.ts` that have overlapping functionality and duplicated code. Both functions create blessed-based loading screens with spinners and fallback to console output for non-TTY environments. They share similar initialization, styling, spinner animation, and cleanup logic that should be consolidated into a unified, reusable system.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] `withLoadingScreen` and `createLoadingScreen` no longer have duplicated code
-- [x] Both functions continue to work with their existing API signatures
-- [x] All current usages of loading screens in the codebase continue to work unchanged
-- [x] Loading screens display correctly in both TTY and non-TTY environments
-- [x] Escape and Ctrl+C keyboard shortcuts still close loading screens
-- [x] Spinner animation continues to work smoothly
-- [x] No visual or functional regression in loading screen behavior
-- [x] Code is properly documented with JSDoc comments
+<!-- AC:BEGIN -->
+- [x] #1 `withLoadingScreen` and `createLoadingScreen` no longer have duplicated code
+- [x] #2 Both functions continue to work with their existing API signatures
+- [x] #3 All current usages of loading screens in the codebase continue to work unchanged
+- [x] #4 Loading screens display correctly in both TTY and non-TTY environments
+- [x] #5 Escape and Ctrl+C keyboard shortcuts still close loading screens
+- [x] #6 Spinner animation continues to work smoothly
+- [x] #7 No visual or functional regression in loading screen behavior
+- [x] #8 Code is properly documented with JSDoc comments
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Analysis Phase**
    - Map current usage of both loading functions
    - Identify duplicated code blocks
@@ -50,9 +54,11 @@ The codebase currently has two different loading screen functions (`withLoadingS
    - Verify TTY and non-TTY behavior
    - Test keyboard interaction
    - Ensure no visual regressions
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 ### Approach Taken
 
 Created a shared `createLoadingScreenBase` function that consolidates all duplicated code between `withLoadingScreen` and `createLoadingScreen`. This function handles:
@@ -78,3 +84,4 @@ Created a shared `createLoadingScreenBase` function that consolidates all duplic
 ### Follow-up Tasks Needed
 
 None - all acceptance criteria have been met and the refactoring is complete.
+<!-- SECTION:NOTES:END -->

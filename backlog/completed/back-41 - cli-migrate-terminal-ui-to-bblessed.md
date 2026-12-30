@@ -12,18 +12,23 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Migrate all CLI interfaces to bblessed for a consistent terminal experience.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Init wizard uses bblessed forms and lists
-- [x] Task view uses bblessed components
-- [x] Doc view uses bblessed components
-- [x] Board view rendered with bblessed
-- [x] Remove prompts-based UI code
-- [x] Works on Node and Bun
+<!-- AC:BEGIN -->
+- [x] #1 Init wizard uses bblessed forms and lists
+- [x] #2 Task view uses bblessed components
+- [x] #3 Doc view uses bblessed components
+- [x] #4 Board view rendered with bblessed
+- [x] #5 Remove prompts-based UI code
+- [x] #6 Works on Node and Bun
+<!-- AC:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully migrated all terminal UI elements to use the `bblessed` library from GitHub (context-labs/bblessed), which is a Bun-optimized fork of blessed. This migration eliminated the need for the Windows terminfo patch script that was previously required.
 
 ### Key Design Decisions:
@@ -93,3 +98,4 @@ Successfully migrated all terminal UI elements to use the `bblessed` library fro
 - Tests run successfully without blessed installed (using fallbacks)
 - Verified compatibility with both Node.js and Bun runtimes
 - No breaking changes to existing CLI behavior
+<!-- SECTION:NOTES:END -->

@@ -11,9 +11,12 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Testing comma-separated
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [ ] Updated criterion 1
-- [ ] Updated criterion 2
+<!-- AC:BEGIN -->
+- [ ] #1 Updated criterion 1
+- [ ] #2 Updated criterion 2
+<!-- AC:END -->

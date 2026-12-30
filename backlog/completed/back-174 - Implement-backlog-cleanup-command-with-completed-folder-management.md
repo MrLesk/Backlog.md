@@ -11,21 +11,25 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 The backlog has too many completed tasks (131+ in "Done" status) cluttering the main board view. Users need a way to manage completed tasks without deleting or archiving them permanently. Implement a cleanup command that moves old Done tasks to a separate "completed" folder, reducing board clutter while keeping tasks accessible.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Interactive cleanup command with age-based selection (1 day to 1 year)
-- [x] Preview of tasks to be moved before confirmation
-- [x] Move old Done tasks to backlog/completed/ folder structure
-- [x] Preserve task accessibility through listAllTasks() method
-- [x] Git properly recognizes file moves as renames (not delete+create)
-- [x] Support both autoCommit enabled and disabled scenarios
-- [x] Clear user feedback about operations and staging status
-- [x] Maintains all existing functionality and tests
+<!-- AC:BEGIN -->
+- [x] #1 Interactive cleanup command with age-based selection (1 day to 1 year)
+- [x] #2 Preview of tasks to be moved before confirmation
+- [x] #3 Move old Done tasks to backlog/completed/ folder structure
+- [x] #4 Preserve task accessibility through listAllTasks() method
+- [x] #5 Git properly recognizes file moves as renames (not delete+create)
+- [x] #6 Support both autoCommit enabled and disabled scenarios
+- [x] #7 Clear user feedback about operations and staging status
+- [x] #8 Maintains all existing functionality and tests
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. Add COMPLETED directory constant to project structure
 2. Implement FileSystem operations for completed folder management
 3. Add Core methods for task completion and age-based filtering
@@ -33,9 +37,11 @@ The backlog has too many completed tasks (131+ in "Done" status) cluttering the 
 5. Implement proper Git move detection using fs.rename()
 6. Add comprehensive test coverage for new functionality
 7. Update documentation and help text
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 Successfully implemented the backlog cleanup command with completed folder management:
 
 **Core Infrastructure:**
@@ -70,3 +76,4 @@ Successfully implemented the backlog cleanup command with completed folder manag
 - README.md - Updated with cleanup command documentation
 
 The cleanup feature successfully addresses the board clutter issue while maintaining full functionality and providing excellent user experience with proper Git integration.
+<!-- SECTION:NOTES:END -->

@@ -10,23 +10,27 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Implement Tab key functionality to switch between task views (list/detail) and kanban board view with intelligent background loading. When users are in task view, the kanban board should load in the background so that pressing Tab provides instant switching. If the kanban board is still loading remote tasks, show the existing loading screen.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
-- [x] Pressing Tab in task list view switches to kanban board
-- [x] Pressing Tab in task detail view switches to kanban board  
-- [x] Pressing Tab in kanban board switches back to previous task view (list or detail)
-- [x] Kanban board starts loading in background when entering task views
-- [x] If kanban board is ready, Tab switching is instant
-- [x] If kanban board is still loading, show existing loading screen
-- [x] Background loading doesn't interfere with current task view performance
-- [x] State is preserved when switching between views (selected task, position, etc.)
-- [x] Help text shows Tab shortcut in all relevant views
-- [x] Memory efficient - avoid keeping duplicate data structures
+<!-- AC:BEGIN -->
+- [x] #1 Pressing Tab in task list view switches to kanban board
+- [x] #2 Pressing Tab in task detail view switches to kanban board  
+- [x] #3 Pressing Tab in kanban board switches back to previous task view (list or detail)
+- [x] #4 Kanban board starts loading in background when entering task views
+- [x] #5 If kanban board is ready, Tab switching is instant
+- [x] #6 If kanban board is still loading, show existing loading screen
+- [x] #7 Background loading doesn't interfere with current task view performance
+- [x] #8 State is preserved when switching between views (selected task, position, etc.)
+- [x] #9 Help text shows Tab shortcut in all relevant views
+- [x] #10 Memory efficient - avoid keeping duplicate data structures
+<!-- AC:END -->
 
 ## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 1. **Background Loading Architecture**
    - Add background loading mechanism for kanban board data
    - Track loading state to determine if instant switch is possible
@@ -58,9 +62,11 @@ Implement Tab key functionality to switch between task views (list/detail) and k
    - Test with slow/failed remote task loading
    - Test state preservation across switches
    - Test memory usage and performance impact
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 **Completed Features:**
 
 1. **View Switcher Architecture** (`src/ui/view-switcher.ts`)
@@ -119,3 +125,4 @@ Implement Tab key functionality to switch between task views (list/detail) and k
 **All acceptance criteria completed successfully!** ✅
 
 The Tab key now provides seamless switching between task views and kanban board with intelligent background loading for optimal performance.
+<!-- SECTION:NOTES:END -->

@@ -12,13 +12,17 @@ dependencies: []
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Goal: List on the left, detail on the right.
 
 Detailed work:
 - Add a parent grid layout, 30% width left / 70% right.
 - Left pane lists tasks; right pane shows currently selected task detail.
 - Arrow keys change list selection and refresh detail pane.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [x] Down-arrow changes highlight and updates detail.
-- [x] Resizing keeps the 30/70 ratio within ±2 columns.
+<!-- AC:BEGIN -->
+- [x] #1 Down-arrow changes highlight and updates detail.
+- [x] #2 Resizing keeps the 30/70 ratio within ±2 columns.
+<!-- AC:END -->

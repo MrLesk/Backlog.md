@@ -12,9 +12,13 @@ parent_task_id: task-60
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Reimplement GenericList using Ink components like <SelectInput> for single and multiple selections.
+<!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-- [ ] GenericList replaced by Ink equivalent
-- [ ] Used by init command and other menus
-- [ ] Multi-select and search preserved
+<!-- AC:BEGIN -->
+- [ ] #1 GenericList replaced by Ink equivalent
+- [ ] #2 Used by init command and other menus
+- [ ] #3 Multi-select and search preserved
+<!-- AC:END -->
