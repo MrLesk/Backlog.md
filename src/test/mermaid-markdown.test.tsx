@@ -275,4 +275,32 @@ describe("MermaidMarkdown", () => {
 
 		expect(taskLinks(html)).toEqual([]);
 	});
+
+	it("keeps checkboxes disabled without onToggleCheckbox and enables indexed checkboxes with it", () => {
+		const source = [
+			"<!-- hidden - [ ] ignored -->",
+			"- [ ] First",
+			"  - [x] Nested",
+			"```md",
+			"- [ ] Code",
+			"```",
+			"- [ ] Last",
+		].join("\n");
+
+		const disabledPage = renderDocument(source);
+		const disabledInputs = Array.from(disabledPage.querySelectorAll('input[type="checkbox"]'));
+		expect(disabledInputs).toHaveLength(3);
+		expect(disabledInputs.every((input) => input.hasAttribute("disabled"))).toBe(true);
+
+		const interactiveHtml = renderToString(
+			<MemoryRouter>
+				<MermaidMarkdown source={source} onToggleCheckbox={() => {}} />
+			</MemoryRouter>,
+		);
+		const interactivePage = new JSDOM(interactiveHtml).window.document;
+		const enabledInputs = Array.from(interactivePage.querySelectorAll('input[type="checkbox"]'));
+		expect(enabledInputs).toHaveLength(3);
+		expect(enabledInputs.every((input) => !input.hasAttribute("disabled"))).toBe(true);
+		expect(enabledInputs.map((input) => input.getAttribute("data-checkbox-index"))).toEqual(["0", "1", "2"]);
+	});
 });

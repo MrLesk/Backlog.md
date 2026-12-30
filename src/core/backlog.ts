@@ -33,6 +33,11 @@ import {
 } from "../markdown/structured-sections.ts";
 import { taskWithDetails } from "../markdown/task-body.ts";
 import {
+	isTaskMarkdownCheckboxField,
+	type TaskMarkdownCheckboxField,
+	toggleMarkdownCheckbox,
+} from "../markdown/task-list.ts";
+import {
 	type AcceptanceCriterion,
 	type AssetSaveInput,
 	type BacklogConfig,
@@ -3716,6 +3721,78 @@ export class Core {
 		}
 	}
 
+	async toggleTaskMarkdownCheckbox(
+		target: string | TaskSelection,
+		input: {
+			field: TaskMarkdownCheckboxField;
+			index: number;
+			checked: boolean;
+			expectedRevision?: string;
+		},
+		autoCommit?: boolean,
+	): Promise<Task> {
+		if (!isTaskMarkdownCheckboxField(input.field)) {
+			throw new RecordRefusedError("Invalid task Markdown field.");
+		}
+		if (!Number.isInteger(input.index) || input.index < 0) {
+			throw new RecordRefusedError("Checkbox index must be a non-negative integer.");
+		}
+		if (typeof input.checked !== "boolean") {
+			throw new RecordRefusedError("Checkbox checked state must be a boolean.");
+		}
+
+		if (typeof target === "string" && isDraftId(target)) {
+			const reference = await this.fs.resolveDraftReference(target);
+			if (!reference) throw new Error(`Draft not found: ${target}`);
+			return this.fs.withDraftLock(reference, async () => {
+				const current = await this.fs.draftReferenceFromPath(reference.filePath);
+				assertRevision(`Draft ${reference.canonicalId}`, taskRevision(current.task), input.expectedRevision);
+				const next = toggleMarkdownCheckbox(current.task[input.field] ?? "", input.index, input.checked);
+				if (!next.changed) return current.task;
+				const original = structuredClone(current.task);
+				current.task.id = reference.canonicalId;
+				const { mutated } = await this.applyTaskUpdateInput(
+					current.task,
+					{ [input.field]: next.source },
+					async () => "Draft",
+				);
+				if (!mutated) return current.task;
+				stampFieldChanges(original, current.task);
+				const savedPath = await this.updateDraft(current.task, autoCommit);
+				return (await this.fs.draftReferenceFromPath(savedPath)).task;
+			});
+		}
+
+		const selection = await this.selectActiveTask(target, { verifyAssignee: false });
+		if (!selection) throw new Error(`Task not found: ${target}`);
+		return this.fs.withTaskLock(selection.task, async () => {
+			const scan = await this.recheckSelection(selection);
+			const { original, visible, visibleIndex, snapshot } = await this.loadTaskForEdit(
+				selection.task,
+				{ expectedRevision: input.expectedRevision },
+				scan,
+				selection.requestedId,
+			);
+			const next = toggleMarkdownCheckbox(visible[input.field] ?? "", input.index, input.checked);
+			if (!next.changed) return visible;
+			const current = structuredClone(original);
+			const fieldInput: TaskUpdateInput = {
+				[input.field]: next.source,
+				expectedRevision: input.expectedRevision,
+			};
+			const { mutated, input: effective } = await this.applyTaskUpdateInput(
+				current,
+				fieldInput,
+				(status) => this.requireCanonicalStatus(status),
+				{ visible, snapshot },
+			);
+			if (!mutated) return visible;
+			await selection.verifyCheckout();
+			const { saved } = await this.saveLockedTask(current, autoCommit, { original, visible, input: effective });
+			return this.publishSavedTask(saved, visibleIndex);
+		});
+	}
+
 	async editTaskOrDraft(
 		target: string | TaskSelection,
 		input: TaskUpdateInput,
@@ -5827,6 +5904,34 @@ export class Core {
 	 */
 	updateDocumentFromInput(input: DocumentUpdateInput, autoCommit?: boolean): Promise<Document> {
 		return this.editDocument(input.id, () => input, autoCommit, input.selectorKind);
+	}
+
+	async toggleDocumentMarkdownCheckbox(
+		identifier: string,
+		input: {
+			index: number;
+			checked: boolean;
+			expectedRevision?: string;
+			selectorKind?: DocumentSelectorKind;
+		},
+		autoCommit?: boolean,
+	): Promise<Document> {
+		if (!Number.isInteger(input.index) || input.index < 0) {
+			throw new RecordRefusedError("Checkbox index must be a non-negative integer.");
+		}
+		if (typeof input.checked !== "boolean") {
+			throw new RecordRefusedError("Checkbox checked state must be a boolean.");
+		}
+		return this.withEditableDocument(identifier, input.selectorKind, "edit", async (document) => {
+			assertRevision(`Document ${documentKey(document)}`, document.revision, input.expectedRevision);
+			const next = toggleMarkdownCheckbox(document.rawContent, input.index, input.checked);
+			if (!next.changed) return document;
+			return this.applyDocumentChanges(
+				document,
+				{ content: next.source, expectedRevision: input.expectedRevision },
+				autoCommit,
+			);
+		});
 	}
 
 	/** Apply changes to the current file under its lock, including changes that depend on its stored kind or content. */

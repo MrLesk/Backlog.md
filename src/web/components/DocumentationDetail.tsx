@@ -158,6 +158,17 @@ function DocumentSession({
 	const writing = useRef(false);
 	const mounted = useRef(false);
 	const latestRead = useRef(0);
+	const checkboxQueueRef = useRef<Promise<void>>(Promise.resolve());
+	const revisionRef = useRef<{ identity: string; revision: string | undefined }>({
+		identity,
+		revision: record?.revision,
+	});
+	if (revisionRef.current.identity !== identity) {
+		revisionRef.current = { identity, revision: record?.revision };
+	}
+	useEffect(() => {
+		revisionRef.current = { identity, revision: record?.revision };
+	}, [identity, record?.revision]);
 	const [saveError, setSaveError] = useState("");
 	const [savedTitle, setSavedTitle] = useState("");
 	const editor = useOpenInEditor(identity);
@@ -295,6 +306,31 @@ function DocumentSession({
 			writing.current = false;
 			if (mounted.current) setBusy(false);
 		}
+	}
+
+	function toggleCheckbox(index: number, checked: boolean) {
+		if (!writable || !record || editing || record.archived) return;
+		const next = checkboxQueueRef.current.then(async () => {
+			if (!mounted.current) return;
+			setSaveError("");
+			const updated = await apiClient.toggleDocCheckbox(
+				identity,
+				{ index, checked, expectedRevision: revisionRef.current.revision },
+				kind,
+			);
+			if (mounted.current) {
+				latestRead.current++;
+				revisionRef.current = { identity, revision: updated.revision };
+				onLoaded(updated);
+				setReadError(null);
+			}
+			await onRefreshData();
+		});
+		checkboxQueueRef.current = next.catch((error) => {
+			if (!mounted.current) return;
+			setSaveError(error instanceof Error ? error.message : String(error));
+			if (isRecordChangedError(error)) setRetry((count) => count + 1);
+		});
 	}
 
 	function saveText() {
@@ -598,7 +634,12 @@ function DocumentSession({
 			) : (
 				<div className="record-markdown task-markdown" data-color-mode={theme} data-record-prose>
 					{content.trim() ? (
-						<MermaidMarkdown source={content} theme={theme} omitLeadingTitle={title} />
+						<MermaidMarkdown
+							source={content}
+							theme={theme}
+							omitLeadingTitle={title}
+							onToggleCheckbox={writable && record && !editing && !record.archived ? toggleCheckbox : undefined}
+						/>
 					) : (
 						<p className="text-ink-3">{t("docs.noContentYet")}</p>
 					)}
