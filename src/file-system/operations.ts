@@ -60,7 +60,7 @@ import {
 import { normalizeDueDate } from "../utils/due-date.ts";
 import type { DraftIdentityFindings } from "../utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError, RecordRefusedError } from "../utils/entity-id.ts";
-import { assertActiveLocksHeld, withFileLock, withOrderedLocks } from "../utils/file-lock.ts";
+import { assertActiveLocksHeld, verifyActiveLocksHeld, withFileLock, withOrderedLocks } from "../utils/file-lock.ts";
 import { isWithin } from "../utils/path-within.ts";
 import {
 	buildGlobPattern,
@@ -89,6 +89,7 @@ import { normalizeStoredTimestamp } from "../utils/utc-timestamp.ts";
 import { serializeConfig } from "./config-serialization.ts";
 import { replaceRecordFile } from "./replace-record.ts";
 import {
+	checkoutVersion,
 	type GitCheckout,
 	listCompletely,
 	listMatchingFiles,
@@ -863,13 +864,13 @@ export class FileSystem {
 
 	/** Bind an edit to the checkout that supplied its input, even if a different
 	 * branch has a task with the same ID and identical file bytes. */
-	async checkoutGuard(): Promise<() => Promise<void>> {
+	async checkoutGuard(): Promise<(mode?: "no-wait") => Promise<void>> {
 		const checkout = await this.getGitCheckout();
 		const expected = await stableCheckoutVersion(checkout);
 		const directory = this.backlogDir;
-		return async () => {
-			if (directory !== this.backlogDir || expected !== (await stableCheckoutVersion(checkout)))
-				throw new CheckoutChangedError();
+		return async (mode) => {
+			const readVersion = mode === "no-wait" ? checkoutVersion : stableCheckoutVersion;
+			if (directory !== this.backlogDir || expected !== (await readVersion(checkout))) throw new CheckoutChangedError();
 		};
 	}
 
@@ -1110,10 +1111,15 @@ export class FileSystem {
 		const prefix = extractAnyPrefix(taskId) ?? "task";
 		let existingTask: Task | null = null;
 		let originalContent = sourceContent;
+		let originalBytes: Buffer<ArrayBuffer> | undefined;
 
 		if (loadedFromPath) {
 			try {
-				originalContent ??= await Bun.file(loadedFromPath).text();
+				if (originalContent === undefined) {
+					// Decode like Bun.file().text() for revisions, but keep the BOM in the bytes checked on retry.
+					originalBytes = await readFile(loadedFromPath);
+					originalContent = await new Blob([originalBytes]).text();
+				}
 				existingTask = parseTask(originalContent);
 			} catch (error) {
 				if (error instanceof TaskDependenciesParseError) throw error;
@@ -1142,7 +1148,10 @@ export class FileSystem {
 		const titleChanged = existingTask && existingTask.title !== task.title;
 		const filepath = loadedFromPath && !titleChanged ? loadedFromPath : namedPath;
 		// An explicit path on a new task still needs an exclusive create.
-		await this.writeRecordFile(filepath, content, originalContent === undefined ? undefined : loadedFromPath);
+		const source = originalContent === undefined ? undefined : loadedFromPath;
+		const retry =
+			originalBytes && source === filepath ? { bytes: originalBytes, record: `Task ${task.id}` } : undefined;
+		await this.writeRecordFile(filepath, content, source, retry);
 		if (loadedFromPath) task.filePath = filepath;
 		task.fileRevision = getRevision(content);
 		return filepath;
@@ -1160,6 +1169,7 @@ export class FileSystem {
 		targetPath: string,
 		content: string,
 		loadedFromPath: string | undefined,
+		retry?: { bytes: Buffer; record: string },
 	): Promise<string | undefined> {
 		const verifyCheckout = await this.checkoutGuard();
 		await this.ensureDirectoryExists(dirname(targetPath));
@@ -1181,7 +1191,16 @@ export class FileSystem {
 				return;
 			}
 			if (loadedFromPath === targetPath) {
-				await replaceRecordFile(temp, source);
+				const verifyRetry =
+					retry &&
+					(async () => {
+						await verifyCheckout("no-wait");
+						if ((await realpath(loadedFromPath)) !== source || !retry.bytes.equals(await readFile(source))) {
+							throw new RecordChangedError(retry.record);
+						}
+						await verifyActiveLocksHeld();
+					});
+				await replaceRecordFile(temp, source, verifyRetry);
 				return;
 			}
 			await this.withRecordMove(async () => {
@@ -1205,6 +1224,8 @@ export class FileSystem {
 			});
 			return loadedFromPath;
 		} catch (error) {
+			// A lock may have been replaced during the last refusal, with no retry left to detect it.
+			if (retry) await verifyActiveLocksHeld();
 			if ((error as NodeJS.ErrnoException).code === "EEXIST") throw pathTakenError(targetPath);
 			throw error;
 		} finally {

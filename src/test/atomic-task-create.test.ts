@@ -1,10 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, open, rm } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, toNamespacedPath } from "node:path";
+import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { CREATE_LOCK_ERROR_MESSAGE } from "../file-system/operations.ts";
+import { CheckoutChangedError, CREATE_LOCK_ERROR_MESSAGE, isTaskLockError } from "../file-system/operations.ts";
+import * as records from "../file-system/replace-record.ts";
 import type { Task } from "../types";
+import { RecordChangedError } from "../utils/revision.ts";
 import { initializeTestProject } from "./test-utils.ts";
 
 type Deferred<T> = {
@@ -63,6 +66,160 @@ describe("atomic task creation", () => {
 		} finally {
 			await reader.close();
 		}
+	});
+
+	describe("retrying a blocked task save", () => {
+		let core: Core;
+		let path: string;
+		let before: Buffer<ArrayBuffer>;
+
+		beforeEach(async () => {
+			core = new Core(testDir);
+			const { filePath } = await core.createTaskFromInput({ title: "Blocked" }, false);
+			if (!filePath) throw new Error("Missing task file");
+			path = filePath;
+			before = await readFile(path);
+		});
+
+		// Stand in for a Windows reader refusing the first rename. The edit still runs
+		// through the real checkout, record and lock checks on every platform.
+		async function editDuringConflict(change?: () => Promise<void>) {
+			const attempt = mock(async (from: string, to: string): Promise<NodeJS.ErrnoException | undefined> => {
+				await rename(from, to);
+				return undefined;
+			});
+			attempt.mockImplementationOnce(async () => {
+				await change?.();
+				return Object.assign(new Error("Blocked"), { code: "EPERM" });
+			});
+			const publish = records.replaceRecordFile;
+			const replace = spyOn(records, "replaceRecordFile").mockImplementationOnce((temp, destination, verify) =>
+				publish(temp, destination, verify, attempt),
+			);
+			try {
+				await core.updateTaskFromInput("1", { addLabels: ["urgent"] }, false);
+			} finally {
+				replace.mockRestore();
+			}
+		}
+
+		it("finishes a blocked edit after the reader closes, including on a task with a BOM", async () => {
+			await writeFile(path, Buffer.concat([Buffer.from("\uFEFF"), before]));
+			await editDuringConflict();
+			expect((await core.fs.loadTask("1"))?.labels).toEqual(["urgent"]);
+		});
+
+		it("keeps a byte-only change made during the wait", async () => {
+			const changed = Buffer.concat([Buffer.from("\uFEFF"), before]);
+			await expect(editDuringConflict(() => writeFile(path, changed))).rejects.toThrow(RecordChangedError);
+			expect(await readFile(path)).toEqual(changed);
+			expect((await readdir(dirname(path))).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+		});
+
+		it.skipIf(process.platform === "win32")("refuses a retargeted task link with identical bytes", async () => {
+			const original = join(testDir, "original");
+			const other = join(testDir, "other");
+			await rename(path, original);
+			await writeFile(other, before);
+			await symlink(original, path);
+			await expect(
+				editDuringConflict(async () => {
+					await rm(path);
+					await symlink(other, path);
+				}),
+			).rejects.toThrow(RecordChangedError);
+			expect(await readFile(original)).toEqual(before);
+			expect(await readFile(other)).toEqual(before);
+		});
+
+		it("refuses a switched checkout even when the task bytes match", async () => {
+			await $`git init -b main`.cwd(testDir).quiet();
+			const head = join(testDir, ".git", "HEAD");
+			await expect(editDuringConflict(() => writeFile(head, "ref: refs/heads/other\n"))).rejects.toThrow(
+				CheckoutChangedError,
+			);
+			expect(await readFile(path)).toEqual(before);
+		});
+
+		it("refuses a busy Git checkout without waiting for the index lock", async () => {
+			await $`git init -b main`.cwd(testDir).quiet();
+			const indexLock = join(testDir, ".git", "index.lock");
+			await expect(editDuringConflict(() => writeFile(indexLock, ""))).rejects.toThrow(CheckoutChangedError);
+			expect(await readFile(path)).toEqual(before);
+		});
+
+		it.each(["removed", "replaced", "replaced at timeout"])("refuses to write after a lock was %s", async (change) => {
+			const now = spyOn(performance, "now").mockReturnValue(0);
+			const lock = join(core.fs.backlogDir, ".locks", "task-task-1");
+			try {
+				const failure = await editDuringConflict(async () => {
+					await rmdir(lock);
+					if (change !== "removed") await mkdir(lock);
+					if (change === "replaced at timeout") now.mockReturnValue(500);
+				}).catch((error) => error);
+				expect(isTaskLockError(failure)).toBe(true);
+				if (change !== "removed") expect((await stat(lock)).isDirectory()).toBe(true);
+				expect(await readFile(path)).toEqual(before);
+				expect((await readdir(dirname(path))).filter((file) => file.endsWith(".tmp"))).toEqual([]);
+			} finally {
+				now.mockRestore();
+			}
+		});
+
+		it("does not publish if revalidation reaches the 500 ms deadline", async () => {
+			const now = spyOn(performance, "now").mockReturnValue(0);
+			const refusal = Object.assign(new Error("Blocked"), { code: "EPERM" });
+			const attempt = mock(async () => refusal);
+			try {
+				const verify = async () => {
+					now.mockReturnValue(500);
+				};
+				await expect(records.replaceRecordFile("temp", path, verify, attempt)).rejects.toBe(refusal);
+				expect(attempt).toHaveBeenCalledTimes(1);
+			} finally {
+				now.mockRestore();
+			}
+		});
+
+		it.skipIf(process.platform !== "win32")(
+			"preserves the task until a Windows reader allows replacement",
+			async () => {
+				const { dlopen } = await import("bun:ffi");
+				const kernel = dlopen("kernel32.dll", {
+					CreateFileW: { args: ["ptr", "u32", "u32", "ptr", "u32", "u32", "ptr"], returns: "u64" },
+					CloseHandle: { args: ["u64"], returns: "i32" },
+				});
+				const name = Buffer.from(`${toNamespacedPath(path)}\0`, "utf16le");
+				// GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE (no FILE_SHARE_DELETE), OPEN_EXISTING.
+				const handle = kernel.symbols.CreateFileW(name, 0x80000000, 3, null, 3, 0, null);
+				let held = handle !== 0xffffffffffffffffn;
+				const publish = records.replaceRecordFile;
+				const replace = spyOn(records, "replaceRecordFile");
+				try {
+					expect(held).toBe(true);
+					const edit = () => core.updateTaskFromInput("1", { addLabels: ["urgent"] }, false);
+					await expect(edit()).rejects.toMatchObject({ code: expect.stringMatching(/^E(PERM|ACCES)$/) });
+					expect(await readFile(path)).toEqual(before);
+					expect((await readdir(dirname(path))).filter((file) => file.endsWith(".tmp"))).toEqual([]);
+
+					// Release only once the real OS calls have both failed, independent of how fast setup was.
+					replace.mockImplementationOnce((temp, destination, verify) =>
+						publish(temp, destination, async () => {
+							kernel.symbols.CloseHandle(handle);
+							held = false;
+							await verify?.();
+						}),
+					);
+					await edit();
+					expect(held).toBe(false);
+					expect((await core.fs.loadTask("1"))?.labels).toEqual(["urgent"]);
+				} finally {
+					replace.mockRestore();
+					if (held) kernel.symbols.CloseHandle(handle);
+					kernel.close();
+				}
+			},
+		);
 	});
 
 	it("reconciles an archive between the active and archived directory reads", async () => {

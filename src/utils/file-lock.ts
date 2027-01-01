@@ -19,10 +19,15 @@ export interface FileLockOptions {
 	onCompromised?: (error: Error) => void;
 }
 
+type LockCheck = "verify" | "heartbeat";
+
 interface ActiveLock {
 	lockPath: string;
+	ino: number;
 	mtimeMs: number;
 	lastUpdate: number;
+	staleMs: number;
+	pendingCheck: Promise<void>;
 	released: boolean;
 	timer: ReturnType<typeof setTimeout> | null;
 	compromisedError: Error | null;
@@ -38,6 +43,12 @@ export function assertActiveLocksHeld(): void {
 	for (const entry of heldLocks.getStore() ?? []) {
 		if (entry.compromisedError) throw entry.compromisedError;
 	}
+}
+
+/** A short publication retry can finish before the next heartbeat notices a lost lock. */
+export async function verifyActiveLocksHeld(): Promise<void> {
+	await Promise.all((heldLocks.getStore() ?? []).map((entry) => checkLock(entry, "verify")));
+	assertActiveLocksHeld();
 }
 
 function codedError(message: string, code: "ELOCKED" | "ECOMPROMISED", cause?: unknown): Error {
@@ -76,7 +87,7 @@ function untrackLock(entry: ActiveLock): void {
 	if (activeLocks.size === 0) process.off("exit", releaseAllActiveLocksSync);
 }
 
-function markCompromised(entry: ActiveLock, error: Error): void {
+function markCompromised(entry: ActiveLock, error: Error, mode: LockCheck): void {
 	if (entry.released) return;
 	entry.released = true;
 	if (entry.timer) {
@@ -85,45 +96,55 @@ function markCompromised(entry: ActiveLock, error: Error): void {
 	}
 	entry.compromisedError = error;
 	untrackLock(entry);
-	entry.onLost?.(error);
+	// Only a background heartbeat needs to interrupt the operation. A direct check
+	// throws through the save itself so it can finish cleaning up its temporary file.
+	if (mode === "heartbeat") entry.onLost?.(error);
 	entry.onCompromised?.(error);
 }
 
-function scheduleHeartbeat(entry: ActiveLock, staleMs: number): void {
+function scheduleHeartbeat(entry: ActiveLock): void {
 	if (entry.released) return;
-	const intervalMs = Math.max(Math.min(Math.floor(staleMs / 2), MAX_HEARTBEAT_MS), MIN_HEARTBEAT_MS);
+	const intervalMs = Math.max(Math.min(Math.floor(entry.staleMs / 2), MAX_HEARTBEAT_MS), MIN_HEARTBEAT_MS);
 	const timer = setTimeout(() => {
 		entry.timer = null;
-		void refreshHeartbeat(entry, staleMs);
+		void checkLock(entry, "heartbeat");
 	}, intervalMs);
 	timer.unref();
 	entry.timer = timer;
 }
 
-async function refreshHeartbeat(entry: ActiveLock, staleMs: number): Promise<void> {
+// A check must never see a heartbeat's new mtime before the heartbeat has recorded it.
+function checkLock(entry: ActiveLock, mode: LockCheck): Promise<void> {
+	entry.pendingCheck = entry.pendingCheck.then(() => checkOwnership(entry, mode));
+	return entry.pendingCheck;
+}
+
+async function checkOwnership(entry: ActiveLock, mode: LockCheck): Promise<void> {
 	if (entry.released) return;
 	try {
 		const info = await stat(entry.lockPath);
 		if (entry.released) return;
-		if (info.mtimeMs !== entry.mtimeMs || entry.lastUpdate + staleMs < Date.now()) {
-			markCompromised(entry, codedError(`Lock file was modified or expired: ${entry.lockPath}`, "ECOMPROMISED"));
+		if (info.ino !== entry.ino || info.mtimeMs !== entry.mtimeMs || entry.lastUpdate + entry.staleMs < Date.now()) {
+			const error = codedError(`Lock file was modified or expired: ${entry.lockPath}`, "ECOMPROMISED");
+			markCompromised(entry, error, mode);
 			return;
 		}
+		if (mode === "verify") return;
+
 		const now = new Date();
 		await utimes(entry.lockPath, now, now);
 		const updated = await stat(entry.lockPath);
 		if (entry.released) return;
 		entry.mtimeMs = updated.mtimeMs;
 		entry.lastUpdate = Date.now();
-		scheduleHeartbeat(entry, staleMs);
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ENOENT" || entry.lastUpdate + staleMs < Date.now()) {
-			markCompromised(entry, codedError(`Lock file was lost: ${entry.lockPath}`, "ECOMPROMISED", error));
+		if (mode === "verify" || code === "ENOENT" || entry.lastUpdate + entry.staleMs < Date.now()) {
+			markCompromised(entry, codedError(`Lock file was lost: ${entry.lockPath}`, "ECOMPROMISED", error), mode);
 			return;
 		}
-		scheduleHeartbeat(entry, staleMs);
 	}
+	scheduleHeartbeat(entry);
 }
 
 function retryDelay(options: FileLockOptions): number {
@@ -197,15 +218,18 @@ async function acquireFileLockInternal(
 			}
 			const entry: ActiveLock = {
 				lockPath: canonicalLockPath,
+				ino: info.ino,
 				mtimeMs: info.mtimeMs,
 				lastUpdate: Date.now(),
+				staleMs,
+				pendingCheck: Promise.resolve(),
 				released: false,
 				timer: null,
 				compromisedError: null,
 				onCompromised: options.onCompromised,
 			};
 			trackLock(entry);
-			scheduleHeartbeat(entry, staleMs);
+			scheduleHeartbeat(entry);
 
 			const release = async () => {
 				if (entry.compromisedError) throw entry.compromisedError;
