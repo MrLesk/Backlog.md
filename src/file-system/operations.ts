@@ -447,6 +447,24 @@ async function checkoutRoot(folder: string): Promise<string | null> {
 	return parent === current ? null : checkoutRoot(parent);
 }
 
+/** An empty .git file can stop Git before it reaches a real checkout further up.
+ * Only use a local lock when every .git entry above the project is an empty placeholder. */
+async function onlyEmptyGitParents(root: string): Promise<boolean> {
+	let current: string | null = root;
+	while (current) {
+		const entry = join(current, ".git");
+		const info = await lstat(entry);
+		if (info.isDirectory()) {
+			if ((await readdir(entry)).length > 0) return false;
+		} else if (!info.isFile() || info.size !== 0) {
+			return false;
+		}
+		const parent = dirname(current);
+		current = parent === current ? null : await checkoutRoot(parent);
+	}
+	return true;
+}
+
 export class FileSystem {
 	private pinnedBacklogDirectory?: string;
 	private resolvedBacklogDir: string;
@@ -831,7 +849,9 @@ export class FileSystem {
 		if (!realFolder) return null;
 		// Avoid invoking Git for ordinary filesystem projects. A checkout with
 		// broken metadata must still fail closed before using a private lock.
-		if (!process.env.GIT_DIR && !(await checkoutRoot(realFolder))) return null;
+		const root = process.env.GIT_DIR ? null : await checkoutRoot(realFolder);
+		const gitEntry = root ? join(root, ".git") : process.env.GIT_DIR;
+		if (!gitEntry) return null;
 		try {
 			const subprocess = Bun.spawn(
 				["git", "rev-parse", "--git-common-dir", "--git-path", "index", "--git-path", "HEAD", "--show-prefix"],
@@ -844,6 +864,7 @@ export class FileSystem {
 				},
 			);
 			const [exitCode, stdout] = await Promise.all([subprocess.exited, new Response(subprocess.stdout).text()]);
+			if (exitCode !== 0 && root && root !== realFolder && (await onlyEmptyGitParents(root))) return null;
 			const [commonDir, index, head, prefix = ""] = stdout.split(/\r?\n/);
 			if (exitCode !== 0 || !commonDir || !index || !head) throw new Error("Cannot locate the Git checkout.");
 			const checkout = {
@@ -855,7 +876,7 @@ export class FileSystem {
 			this.gitCheckouts.set(folder, checkout);
 			return checkout;
 		} catch (cause) {
-			throw new Error(`Cannot locate the shared Git lock for ${folder}. Check the checkout before writing.`, {
+			throw new Error(`Cannot locate the shared Git lock for ${folder}. Check ${gitEntry}.`, {
 				cause,
 			});
 		}
