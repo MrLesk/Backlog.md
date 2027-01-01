@@ -46,6 +46,36 @@ describe("CLI Integration", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
+	it.each(["directory", "file"])("reads a project beneath an empty .git %s", async (kind) => {
+		const project = join(TEST_DIR, "project");
+		const core = new Core(project);
+		await initializeTestProject(core, "Local tasks");
+		await core.createTaskFromInput({ title: "Local work" }, false);
+
+		const marker = join(TEST_DIR, ".git");
+		if (kind === "directory") await mkdir(marker);
+		else await writeFile(marker, "");
+
+		const list = await $`bun ${CLI_PATH} task list --plain`.cwd(project).quiet();
+		expect(list.text()).toContain("TASK-1");
+		const view = await $`bun ${CLI_PATH} task view TASK-1 --plain`.cwd(project).quiet();
+		expect(view.text()).toContain("Local work");
+	});
+
+	it("names a broken parent checkout and refuses to allocate a task there", async () => {
+		const project = join(TEST_DIR, "project");
+		const core = new Core(project);
+		await initializeTestProject(core, "Local tasks");
+		const marker = join(TEST_DIR, ".git");
+		await mkdir(marker);
+		await writeFile(join(marker, "HEAD"), "broken\n");
+
+		const result = await $`bun ${CLI_PATH} task create "Unsafe write"`.cwd(project).quiet().nothrow();
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr.toString()).toContain(marker);
+		expect(await core.fs.listTasks()).toEqual([]);
+	});
+
 	describe("task list command", () => {
 		beforeEach(async () => {
 			// Set up a git repository and initialize backlog
