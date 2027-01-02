@@ -28,11 +28,17 @@ export function markdownHeader(source: string): string {
 	return root === null || isMap(root) ? header : "";
 }
 
+function titleFromHeading(body: string): string | undefined {
+	// A leading ATX heading stands alone unless a link or image can refer to a definition later in the file.
+	const leading = /^(?:[ \t]*\r?\n)* {0,3}#(?=[ \t\r\n]|$)[^\r\n]*/.exec(body)?.[0];
+	const source = leading && !leading.includes("[") ? leading : body;
+	const heading = fromMarkdown(source).children.find((node) => node.type === "heading" && node.depth === 1);
+	return heading && markdownText(heading);
+}
+
 export function readMarkdownFile(body: string, path: string, frontmatterTitle: string): MarkdownDocumentFile {
-	const heading =
-		!frontmatterTitle && fromMarkdown(body).children.find((node) => node.type === "heading" && node.depth === 1);
 	const filename = path.slice(path.lastIndexOf("/") + 1);
-	const title = frontmatterTitle || (heading && markdownText(heading)) || filename.replace(/\.md$/i, "");
+	const title = frontmatterTitle || titleFromHeading(body) || filename.replace(/\.md$/i, "");
 	return { kind: "file", id: "", path, title, rawContent: body, createdDate: "" };
 }
 

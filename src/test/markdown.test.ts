@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import * as markdown from "mdast-util-from-markdown";
 import { updateMarkdownFile } from "../markdown/document-file.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import { parseDecision, parseDocument, parseMarkdown, parseTask } from "../markdown/parser.ts";
@@ -437,6 +438,27 @@ Document body.`;
 });
 
 describe("Markdown file titles", () => {
+	it("keeps the full body without parsing it to read a leading title", () => {
+		const parse = spyOn(markdown, "fromMarkdown");
+		try {
+			const body = "\r\n   # *API* &amp; `CLI` ###\r\n\r\nBody for display\r\n";
+			expect(parseDocument(body, "guide.md")).toMatchObject({ title: "API & CLI", rawContent: body });
+			expect(parse.mock.calls.some(([input]) => input.toString().includes("Body for display"))).toBe(false);
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
+	it.each([
+		["---\ntitle: Preferred\n---\n# Body title", "Preferred"],
+		["---\nid: doc-1\n---\n# *Managed* title\n\nBody", "Managed title"],
+		["# Read [this][id]\n\n[id]: ./here.md", "Read this"],
+		["~~~\n# Example\n~~~\n\nReal name\n=========", "Real name"],
+		["    # Indented code\n\n## Subtitle", "Notes"],
+	])("uses the first level-one heading when no title is set in %s", (source, title) => {
+		expect(parseDocument(source, "guides/Notes.md").title).toBe(title);
+	});
+
 	it("preserves a pasted body with a different front matter language as literal Markdown", () => {
 		const body = "---toml\ntitle = 'Excerpt'\n---\nBody";
 		expect(parseDocument(updateMarkdownFile("old", "Notes", { content: body }), "notes.md").rawContent).toBe(body);
