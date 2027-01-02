@@ -37,7 +37,14 @@ export interface Library {
 	decisions: Decision[];
 }
 
-/** The result of one read of all documents and decisions. */
+export type LibraryScope = "all" | "document" | "decision";
+
+export function libraryScope(documents: boolean, decisions: boolean): LibraryScope | "none" {
+	if (documents) return decisions ? "all" : "document";
+	return decisions ? "decision" : "none";
+}
+
+/** The result of one read of the requested library records. */
 export interface LibraryRead extends Library {
 	/** Whether nothing changed since the read started, not even by a save. Only for the requests that waited for this read,
 	 * because they can share one answer. */
@@ -56,19 +63,30 @@ function keyOf(record: RecordItem): string {
 	return documentIdKey(record.id) ?? `document-path:${record.path}`;
 }
 
-export function libraryFolders(root: string) {
-	return [...recordFolders(EntityType.Document, root), ...recordFolders(EntityType.Decision, root)];
+interface LibraryFolder {
+	path: string;
+	kind: EntityType.Document | EntityType.Decision;
+	archived: boolean;
 }
 
-function parseFile(file: RecordFile, roots: string[]): RecordItem | undefined {
+export function libraryFolders(root: string, scope: LibraryScope | "none" = "all"): LibraryFolder[] {
+	const folders: LibraryFolder[] = [];
+	for (const kind of [EntityType.Document, EntityType.Decision] as const) {
+		if (scope !== "all" && scope !== kind) continue;
+		const paths = recordFolders(kind, root);
+		for (const [index, path] of paths.entries()) folders.push({ path, kind, archived: index === 1 });
+	}
+	return folders;
+}
+
+function parseFile(file: RecordFile, folders: LibraryFolder[]): RecordItem | undefined {
 	if (file.content === undefined) return;
-	const dir = roots.findIndex((folder) => file.path.startsWith(`${folder}/`));
-	const folder = roots[dir];
+	const folder = folders.find(({ path }) => file.path.startsWith(`${path}/`));
 	if (!folder) return;
-	const path = file.path.slice(folder.length + 1);
+	const path = file.path.slice(folder.path.length + 1);
 	if (!isDocumentFileSelector(path)) return;
-	const archived = dir === 1 || dir === 3;
-	if (dir < 2) {
+	const { archived } = folder;
+	if (folder.kind === EntityType.Document) {
 		const doc = parseDocument(file.content, path);
 		if (archived && doc.kind === "file") return;
 		return archived ? { ...doc, archived: true } : doc;
@@ -79,17 +97,17 @@ function parseFile(file: RecordFile, roots: string[]): RecordItem | undefined {
 	return { ...decision, path, ...(archived && { archived: true }) };
 }
 
-async function localLibrary(fs: FileSystem): Promise<LibraryRead> {
-	const topFolders = libraryFolders(fs.backlogDirName).map((folder) => join(fs.rootDir, folder));
-	const folders = [...topFolders, ...(await fs.documentFolders())];
+async function localLibrary(fs: FileSystem, scope: LibraryScope): Promise<LibraryRead> {
+	const folders = libraryFolders(fs.backlogDirName, scope).map(({ path }) => join(fs.rootDir, path));
+	if (scope !== "decision") folders.push(...(await fs.documentFolders()));
 	return readStableDirectories(
 		fs.backlogDir,
 		folders,
 		async (directoriesUnchanged) => {
 			const [documents, decisions, archivedDecisions] = await Promise.all([
-				fs.listStoredDocuments(),
-				fs.listDecisions(),
-				fs.listArchivedDecisions(),
+				scope === "decision" ? [] : fs.listStoredDocuments(),
+				scope === "document" ? [] : fs.listDecisions(),
+				scope === "document" ? [] : fs.listArchivedDecisions(),
 			]);
 			return { documents, decisions: [...decisions, ...archivedDecisions], isUpToDate: directoriesUnchanged };
 		},
@@ -97,7 +115,7 @@ async function localLibrary(fs: FileSystem): Promise<LibraryRead> {
 	);
 }
 
-function libraryHistory(steps: RecordCommit[], paths: string[], locations: RecordLocations) {
+function libraryHistory(steps: RecordCommit[], folders: LibraryFolder[], locations: RecordLocations) {
 	const parsed = new Map<string, Pick<Version, "record" | "fileRevision"> | undefined>();
 	return recordHistory(
 		steps,
@@ -105,7 +123,7 @@ function libraryHistory(steps: RecordCommit[], paths: string[], locations: Recor
 			if (file.content === undefined) return;
 			const key = `${file.key}\0${file.path}`;
 			if (!parsed.has(key)) {
-				const record = parseFile(file, paths);
+				const record = parseFile(file, folders);
 				if (record) locations.add(keyOf(record), file.path);
 				parsed.set(key, record ? { record, fileRevision: getRevision(file.content) } : undefined);
 			}
@@ -221,18 +239,21 @@ export class ContentReader {
 		return text;
 	}
 
-	async read(config: BacklogConfig | null, { requireComplete = false } = {}): Promise<LibraryRead> {
+	async read(
+		config: BacklogConfig | null,
+		{ requireComplete = false, scope = "all" }: { requireComplete?: boolean; scope?: LibraryScope } = {},
+	): Promise<LibraryRead> {
 		const fs = this.fs;
-		if (config?.filesystemOnly || config?.checkActiveBranches === false) return localLibrary(fs);
+		if (config?.filesystemOnly || config?.checkActiveBranches === false) return localLibrary(fs, scope);
 		this.git.setConfig(config);
-		const root = fs.backlogDirName;
-		const paths = libraryFolders(root);
+		const folders = libraryFolders(fs.backlogDirName, scope);
+		const paths = folders.map(({ path }) => path);
 		const days = config?.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays;
 		const includeRemote = config?.remoteOperations !== false;
 		const capture = () => captureRecordTips(this.git, fs, days, paths, includeRemote);
 		let tips = await capture();
 		for (let attempt = 0; attempt < 3; attempt++) {
-			const local = await localLibrary(fs);
+			const local = await localLibrary(fs, scope);
 			// Every request that shares this read started before the read ended, so one check after it is enough for all.
 			let check: Promise<boolean> | undefined;
 			const isUpToDate = () => {
@@ -253,7 +274,7 @@ export class ContentReader {
 				throw new RecordRefusedError("Cannot verify this record while Git objects are missing from a branch.");
 			const { head, deltas, steps } = records;
 			const locations = new RecordLocations();
-			const history = libraryHistory(steps, paths, locations);
+			const history = libraryHistory(steps, folders, locations);
 			const groups = new Map<string, Version[]>();
 			const disk = new Map<string, RecordItem[]>();
 			const pathOf = (record: RecordItem) =>
@@ -266,20 +287,20 @@ export class ContentReader {
 				disk.set(id, entries);
 			}
 			await this.reader.includeInherited(deltas, locations, (file) => {
-				const item = parseFile(file, paths);
+				const item = parseFile(file, folders);
 				return item && keyOf(item);
 			});
 			const adopted = new Set<string>();
 			for (const { tip, before, files } of deltas) {
 				const previous = new Map<string, RecordItem>();
 				for (const file of before.values()) {
-					const item = parseFile(file, paths);
+					const item = parseFile(file, folders);
 					if (item) previous.set(keyOf(item), item);
 				}
 				const claimed = new Set<string>();
 				for (const file of files.values()) {
 					if (file.content === undefined) continue;
-					const item = parseFile(file, paths);
+					const item = parseFile(file, folders);
 					if (!item) continue;
 					const id = keyOf(item);
 					const base = previous.get(id);
@@ -336,7 +357,7 @@ export class ContentReader {
 					const raw = await readFile(file, "utf8");
 					const stored = committed.get(`${head}:./${path}`);
 					const initial = history(head, id);
-					const fallback = !initial && stored ? parseFile({ path, key: "", content: stored }, paths) : undefined;
+					const fallback = !initial && stored ? parseFile({ path, key: "", content: stored }, folders) : undefined;
 					const unchanged = stored !== undefined && normalizeLineEndings(stored) === normalizeLineEndings(raw);
 					// Git can write other line endings to disk than it stores. Compare an unchanged file by its stored text.
 					const fileRevision = getRevision(unchanged ? stored : raw);
@@ -373,14 +394,14 @@ export class ContentReader {
 		throw new Error("The project changed repeatedly while reading documents and decisions. Try again.");
 	}
 
-	async related(source?: RecordSource): Promise<RelatedRecords> {
+	async related(source?: RecordSource, scope: LibraryScope | "none" = "all"): Promise<RelatedRecords> {
 		const config = await this.fs.loadConfig();
 		const root = this.fs.backlogDirName;
 		if (!source || source.worktree) {
 			if (source?.worktree && !config) throw new Error("Cannot resolve records without a project configuration.");
 			const fs = source?.worktree && config ? new FileSystem(source.worktree, { directory: root, config }) : this.fs;
 			const [library, { activeTasks, archivedTasks }] = await Promise.all([
-				localLibrary(fs),
+				scope === "none" ? { documents: [], decisions: [] } : localLibrary(fs, scope),
 				fs.readWorkingCopyTaskLists(),
 			]);
 			if (
@@ -393,10 +414,11 @@ export class ContentReader {
 		}
 		if (!source.commit) throw new Error("Missing Git revision for a linked record.");
 		const library: RelatedRecords = { documents: [], decisions: [], tasks: [], archivedTasks: [] };
-		const contentPaths = libraryFolders(root);
-		const files = await new GitRecordReader(this.git).atCommit(source.commit, [...contentPaths, ...taskFolders(root)]);
+		const folders = libraryFolders(root, scope);
+		const paths = [...folders.map(({ path }) => path), ...taskFolders(root)];
+		const files = await new GitRecordReader(this.git).atCommit(source.commit, paths);
 		for (const file of files) {
-			const item = parseFile(file, contentPaths);
+			const item = parseFile(file, folders);
 			if (item) {
 				if ("status" in item) library.decisions.push(item);
 				else library.documents.push(item);

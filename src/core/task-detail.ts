@@ -178,16 +178,13 @@ export function toTaskListItem(task: Task, graph: ReadinessGraph): TaskListItem 
 
 /** Local IDs can repeat in every checkout. Only read an outside project if the task names it explicitly. */
 async function linkedProjects(core: Core, task: Task): Promise<Library> {
-	const references = [
-		...(task.documentation ?? []),
+	const documentProjects = new Set((task.documentation ?? []).map((ref) => splitProjectReference(ref).project));
+	const decisionReferences = [
 		...(task.decisions ?? []),
 		...(task.questions ?? []).map((question) => question.decisionId ?? ""),
 	];
-	const projects = new Set<string>();
-	for (const reference of references) {
-		const { project } = splitProjectReference(reference);
-		if (project) projects.add(project);
-	}
+	const decisionProjects = new Set(decisionReferences.map((ref) => splitProjectReference(ref).project));
+	const projects = new Set([...documentProjects, ...decisionProjects].filter((project) => project !== undefined));
 	const records: Library = { documents: [], decisions: [] };
 	if (!projects.size || task.fieldSources?.content) return records;
 	const scope = await core.recordWorkspace();
@@ -196,9 +193,9 @@ async function linkedProjects(core: Core, task: Task): Promise<Library> {
 		const owner = scope.byLinkName(project)?.open();
 		if (!owner) continue;
 		const [docs, active, archived] = await Promise.all([
-			owner.fs.listStoredDocuments(),
-			owner.fs.listDecisions(),
-			owner.fs.listArchivedDecisions(),
+			documentProjects.has(project) ? owner.fs.listStoredDocuments() : [],
+			decisionProjects.has(project) ? owner.fs.listDecisions() : [],
+			decisionProjects.has(project) ? owner.fs.listArchivedDecisions() : [],
 		]);
 		for (const doc of docs) {
 			if (doc.kind !== "file" && !doc.excludedFromBacklog)
@@ -254,7 +251,11 @@ export async function loadTaskDetail(
 	options: { includeCrossBranch?: boolean; isDraft?: boolean } = {},
 ): Promise<TaskDetail> {
 	const source = task.fieldSources?.content;
-	const related = source ? await core.readRelatedRecords(source) : undefined;
+	const hasDocuments = Boolean(task.documentation?.length);
+	const hasDecisions = Boolean(task.decisions?.length || task.questions?.some((q) => q.decisionId));
+	const related = source
+		? await core.readRelatedRecords(source, { documents: hasDocuments, decisions: hasDecisions })
+		: undefined;
 	const corpus = related
 		? { tasks: related.tasks, archivedTasks: related.archivedTasks, statuses: (await core.fs.loadConfig())?.statuses }
 		: await loadTaskCorpus(core, { includeCrossBranch: options.includeCrossBranch, refreshCrossBranch: false });
@@ -267,16 +268,14 @@ export async function loadTaskDetail(
 		revision: taskRevision(task),
 	};
 	const linked = await linkedProjects(core, task);
-	if (task.documentation?.length) {
+	if (hasDocuments) {
 		const documents = related?.documents ?? [
 			...(await core.fs.listDocuments()),
 			...(await core.fs.listArchivedDocuments()),
 		];
 		detail.resolvedDocuments = resolveTaskDocuments(core, task, [...documents, ...linked.documents]);
 	}
-	const hasLinkedQuestions = task.questions?.some((q) => q.decisionId) ?? false;
-	const hasGoverningDecisions = (task.decisions?.length ?? 0) > 0;
-	if (!hasLinkedQuestions && !hasGoverningDecisions) return detail;
+	if (!hasDecisions) return detail;
 
 	const [active, archived] = related
 		? [related.decisions.filter((item) => !item.archived), related.decisions.filter((item) => item.archived)]

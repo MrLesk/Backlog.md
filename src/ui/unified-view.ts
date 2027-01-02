@@ -218,7 +218,7 @@ export async function loadTasksForUnifiedView(
 		(async (
 			updateProgress: (message: string) => void,
 		): Promise<{ tasks: Task[]; statuses: string[]; readinessTasks?: Task[] }> => {
-			const tasks = (await core.getContentStore(updateProgress)).getTasks();
+			const tasks = (await core.getContentStore({ progress: updateProgress })).getTasks();
 			const config = await core.filesystem.loadConfig();
 			return {
 				tasks,

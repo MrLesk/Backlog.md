@@ -30,6 +30,12 @@ export interface TaskCorpusSnapshot {
 
 type TaskLoaderResult = Task[] | TaskCorpusSnapshot;
 type ProgressCallback = (message: string) => void;
+
+export interface ContentLoadOptions {
+	scope?: "tasks" | "all";
+	progress?: ProgressCallback;
+}
+
 /** publish: false requests a load whose result must not be installed as shared cross-branch state. */
 type TaskLoaderOptions = { publish?: boolean };
 
@@ -37,7 +43,6 @@ interface ContentSnapshot {
 	tasks: Task[];
 	documents: Document[];
 	decisions: Decision[];
-	taskCorpus?: TaskCorpusSnapshot;
 }
 
 type ContentStoreEventType = "ready" | "tasks" | "documents" | "decisions";
@@ -101,7 +106,7 @@ async function linkedPaths(directory: string, docsDir?: string): Promise<string[
 }
 
 export class ContentStore {
-	private initialized = false;
+	private initialized: ContentLoadOptions["scope"];
 	private initializing: Promise<void> | null = null;
 	private version = 0;
 
@@ -181,7 +186,7 @@ export class ContentStore {
 		this.assertOpen();
 		this.listeners.add(listener);
 
-		if (this.initialized) {
+		if (this.initialized === "all") {
 			if (emitCurrent) listener({ type: "ready", snapshot: this.getSnapshot(), version: this.version });
 		} else {
 			void this.ensureInitialized();
@@ -192,25 +197,21 @@ export class ContentStore {
 		};
 	}
 
-	async ensureInitialized(progressCallback?: ProgressCallback): Promise<ContentSnapshot> {
+	async ensureInitialized({ scope = "all", progress }: ContentLoadOptions = {}): Promise<ContentSnapshot> {
 		this.assertOpen();
-		if (this.initialized) {
-			return this.getSnapshot();
-		}
-
-		if (!this.initializing) {
-			this.initializing = this.loadInitialData(progressCallback).catch((error) => {
+		// A full read arriving during a task scan waits for it, then loads a complete snapshot.
+		const requested = this.enableWatchers ? "all" : scope;
+		while (!this.initialized || (requested === "all" && this.initialized === "tasks")) {
+			this.initializing ??= this.loadInitialData({ scope: requested, progress }).finally(() => {
 				this.initializing = null;
-				throw error;
 			});
+			await this.initializing;
 		}
-
-		await this.initializing;
 		return this.getSnapshot();
 	}
 
 	isInitialized(): boolean {
-		return this.initialized;
+		return this.initialized !== undefined;
 	}
 
 	async refreshTasks(): Promise<void> {
@@ -233,7 +234,7 @@ export class ContentStore {
 
 	async refreshContentRecords(): Promise<void> {
 		this.assertOpen();
-		if (!this.initialized) {
+		if (this.initialized !== "all") {
 			await this.ensureInitialized();
 			return;
 		}
@@ -473,14 +474,14 @@ export class ContentStore {
 	}
 
 	getDocuments(): Document[] {
-		if (!this.initialized) {
+		if (this.initialized !== "all") {
 			throw new Error("ContentStore not initialized. Call ensureInitialized() first.");
 		}
 		return this.cachedDocuments.slice();
 	}
 
 	getDecisions(): Decision[] {
-		if (!this.initialized) {
+		if (this.initialized !== "all") {
 			throw new Error("ContentStore not initialized. Call ensureInitialized() first.");
 		}
 		return this.cachedDecisions.slice();
@@ -520,7 +521,7 @@ export class ContentStore {
 	}
 
 	private notify(type: ContentStoreEventType): void {
-		if (this.closed || !this.initialized) {
+		if (this.closed || this.initialized !== "all") {
 			return;
 		}
 		this.version += 1;
@@ -545,7 +546,7 @@ export class ContentStore {
 	}
 
 	private notifyConfig(config: BacklogConfig): void {
-		if (this.closed || !this.initialized) {
+		if (this.closed || this.initialized !== "all") {
 			return;
 		}
 		this.version += 1;
@@ -559,7 +560,7 @@ export class ContentStore {
 	}
 
 	private canPublishContent(): boolean {
-		return !this.closed && (this.initialized || this.initializing !== null);
+		return !this.closed && (this.isInitialized() || this.initializing !== null);
 	}
 
 	private currentRoot(): string {
@@ -580,7 +581,7 @@ export class ContentStore {
 		return [...tasks.values()];
 	}
 
-	private async loadInitialData(progressCallback?: ProgressCallback): Promise<void> {
+	private async loadInitialData(options: ContentLoadOptions): Promise<void> {
 		let ready = false;
 		for (let attempt = 0; attempt < 12 && !ready; attempt += 1) {
 			if (this.closed) {
@@ -597,15 +598,7 @@ export class ContentStore {
 			if (this.enableWatchers) await this.setupWatchers();
 			this.startupEvents.length = 0;
 			const epoch = this.rootWatcherEpoch;
-			const attemptLoaded = await this.loadCurrentContent(
-				epoch,
-				(snapshot) => {
-					this.installTaskCorpus(snapshot.taskCorpus ?? this.asTaskCorpus(snapshot.tasks));
-					this.replaceDocuments(snapshot.documents);
-					this.replaceDecisions(snapshot.decisions);
-				},
-				progressCallback,
-			);
+			const attemptLoaded = await this.loadCurrentContent(epoch, options);
 			if (!this.isPublicationOwnerCurrent(owner)) {
 				this.invalidateRootWatchers();
 				continue;
@@ -638,7 +631,7 @@ export class ContentStore {
 			throw new Error("ContentStore initialization could not stabilize after concurrent changes.");
 		}
 
-		this.initialized = true;
+		this.initialized = options.scope ?? "all";
 		this.notify("ready");
 	}
 
@@ -752,11 +745,7 @@ export class ContentStore {
 			}
 			if (!this.isPublicationOwnerCurrent(transitionOwner)) return;
 
-			const loaded = await this.loadCurrentContent(transitionEpoch, (snapshot) => {
-				this.installTaskCorpus(snapshot.taskCorpus ?? this.asTaskCorpus(snapshot.tasks));
-				this.replaceDocuments(snapshot.documents);
-				this.replaceDecisions(snapshot.decisions);
-			});
+			const loaded = await this.loadCurrentContent(transitionEpoch);
 			if (!loaded) return;
 			this.notifyConfig(config);
 		});
@@ -922,15 +911,14 @@ export class ContentStore {
 
 	private async loadCurrentContent(
 		epoch: number,
-		publish: (snapshot: ContentSnapshot) => void,
-		progressCallback?: ProgressCallback,
+		{ scope = "all", progress }: ContentLoadOptions = {},
 	): Promise<boolean> {
 		const targetRoot = this.currentRoot();
-		const generations: Record<ContentCollection, number> = {
-			tasks: this.nextContentRefreshGeneration("tasks"),
-			documents: this.nextContentRefreshGeneration("documents"),
-			decisions: this.nextContentRefreshGeneration("decisions"),
-		};
+		// Adding the library to a task-only store must not supersede a task refresh already in flight.
+		const loadTasks = this.initialized !== "tasks" || this.publishedRoot !== targetRoot;
+		const taskGeneration = loadTasks ? this.nextContentRefreshGeneration("tasks") : undefined;
+		const documentGeneration = scope === "all" ? this.nextContentRefreshGeneration("documents") : undefined;
+		const decisionGeneration = scope === "all" ? this.nextContentRefreshGeneration("decisions") : undefined;
 		const before = this.getSnapshot();
 		const itemVersions: Record<ContentCollection, Map<string, number>> = {
 			tasks: new Map(this.contentItemVersions.tasks),
@@ -938,61 +926,62 @@ export class ContentStore {
 			decisions: new Map(this.contentItemVersions.decisions),
 		};
 		const [taskCorpus, documents, decisions] = await Promise.all([
-			this.loadTasksWithLoader(progressCallback),
-			this.filesystem.listDocuments(),
-			this.filesystem.listDecisions(),
+			loadTasks ? this.loadTasksWithLoader(progress) : undefined,
+			scope === "all" ? this.filesystem.listDocuments() : undefined,
+			scope === "all" ? this.filesystem.listDecisions() : undefined,
 		]);
 		if (
 			!this.isRootWatcherCurrent(epoch) ||
 			targetRoot !== this.currentRoot() ||
-			!this.isContentRefreshCurrent("tasks", generations.tasks) ||
-			!this.isContentRefreshCurrent("documents", generations.documents) ||
-			!this.isContentRefreshCurrent("decisions", generations.decisions)
+			(taskGeneration !== undefined && !this.isContentRefreshCurrent("tasks", taskGeneration)) ||
+			(documentGeneration !== undefined && !this.isContentRefreshCurrent("documents", documentGeneration)) ||
+			(decisionGeneration !== undefined && !this.isContentRefreshCurrent("decisions", decisionGeneration))
 		) {
 			return false;
 		}
 
-		const reconciledTaskCorpus = this.mergeConcurrentWorkingCopyCorpus(taskCorpus, itemVersions.tasks, targetRoot);
-		const mergedTasks = this.mergeConcurrentChanges(
-			reconciledTaskCorpus.tasks,
-			before.tasks,
-			this.tasksForPublicationRoot(targetRoot),
-			(task) => normalizeTaskId(task.id),
-			itemVersions.tasks,
-			this.contentItemVersions.tasks,
-			this.contentItemPublicationRoots.tasks,
-			targetRoot,
-		);
-		publish({
-			tasks: mergedTasks,
-			taskCorpus: {
-				...reconciledTaskCorpus,
-				tasks: mergedTasks,
-				activeTasks: reconciledTaskCorpus.identityIndex ? reconciledTaskCorpus.activeTasks : mergedTasks,
-			},
-			documents: this.mergeConcurrentChanges(
-				documents,
-				before.documents,
-				this.cachedDocuments,
-				documentStoreKey,
-				itemVersions.documents,
-				this.contentItemVersions.documents,
-				this.contentItemPublicationRoots.documents,
+		if (taskCorpus) {
+			const corpus = this.mergeConcurrentWorkingCopyCorpus(taskCorpus, itemVersions.tasks, targetRoot);
+			const mergedTasks = this.mergeConcurrentChanges(
+				corpus.tasks,
+				before.tasks,
+				this.tasksForPublicationRoot(targetRoot),
+				(task) => normalizeTaskId(task.id),
+				itemVersions.tasks,
+				this.contentItemVersions.tasks,
+				this.contentItemPublicationRoots.tasks,
 				targetRoot,
-			),
-			decisions: this.mergeConcurrentChanges(
-				decisions,
-				before.decisions,
-				this.cachedDecisions,
-				(decision) => decision.id,
-				itemVersions.decisions,
-				this.contentItemVersions.decisions,
-				this.contentItemPublicationRoots.decisions,
-				targetRoot,
-			),
-		});
+			);
+			this.installTaskCorpus(corpus.identityIndex ? corpus : { ...corpus, activeTasks: mergedTasks }, mergedTasks);
+			this.pendingTaskPublications.clear();
+		}
+		if (documents && decisions) {
+			this.replaceDocuments(
+				this.mergeConcurrentChanges(
+					documents,
+					before.documents,
+					this.cachedDocuments,
+					documentStoreKey,
+					itemVersions.documents,
+					this.contentItemVersions.documents,
+					this.contentItemPublicationRoots.documents,
+					targetRoot,
+				),
+			);
+			this.replaceDecisions(
+				this.mergeConcurrentChanges(
+					decisions,
+					before.decisions,
+					this.cachedDecisions,
+					(decision) => decision.id,
+					itemVersions.decisions,
+					this.contentItemVersions.decisions,
+					this.contentItemPublicationRoots.decisions,
+					targetRoot,
+				),
+			);
+		}
 		this.publishedRoot = targetRoot;
-		this.pendingTaskPublications.clear();
 		return true;
 	}
 

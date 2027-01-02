@@ -160,8 +160,15 @@ import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatUtcTimestamp, normalizeStoredTimestamp, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { moveWithoutReplacing } from "./archived-task-move.ts";
 import { writeAssetToDirectory } from "./assets.ts";
-import { ContentReader, type Library, type LibraryRead, libraryFolders } from "./content-reader.ts";
-import { ContentStore, type TaskCorpusSnapshot } from "./content-store.ts";
+import {
+	ContentReader,
+	type Library,
+	type LibraryRead,
+	type LibraryScope,
+	libraryFolders,
+	libraryScope,
+} from "./content-reader.ts";
+import { type ContentLoadOptions, ContentStore, type TaskCorpusSnapshot } from "./content-store.ts";
 import { existingAdoptions, planDocumentAdoption } from "./document-adoption.ts";
 import {
 	applyDuplicateContentIdRepair,
@@ -968,7 +975,7 @@ export class Core {
 	private branchTaskLoader: BranchTaskLoader;
 	private recordIds: RecordIds;
 	private contentReader: ContentReader;
-	private readingLibrary?: Promise<LibraryRead>;
+	private readonly readingLibrary = new Map<LibraryScope, Promise<LibraryRead>>();
 	private projectGeneration = 0;
 	private activeBranchFingerprint: string | null = null;
 	private activeBranchSnapshotPromise: {
@@ -1022,7 +1029,6 @@ export class Core {
 		this.branchTaskLoader = new BranchTaskLoader(this.git);
 		this.recordIds = new RecordIds(this.fs, this.git);
 		this.contentReader = new ContentReader(this.fs, this.git);
-		this.readingLibrary = undefined;
 		// Disable watchers by default for CLI commands (non-interactive)
 		// Interactive modes (TUI, browser) should explicitly pass enableWatchers: true
 		this.enableWatchers = options?.enableWatchers ?? false;
@@ -1079,7 +1085,7 @@ export class Core {
 
 	async previewDuplicateTaskIdRepair(options: { includeBranches?: boolean } = {}): Promise<DuplicateRepairPlan> {
 		const storeAlreadyReady = this.contentStore?.isInitialized() ?? false;
-		const store = await this.getContentStore();
+		const store = await this.getContentStore({ scope: "tasks" });
 		if (storeAlreadyReady) {
 			if (options.includeBranches) await this.refreshTasksForTaskRead();
 			else await store.refreshLocalTaskCorpus();
@@ -1256,10 +1262,10 @@ export class Core {
 			this.disposeContentStore();
 			this.enableWatchers = true;
 		}
-		return this.getContentStore(progress);
+		return this.getContentStore({ progress });
 	}
 
-	async getContentStore(progressCallback?: (message: string) => void): Promise<ContentStore> {
+	async getContentStore(options: ContentLoadOptions = {}): Promise<ContentStore> {
 		while (true) {
 			const generation = this.projectGeneration;
 			const filesystem = this.fs;
@@ -1276,7 +1282,7 @@ export class Core {
 			}
 
 			try {
-				await store.ensureInitialized(progressCallback);
+				await store.ensureInitialized(options);
 			} catch (error) {
 				if (
 					generation !== this.projectGeneration ||
@@ -1386,7 +1392,7 @@ export class Core {
 		}
 
 		const paths = taskFolders(settings.backlogDir);
-		if (includeLibrary) paths.push(...libraryFolders(settings.backlogDir));
+		if (includeLibrary) paths.push(...libraryFolders(settings.backlogDir).map(({ path }) => path));
 		const captured = observer
 			? await observer.observe(git, filesystem, settings.activeBranchDays, paths)
 			: await captureRecordTips(git, filesystem, settings.activeBranchDays, paths);
@@ -1558,7 +1564,7 @@ export class Core {
 			if (!this.activeBranchRefreshPromise) {
 				const refreshExistingStore = this.contentStore !== undefined;
 				const refreshPromise = (async () => {
-					const store = await this.getContentStore();
+					const store = await this.getContentStore({ scope: "tasks" });
 					if (refreshExistingStore) await store.refreshTasks();
 				})();
 				this.activeBranchRefreshPromise = refreshPromise;
@@ -1963,7 +1969,7 @@ export class Core {
 				return { tasks: activeTasks, activeTasks, archivedTasks, config };
 			}
 			const ready = this.contentStore?.isInitialized();
-			const store = await this.getContentStore();
+			const store = await this.getContentStore({ scope: "tasks" });
 			if (ready && options.refreshCrossBranch !== false) await this.refreshTasksForTaskRead();
 			if (fs === this.fs && root === fs.backlogDir && store === this.contentStore) return store.getTaskCorpusSnapshot();
 		}
@@ -2011,7 +2017,7 @@ export class Core {
 			const projectChanged = () =>
 				generation !== this.projectGeneration || filesystem !== this.fs || backlogRoot !== filesystem.backlogDir;
 			const storeAlreadyReady = this.contentStore?.isInitialized() ?? false;
-			const store = await this.getContentStore();
+			const store = await this.getContentStore({ scope: "tasks" });
 			if (projectChanged() || store !== this.contentStore) continue;
 			if (storeAlreadyReady && options.refreshCrossBranch !== false) {
 				await this.refreshTasksForTaskRead();
@@ -2071,14 +2077,13 @@ export class Core {
 			return (await this.getSearchService()).search(options);
 		}
 		return withRepositoryReads(async () => {
+			const scope = libraryScope(allowedTypes.has("document"), allowedTypes.has("decision"));
 			const [snapshot, library] = await Promise.all([
 				allowedTypes.has("task") ? this.readTaskSnapshot(read) : undefined,
-				allowedTypes.has("document") || allowedTypes.has("decision") ? this.readLibrary() : undefined,
+				scope === "none" ? undefined : this.readLibrary(scope),
 			]);
-			const documents = allowedTypes.has("document") ? (library?.documents.filter((doc) => !doc.archived) ?? []) : [];
-			const decisions = allowedTypes.has("decision")
-				? (library?.decisions.filter((decision) => !decision.archived) ?? [])
-				: [];
+			const documents = library?.documents.filter((doc) => !doc.archived) ?? [];
+			const decisions = library?.decisions.filter((decision) => !decision.archived) ?? [];
 			const results = new SearchIndex({ tasks: snapshot?.tasks ?? [], documents, decisions }).search(options);
 			return options.includeReadiness && snapshot ? withSearchReadiness(results, snapshot) : results;
 		});
@@ -2212,56 +2217,61 @@ export class Core {
 	}
 
 	/** One project view, with local files kept separate for subsequent mutations. */
-	private async readLibraryRecords(): Promise<Library> {
+	private async readLibraryRecords(scope: LibraryScope): Promise<Library> {
 		// A read that is already running may have read a file before another program saved it. Every read that starts later
 		// is new enough for this call.
-		const earlierRead = this.readingLibrary;
+		const earlierRead = this.readingLibrary.get(scope);
 		while (true) {
 			const fs = this.fs;
 			const root = fs.backlogDir;
 			const reader = this.contentReader;
-			this.readingLibrary ??= (async () => {
-				const config = await fs.loadConfig();
-				await this.refreshRemoteRefsForTaskRead(config, this.git);
-				return reader.read(config);
-			})();
-			const pending = this.readingLibrary;
+			let pending = this.readingLibrary.get(scope);
+			if (!pending) {
+				pending = fs.loadConfig().then(async (config) => {
+					await this.refreshRemoteRefsForTaskRead(config, this.git);
+					return reader.read(config, { scope });
+				});
+				this.readingLibrary.set(scope, pending);
+			}
 			try {
 				const records = await pending;
 				if (fs !== this.fs || root !== fs.backlogDir) continue;
 				if (pending === earlierRead && !(await records.isUpToDate())) continue;
 				return records;
 			} finally {
-				if (this.readingLibrary === pending) this.readingLibrary = undefined;
+				if (this.readingLibrary.get(scope) === pending) this.readingLibrary.delete(scope);
 			}
 		}
 	}
 
 	/** Filter after selecting a version so an older copy cannot replace a hidden document. */
-	async readLibrary(): Promise<Library> {
-		const library = await this.readLibraryRecords();
+	async readLibrary(scope: LibraryScope = "all"): Promise<Library> {
+		const library = await this.readLibraryRecords(scope);
 		return { ...library, documents: library.documents.filter((doc) => !doc.excludedFromBacklog) };
 	}
 
-	async readRelatedRecords(source?: NonNullable<Task["fieldSources"]>["content"]) {
-		const records = await this.contentReader.related(source);
+	async readRelatedRecords(
+		source?: NonNullable<Task["fieldSources"]>["content"],
+		{ documents = true, decisions = true } = {},
+	) {
+		const records = await this.contentReader.related(source, libraryScope(documents, decisions));
 		return { ...records, documents: records.documents.filter((doc) => !doc.excludedFromBacklog) };
 	}
 
 	async listDecisions(): Promise<Decision[]> {
-		return (await this.readLibrary()).decisions.filter((item) => !item.archived);
+		return (await this.readLibrary("decision")).decisions.filter((item) => !item.archived);
 	}
 
 	async listArchivedDecisions(): Promise<Decision[]> {
-		return (await this.readLibrary()).decisions.filter((item) => item.archived);
+		return (await this.readLibrary("decision")).decisions.filter((item) => item.archived);
 	}
 
 	async listDocuments(): Promise<Document[]> {
-		return (await this.readLibrary()).documents.filter((item) => !item.archived);
+		return (await this.readLibrary("document")).documents.filter((item) => !item.archived);
 	}
 
 	async listArchivedDocuments(): Promise<Document[]> {
-		return (await this.readLibrary()).documents.filter((item) => item.archived);
+		return (await this.readLibrary("document")).documents.filter((item) => item.archived);
 	}
 
 	async getDocument(
@@ -2271,7 +2281,7 @@ export class Core {
 	): Promise<Document | null> {
 		const library =
 			access === "read"
-				? await this.readLibraryRecords()
+				? await this.readLibraryRecords("document")
 				: await this.contentReader.read(await this.fs.loadConfig(), { requireComplete: true });
 		const item = findDocumentBySelector(
 			library.documents,
@@ -2292,7 +2302,7 @@ export class Core {
 		const library =
 			access === "edit"
 				? await this.contentReader.read(await this.fs.loadConfig(), { requireComplete: true })
-				: await this.readLibrary();
+				: await this.readLibrary("decision");
 		return this.selectDecision(library, decisionId, access);
 	}
 
@@ -2477,7 +2487,7 @@ export class Core {
 		this.branchTaskLoader = new BranchTaskLoader(this.git);
 		this.recordIds = new RecordIds(this.fs, this.git);
 		this.contentReader = new ContentReader(this.fs, this.git);
-		this.readingLibrary = undefined;
+		this.readingLibrary.clear();
 	}
 
 	disposeSearchService(): void {
@@ -4068,7 +4078,7 @@ export class Core {
 			requestedIds.push(trimmed);
 		}
 
-		const store = await this.getContentStore();
+		const store = await this.getContentStore({ scope: "tasks" });
 		await store.refreshTasks();
 
 		const resolutions = requestedIds.map((taskId) => {
