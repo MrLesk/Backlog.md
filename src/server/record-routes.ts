@@ -1,4 +1,3 @@
-import { dirname, resolve } from "node:path";
 import { ASSET_MIME_TYPES } from "../core/assets.ts";
 import {
 	CONTENT_RECORD_WORDS,
@@ -19,8 +18,8 @@ import type {
 } from "../types/index.ts";
 import { isDocumentFileSelector } from "../utils/document-id.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
-import { isWithin } from "../utils/path-within.ts";
 import { RecordChangedError } from "../utils/revision.ts";
+import { resolveBrowserAsset } from "./browser-export-assets.ts";
 import { openInEditor, readMovedState, recordChangedResponse } from "./record-responses.ts";
 
 const SERVED_ASSET_MIMES: Record<string, string> = {
@@ -40,22 +39,17 @@ export async function serveBacklogAsset(core: Core, basePath: string, req: Reque
 		const relPath = pathname.slice(prefix.length);
 		if (!relPath || relPath.includes("..")) return new Response("Not Found", { status: 404 });
 
-		const backlogRoot = dirname(core.filesystem.docsDir);
-		const assetsRoot = resolve(backlogRoot, "assets");
-		const filePath = resolve(assetsRoot, ...relPath.split("/"));
-		if (!isWithin(assetsRoot, filePath)) return new Response("Not Found", { status: 404 });
+		const filePath = await resolveBrowserAsset(core.filesystem.backlogDir, relPath);
+		if (!filePath) return new Response("Not Found", { status: 404 });
 
-		const file = Bun.file(filePath);
-		if (!(await file.exists())) return new Response("Not Found", { status: 404 });
-
-		const ext = (filePath.match(/\.([^./\\]+)$/) || [])[1]?.toLowerCase() || "";
+		const ext = (relPath.match(/\.([^./\\]+)$/) || [])[1]?.toLowerCase() || "";
 		const mime = SERVED_ASSET_MIMES[ext] ?? "application/octet-stream";
 		const headers = new Headers({ "Content-Type": mime });
 		if (ext === "svg") {
 			headers.set("Content-Security-Policy", "sandbox");
 			headers.set("X-Content-Type-Options", "nosniff");
 		}
-		return new Response(file, { headers });
+		return new Response(Bun.file(filePath), { headers });
 	} catch (error) {
 		console.error("Error serving asset:", error);
 		return new Response("Internal Server Error", { status: 500 });

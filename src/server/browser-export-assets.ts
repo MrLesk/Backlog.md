@@ -65,10 +65,22 @@ function publishedAssetNames(snapshot: BrowserSnapshot): string[] {
 	return [...new Set(urls.map(assetName).filter((name) => name !== undefined))].sort();
 }
 
+/** The configured Backlog folder may be linked. Its assets directory must be a real directory inside it. */
+async function assetDirectory(backlogDir: string): Promise<string | undefined> {
+	if (!(await existingFile(join(backlogDir, ASSETS)))?.isDirectory()) return undefined;
+	return join(await realpath(backlogDir), ASSETS);
+}
+
 async function sourceAsset(root: string, name: string): Promise<string | undefined> {
 	const source = await realpath(join(root, name)).catch(() => undefined);
 	if (!source || !isWithin(root, source)) return undefined;
 	return (await stat(source)).isFile() ? source : undefined;
+}
+
+export async function resolveBrowserAsset(backlogDir: string, name: string): Promise<string | undefined> {
+	if (!isAssetName(name)) return undefined;
+	const root = await assetDirectory(backlogDir);
+	return root ? sourceAsset(root, name) : undefined;
 }
 
 async function existingFile(path: string): Promise<Stats | undefined> {
@@ -117,9 +129,9 @@ async function writeAssetManifest(path: string, names: Iterable<string>): Promis
 }
 
 async function sourceAttachments(backlogDir: string, snapshot: BrowserSnapshot): Promise<Map<string, string>> {
-	const assets = join(await realpath(backlogDir), ASSETS);
+	const assets = await assetDirectory(backlogDir);
 	const sources = new Map<string, string>();
-	if (!(await existingFile(assets))?.isDirectory()) return sources;
+	if (!assets) return sources;
 	for (const name of publishedAssetNames(snapshot)) {
 		const source = await sourceAsset(assets, name);
 		if (source) sources.set(name, source);

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, rename, symlink } from "node:fs/promises";
+import { join } from "node:path";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
 import { createUniqueTestDir, retry, safeCleanup } from "./test-utils.ts";
 
 let TEST_DIR: string;
-let filesystem: FileSystem;
+let assetsDir: string;
 let server: BacklogServer | null = null;
 let serverPort = 0;
 
@@ -23,7 +23,7 @@ async function fetchWithTimeout(path: string, timeoutMs = 1000): Promise<Respons
 describe("BacklogServer asset serving", () => {
 	beforeEach(async () => {
 		TEST_DIR = createUniqueTestDir("server-assets");
-		filesystem = new FileSystem(TEST_DIR);
+		const filesystem = new FileSystem(TEST_DIR);
 		await filesystem.ensureBacklogStructure();
 
 		// ensure config so server starts cleanly
@@ -36,8 +36,7 @@ describe("BacklogServer asset serving", () => {
 		});
 
 		// create backlog/assets and nested dirs
-		const backlogRoot = dirname(filesystem.docsDir);
-		const assetsDir = join(backlogRoot, "assets");
+		assetsDir = join(filesystem.backlogDir, "assets");
 		await mkdir(join(assetsDir, "images"), { recursive: true });
 		await mkdir(join(assetsDir, "docs"), { recursive: true });
 
@@ -91,6 +90,37 @@ describe("BacklogServer asset serving", () => {
 	it("returns 404 for missing files", async () => {
 		const res = await fetchWithTimeout("/assets/images/missing.png");
 		expect(res.status).toBe(404);
+	});
+
+	it("refuses a linked directory outside assets, including a linked assets root", async () => {
+		const other = join(TEST_DIR, "other");
+		await Bun.write(join(other, "note.txt"), "Other files");
+		await symlink(other, join(assetsDir, "linked"), "junction");
+		expect((await fetchWithTimeout("/assets/linked/note.txt")).status).toBe(404);
+
+		await rename(assetsDir, join(TEST_DIR, "original"));
+		await symlink(other, assetsDir, "junction");
+		expect((await fetchWithTimeout("/assets/note.txt")).status).toBe(404);
+	});
+
+	it.skipIf(process.platform === "win32")("serves only file links that resolve inside assets", async () => {
+		await Bun.write(join(TEST_DIR, "note.txt"), "Other files");
+		await symlink(join(TEST_DIR, "note.txt"), join(assetsDir, "outside.txt"));
+		await symlink("missing.txt", join(assetsDir, "broken.txt"));
+		await symlink("loop.txt", join(assetsDir, "loop.txt"));
+
+		for (const name of ["outside.txt", "broken.txt", "loop.txt"]) {
+			expect((await fetchWithTimeout(`/assets/${name}`)).status).toBe(404);
+		}
+
+		const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+		await Bun.write(join(assetsDir, "images", "drawing"), svg);
+		await symlink("images/drawing", join(assetsDir, "diagram.svg"));
+		const response = await fetchWithTimeout("/assets/diagram.svg");
+		expect(response.headers.get("content-type")).toBe("image/svg+xml");
+		expect(response.headers.get("content-security-policy")).toBe("sandbox");
+		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(await response.text()).toBe(svg);
 	});
 
 	it("rejects path traversal attempts with 404", async () => {

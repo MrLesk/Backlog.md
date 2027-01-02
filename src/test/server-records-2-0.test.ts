@@ -53,6 +53,9 @@ async function jsonRequest(path: string, method: string, body?: unknown) {
 
 describe("Backlog 2.0 server records, assets, and workspace routes", () => {
 	it("uploads, deduplicates, collision-suffixes, and sandboxes assets across project and workspace scopes", async () => {
+		// The workspace has a configured records folder that does not exist until the first write.
+		expect((await fetch(`${origin}/workspace/assets/diagram.svg`)).status).toBe(404);
+
 		const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 		const form1 = new FormData();
 		form1.append("file", new Blob([pngBytes], { type: "image/png" }), "architecture.png");
