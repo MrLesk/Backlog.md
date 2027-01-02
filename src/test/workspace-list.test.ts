@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { BACKLOG_DATA_VERSION } from "../constants/index.ts";
 import { Core } from "../core/backlog.ts";
-import { collectSuperprojectTasks } from "../core/superproject-queries.ts";
+import { collectSuperprojectTasks, openWorkspaceProjects } from "../core/superproject-queries.ts";
 import { addConfiguredSubprojects, type WorkspaceProject } from "../file-system/workspace.ts";
 import { isLeafOrRecordProject } from "../utils/subproject-tree.ts";
 import { getTestCliPath } from "./test-cli.ts";
@@ -59,6 +59,25 @@ afterEach(async () => {
 });
 
 describe("workspace list and recursive discovery", () => {
+	it("lists tasks without reading the library of any project", async () => {
+		const parent = new Core(root);
+		await initializeFilesystemTestProject(parent, "Platform");
+		const child = await createProject("api", ["To Do", "Done"]);
+		await parent.createTaskFromInput({ title: "Platform work" });
+		await child.createTaskFromInput({ title: "API work" });
+		await addConfiguredSubprojects(root, ["./api"]);
+
+		const openProjects = await openWorkspaceProjects(root, "warn");
+		const reads = [...openProjects.values()].flatMap(({ fs }) => [
+			spyOn(fs, "listDocuments"),
+			spyOn(fs, "listStoredDocuments"),
+			spyOn(fs, "listDecisions"),
+		]);
+		const tasks = await collectSuperprojectTasks({ root }, {}, { openProjects });
+		expect(tasks.map((row) => row.subproject)).toEqual([".", "api"]);
+		for (const read of reads) expect(read).not.toHaveBeenCalled();
+	});
+
 	it("keeps root, parent and child branch records in one workspace query and refuses an ambiguous lookup", async () => {
 		await $`git init -b main`.cwd(root).quiet();
 		await $`git config user.name "Workspace tester"`.cwd(root).quiet();

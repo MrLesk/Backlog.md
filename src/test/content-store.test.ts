@@ -4,7 +4,12 @@ import * as nodeFs from "node:fs";
 import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { Core } from "../core/backlog.ts";
-import { ContentStore, type ContentStoreEvent, type TaskCorpusSnapshot } from "../core/content-store.ts";
+import {
+	type ContentLoadOptions,
+	ContentStore,
+	type ContentStoreEvent,
+	type TaskCorpusSnapshot,
+} from "../core/content-store.ts";
 import { SearchService } from "../core/search-service.ts";
 import { TaskIdentityIndex, type TaskIdentityRecord } from "../core/task-identity-index.ts";
 import { FileSystem } from "../file-system/operations.ts";
@@ -139,6 +144,23 @@ describe("ContentStore", () => {
 		expect(snapshot.documents).toHaveLength(1);
 		expect(snapshot.decisions).toHaveLength(1);
 		expect(snapshot.tasks.map((task) => task.id)).toContain("TASK-1");
+	});
+
+	it("delivers a complete subscription snapshot when a task read is already starting", async () => {
+		await filesystem.saveTask(sampleTask);
+		await filesystem.saveDocument(sampleDocument);
+		await filesystem.saveDecision(sampleDecision);
+		const taskReads = spyOn(filesystem, "listTasks");
+		const ready: string[][] = [];
+		const tasks = store.ensureInitialized({ scope: "tasks" });
+		store.subscribe((event) => {
+			if (event.type !== "ready") return;
+			const { tasks, documents, decisions } = event.snapshot;
+			ready.push([...tasks, ...documents, ...decisions].map((record) => record.id));
+		});
+		await Promise.all([tasks, store.ensureInitialized()]);
+		expect(ready).toEqual([["TASK-1", sampleDocument.id, sampleDecision.id]]);
+		expect(taskReads).toHaveBeenCalledTimes(1);
 	});
 
 	it("includes a new untracked task saved by another process during the initial scan", async () => {
@@ -311,18 +333,17 @@ describe("ContentStore", () => {
 
 		filesystem = fixtureFilesystem(TEST_DIR, "root-a");
 		store = new ContentStore(filesystem, undefined, true);
-		type Snapshot = { tasks: Task[]; documents: Document[]; decisions: Decision[] };
 		const initializationInternals = store as unknown as {
 			hasCurrentRootWatchers: () => boolean;
-			loadCurrentContent: (epoch: number, publish: (snapshot: Snapshot) => void) => Promise<boolean>;
+			loadCurrentContent: (epoch: number, options?: ContentLoadOptions) => Promise<boolean>;
 			publishedRoot: string;
 		};
 		const loadCurrentContent = initializationInternals.loadCurrentContent.bind(store);
 		let switchAfterLoad = true;
 		let loads = 0;
-		initializationInternals.loadCurrentContent = async (epoch, publish) => {
+		initializationInternals.loadCurrentContent = async (epoch, options) => {
 			loads += 1;
-			const loaded = await loadCurrentContent(epoch, publish);
+			const loaded = await loadCurrentContent(epoch, options);
 			if (loaded && switchAfterLoad) {
 				switchAfterLoad = false;
 				filesystem.setBacklogDirectory("root-b");
@@ -482,6 +503,32 @@ describe("ContentStore", () => {
 
 		expect((await core.fs.loadTask(sampleTask.id))?.type).toBe("feature");
 		expect(store.getTasks()[0]?.type).toBe("feature");
+	});
+
+	it("keeps a task refresh that completes while the full store is loading", async () => {
+		await filesystem.saveTask(sampleTask);
+		await store.ensureInitialized({ scope: "tasks" });
+		const tasks = createDeferredGate();
+		const docs = createDeferredGate();
+		filesystem.listTasks = async () => {
+			tasks.markStarted();
+			await tasks.waitForRelease;
+			return [{ ...sampleTask, title: "Refreshed" }];
+		};
+		filesystem.listDocuments = async () => {
+			docs.markStarted();
+			await docs.waitForRelease;
+			return [sampleDocument];
+		};
+
+		const refresh = store.refreshLocalTaskCorpus();
+		await withTimeout(tasks.started, "local task refresh");
+		const full = store.ensureInitialized();
+		await withTimeout(docs.started, "library read");
+		tasks.release();
+		await refresh;
+		docs.release();
+		expect((await full).tasks[0]?.title).toBe("Refreshed");
 	});
 
 	it("does not let a local corpus refresh overwrite a concurrent task publication", async () => {

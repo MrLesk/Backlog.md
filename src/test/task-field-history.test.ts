@@ -8,7 +8,7 @@ import { taskRevision } from "../core/task-fields.ts";
 import { readProjectTaskList } from "../core/workspace.ts";
 import { parseTask } from "../markdown/parser.ts";
 import * as sections from "../markdown/structured-sections.ts";
-import type { WorkflowHistoryEntry } from "../types/index.ts";
+import type { SearchResultType, WorkflowHistoryEntry } from "../types/index.ts";
 import { RecordChangedError } from "../utils/revision.ts";
 import { formatUtcTimestamp } from "../utils/utc-timestamp.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
@@ -99,6 +99,47 @@ ${body}
 		expect(await core.getTask("1")).toMatchObject({ description: "Branch text", source: "archived" });
 		await expect(core.demoteTask("1", false)).rejects.toThrow("backlog task restore TASK-1");
 	});
+
+	async function trackLibraryReads() {
+		await Bun.write(join(core.fs.docsDir, "guide.md"), "---\nid: doc-4\ntitle: History guide\n---\n");
+		await Bun.write(
+			join(core.fs.decisionsDir, "rule.md"),
+			"---\nid: decision-9\ntitle: History rule\nstatus: accepted\n---\n",
+		);
+		const active = spyOn(core.fs, "listDocuments");
+		const stored = spyOn(core.fs, "listStoredDocuments");
+		const decisions = spyOn(core.fs, "listDecisions");
+		return () => ({
+			documents: active.mock.calls.length + stored.mock.calls.length,
+			decisions: decisions.mock.calls.length,
+		});
+	}
+
+	it("lists and opens an unlinked task before a caller requests the full store", async () => {
+		const reads = await trackLibraryReads();
+		const [task] = await core.queryTasks();
+		if (!task) throw new Error("Missing task");
+		expect((await loadTaskDetail(core, task)).readiness.isReady).toBe(true);
+		expect(reads()).toEqual({ documents: 0, decisions: 0 });
+
+		const store = await core.getContentStore();
+		expect(store.getDocuments().map((doc) => doc.title)).toEqual(["History guide"]);
+		expect(store.getDecisions().map((decision) => decision.title)).toEqual(["History rule"]);
+		expect(reads()).toEqual({ documents: 1, decisions: 1 });
+	});
+
+	for (const type of ["task", "document", "decision", "all"] as const) {
+		it(`reads only the requested collections once when searching ${type}`, async () => {
+			const reads = await trackLibraryReads();
+			const types: SearchResultType[] | undefined = type === "all" ? undefined : [type];
+			const hits = await core.searchRecords({ query: "History", types });
+			expect(hits.map((hit) => hit.type).sort()).toEqual(types ?? ["decision", "document", "task"]);
+			expect(reads()).toEqual({
+				documents: type === "all" || type === "document" ? 1 : 0,
+				decisions: type === "all" || type === "decision" ? 1 : 0,
+			});
+		});
+	}
 
 	it("resolves body changes for list rows without parsing details until a search needs them", async () => {
 		await commit(
@@ -254,8 +295,9 @@ ${body}
 		try {
 			const result = await core.searchRecords({ query: "Branch", types: ["document", "decision"] });
 			expect(result.map((hit) => hit.type).sort()).toEqual(["decision", "document"]);
-			expect((await core.listDocuments()).map((doc) => doc.path)).toEqual(["Design.MD", "README.md"]);
-			expect((await core.listDecisions()).map((dec) => dec.path)).toEqual(["choice.md"]);
+			const [docs, decisions] = await Promise.all([core.listDocuments(), core.listDecisions()]);
+			expect(docs.map((doc) => doc.path)).toEqual(["Design.MD", "README.md"]);
+			expect(decisions.map((dec) => dec.path)).toEqual(["choice.md"]);
 		} finally {
 			core.fs.listTasks = read;
 		}

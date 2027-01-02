@@ -4214,7 +4214,7 @@ async function handleBoardView(options: { layout?: string; vertical?: boolean; m
 		milestoneMode: options.milestones,
 		tasksLoader: async (updateProgress) => {
 			const [tasks, milestoneEntities, archivedMilestones] = await Promise.all([
-				core.getContentStore(updateProgress).then((store) => store.getTasks()),
+				core.getContentStore({ progress: updateProgress }).then((store) => store.getTasks()),
 				core.filesystem.listMilestones(),
 				core.filesystem.listArchivedMilestones(),
 			]);
